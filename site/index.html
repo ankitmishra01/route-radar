@@ -26,8 +26,9 @@
 </head>
 <body>
 <a class="skip" href="#checker">Skip to the route checker</a>
-<header class="top">
+<header class="rail">
   <a class="brand" href="#">Route Radar</a>
+  <p class="rail-tag">Which US airline routes should exist, and will they pay?</p>
   <nav aria-label="Sections">
     <a href="#checker">Check a route</a>
     <a href="#airlines">Airlines</a>
@@ -36,6 +37,7 @@
     <a href="#backtest">Does it work?</a>
     <a href="#method">Method and data</a>
   </nav>
+  <a class="rail-foot" href="https://github.com/ankitmishra01/route-radar">Source code and data</a>
 </header>
 
 <main>
@@ -127,6 +129,10 @@
   <div class="section-head">
     <h2 id="bt-title">Does it work? We checked its old predictions against what airlines did</h2>
     <p id="bt-sub" class="sub"></p>
+  </div>
+  <div class="track-wrap">
+    <h3>Live track record: picks published before the airlines decide</h3>
+    <div id="track"></div>
   </div>
   <div id="bt-charts" class="bt-charts"></div>
   <div id="bt-hits" class="bt-hits"></div>

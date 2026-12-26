@@ -1,0 +1,236 @@
+{
+ "data_through": 202609,
+ "data_through_label": "Sep 2026",
+ "published": "2026-12-26",
+ "rule": "at least 8 departures a month for at least 3 months after Sep 2026",
+ "us": [
+  {
+   "brand": "MX",
+   "a": "ISP",
+   "b": "MCO",
+   "prob": 0.7761,
+   "p_profit": 0.52
+  },
+  {
+   "brand": "MX",
+   "a": "MSY",
+   "b": "SDF",
+   "prob": 0.7014,
+   "p_profit": 0.64
+  },
+  {
+   "brand": "XP",
+   "a": "ILG",
+   "b": "USA",
+   "prob": 0.5774,
+   "p_profit": 0.69
+  },
+  {
+   "brand": "G4",
+   "a": "LAS",
+   "b": "SNA",
+   "prob": 0.4759,
+   "p_profit": 0.59
+  },
+  {
+   "brand": "G4",
+   "a": "BUR",
+   "b": "LAS",
+   "prob": 0.3352,
+   "p_profit": 0.58
+  },
+  {
+   "brand": "DL",
+   "a": "ATL",
+   "b": "OAK",
+   "prob": 0.3087,
+   "p_profit": 0.57
+  },
+  {
+   "brand": "UA",
+   "a": "IAD",
+   "b": "SRQ",
+   "prob": 0.2955,
+   "p_profit": 0.56
+  },
+  {
+   "brand": "DL",
+   "a": "HPN",
+   "b": "MCO",
+   "prob": 0.2546,
+   "p_profit": 0.57
+  },
+  {
+   "brand": "F9",
+   "a": "CLE",
+   "b": "ORD",
+   "prob": 0.2234,
+   "p_profit": 0.52
+  },
+  {
+   "brand": "UA",
+   "a": "CRP",
+   "b": "DEN",
+   "prob": 0.2016,
+   "p_profit": 0.57
+  },
+  {
+   "brand": "AA",
+   "a": "IAD",
+   "b": "ORD",
+   "prob": 0.1792,
+   "p_profit": 0.52
+  },
+  {
+   "brand": "XP",
+   "a": "FLL",
+   "b": "TPA",
+   "prob": 0.1706,
+   "p_profit": 0.74
+  },
+  {
+   "brand": "AA",
+   "a": "DFW",
+   "b": "FAY",
+   "prob": 0.1692,
+   "p_profit": 0.56
+  },
+  {
+   "brand": "F9",
+   "a": "CLE",
+   "b": "MDW",
+   "prob": 0.1659,
+   "p_profit": 0.52
+  },
+  {
+   "brand": "AS",
+   "a": "BZN",
+   "b": "SNA",
+   "prob": 0.1576,
+   "p_profit": 0.57
+  },
+  {
+   "brand": "WN",
+   "a": "SFO",
+   "b": "SNA",
+   "prob": 0.1559,
+   "p_profit": 0.55
+  },
+  {
+   "brand": "WN",
+   "a": "BNA",
+   "b": "DSM",
+   "prob": 0.146,
+   "p_profit": 0.55
+  },
+  {
+   "brand": "AS",
+   "a": "DEN",
+   "b": "LAX",
+   "prob": 0.1113,
+   "p_profit": 0.53
+  }
+ ],
+ "canada": [
+  {
+   "us": "BDL",
+   "ca": "YYZ",
+   "p": 0.8292
+  },
+  {
+   "us": "LAS",
+   "ca": "YOW",
+   "p": 0.8261
+  },
+  {
+   "us": "LAX",
+   "ca": "YWG",
+   "p": 0.8156
+  },
+  {
+   "us": "LAS",
+   "ca": "YLW",
+   "p": 0.8005
+  },
+  {
+   "us": "PDX",
+   "ca": "YYZ",
+   "p": 0.7635
+  },
+  {
+   "us": "LAS",
+   "ca": "YYJ",
+   "p": 0.7614
+  },
+  {
+   "us": "MCI",
+   "ca": "YYZ",
+   "p": 0.7237
+  },
+  {
+   "us": "BNA",
+   "ca": "YEG",
+   "p": 0.7177
+  },
+  {
+   "us": "LAS",
+   "ca": "YHM",
+   "p": 0.6931
+  },
+  {
+   "us": "RDU",
+   "ca": "YYC",
+   "p": 0.6757
+  },
+  {
+   "us": "MSY",
+   "ca": "YUL",
+   "p": 0.6566
+  },
+  {
+   "us": "BNA",
+   "ca": "YWG",
+   "p": 0.649
+  },
+  {
+   "us": "BWI",
+   "ca": "YYZ",
+   "p": 0.568
+  },
+  {
+   "us": "TPA",
+   "ca": "YHM",
+   "p": 0.1516
+  },
+  {
+   "us": "ATL",
+   "ca": "YTZ",
+   "p": 0.1474
+  },
+  {
+   "us": "MCO",
+   "ca": "YTZ",
+   "p": 0.1458
+  },
+  {
+   "us": "JFK",
+   "ca": "YTZ",
+   "p": 0.1327
+  },
+  {
+   "us": "MDW",
+   "ca": "YYZ",
+   "p": 0.1315
+  },
+  {
+   "us": "LAS",
+   "ca": "YTZ",
+   "p": 0.1311
+  },
+  {
+   "us": "DFW",
+   "ca": "YTZ",
+   "p": 0.1171
+  }
+ ]
+}

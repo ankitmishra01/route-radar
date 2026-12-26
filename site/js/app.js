@@ -125,6 +125,51 @@ async function initChecker(D) {
   if (busy === 0) run(D.apt.get(pick.a), D.apt.get(pick.b), { example: true });
 }
 
+/** Track record: dated picks frozen when published, scored as new DOT data arrives. */
+async function initTrack(D) {
+  const el = document.getElementById("track");
+  const L = await getJSON("data/ledger/index.json").catch(() => null);
+  if (!el || !L || !L.books.length) return;
+  const names = Object.fromEntries(D.meta.airlines.map((a) => [a.brand, a.name]));
+  const chip = (label, title, hit) => `<span class="pick${hit ? " hit" : ""}" title="${esc(title)}">${esc(label)}</span>`;
+  el.innerHTML = L.books.map((b) => {
+    const n = b.us.length + b.canada.length, hits = b.hits_us + b.hits_canada;
+    const wait = b.months_of_new_data === 0
+      ? `No newer data yet: the US DOT publishes each month about three months later, so the first check comes with the ${esc(nextLabel(b.data_through))} data.`
+      : `${fmtInt(b.months_of_new_data)} month${b.months_of_new_data === 1 ? "" : "s"} of newer data checked, through ${esc(L.latest_data_label)}.`;
+    const us = b.us.map((p) => chip(`${p.a}–${p.b}`, `${names[p.brand] || p.brand}, ${fmtPct(p.prob, 0)} launch score${p.launched ? `; launched ${ymLabel(p.launched)}` : p.launched_any ? "; started by another airline" : ""}`, p.launched)).join("");
+    const ca = b.canada.map((p) => chip(`${p.us}–${p.ca}`, `${fmtPct(p.p, 0)} launch score${p.launched ? `; launched ${ymLabel(p.launched)}` : ""}`, p.launched)).join("");
+    return `<div class="track-book">
+      <p class="track-head"><b>${fmtInt(hits)} of ${fmtInt(n)}</b> picks launched so far. Published ${esc(fmtDate(b.published))}, using data through ${esc(b.data_through_label)}. ${wait}</p>
+      <div class="hit-row"><div class="hit-name"><b>US</b><span>each airline's top 2</span></div><span class="hit-picks">${us}</span></div>
+      <div class="hit-row"><div class="hit-name"><b>Canada–US</b><span>top 20 pairs</span></div><span class="hit-picks">${ca}</span></div>
+      <p class="small">A pick counts as launched when an airline schedules ${esc(b.rule)} (for US picks, it must be the airline named). Each list is saved in the public repository on the day it is published, so any later edit would show in its history.</p>
+    </div>`;
+  }).join("");
+}
+const ymLabel = (ym) => new Date(Math.floor(ym / 100), ym % 100 - 1, 1).toLocaleDateString("en-US", { month: "short", year: "numeric" });
+const nextLabel = (ym) => ymLabel(ym % 100 === 12 ? ym + 89 : ym + 1);
+const fmtDate = (iso) => new Date(iso + "T12:00:00").toLocaleDateString("en-US", { day: "numeric", month: "short", year: "numeric" });
+
+/** Highlight the rail link of the section on screen. */
+function initRail() {
+  const links = [...document.querySelectorAll(".rail nav a")];
+  const byId = new Map(links.map((a) => [a.getAttribute("href").slice(1), a]));
+  const nav = document.querySelector(".rail nav");
+  const set = (id) => {
+    links.forEach((a) => a.setAttribute("aria-current", a === byId.get(id) ? "true" : "false"));
+    const cur = byId.get(id);  // narrow screens: keep the current link in the scrolling strip
+    if (cur && nav.scrollWidth > nav.clientWidth) nav.scrollTo({ left: cur.offsetLeft - 12, behavior: "smooth" });
+  };
+  if (!("IntersectionObserver" in window)) return;
+  const io = new IntersectionObserver((es) => {
+    const vis = es.filter((e) => e.isIntersecting).sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top)[0];
+    if (vis) set(vis.target.id);
+  }, { rootMargin: "-30% 0px -60% 0px" });
+  byId.forEach((_, id) => { const el = document.getElementById(id); if (el) io.observe(el); });
+  set("checker");
+}
+
 /** Three reasons to trust the numbers, all read from the published data, none typed. */
 async function initProof(D) {
   const [net, chk] = await Promise.all([getJSON("data/network.json"), d3.json("data/checks.json").catch(() => null)]);
@@ -312,9 +357,11 @@ function initMethod(D) {
       if (b) document.getElementById("route-form").requestSubmit();
       else document.getElementById("to").focus();  // an airport: pick where to fly
     };
+    initRail();
     initNational(D, pickRoute);
     initProof(D);
     initBacktest(D);
+    initTrack(D);
     initMethod(D);
     D.ready.then(() => initCanada(D, pickRoute));
     // the airline browser downloads a ~0.2 MB airline file: start it only when the section is near

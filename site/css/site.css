@@ -44,15 +44,40 @@ h2 { font-size: clamp(24px, 2.6vw, 32px); }
 h3 { font-size: 19px; }
 .sub, .lede { color: var(--ink-2); max-width: 68ch; margin: 8px 0 0; }
 
-/* header */
-.top {
-  display: flex; align-items: center; justify-content: space-between; gap: 24px;
-  padding: 12px clamp(16px, 3vw, 40px); background: var(--ink); color: #fff;
+/* left rail: section navigation; a scrollable strip on narrow screens */
+:root { --rail: 216px; }
+body { padding-left: var(--rail); }
+.rail {
+  position: fixed; inset: 0 auto 0 0; width: var(--rail); z-index: 40;
+  display: flex; flex-direction: column; gap: 18px; padding: 24px 18px;
+  background: var(--ink); color: #fff; overflow-y: auto;
 }
-.top .brand { color: #fff; font-family: var(--font-cond); font-weight: 700; font-size: 22px; text-decoration: none; }
-.top nav { display: flex; gap: 20px; flex-wrap: wrap; }
-.top nav a { color: #dbe6f3; text-decoration: none; font-weight: 500; }
-.top nav a:hover { color: #fff; text-decoration: underline; }
+.rail .brand { color: #fff; font-family: var(--font-cond); font-weight: 700; font-size: 24px; text-decoration: none; }
+.rail-tag { margin: -10px 0 0; color: #a9bad0; font-size: 13px; line-height: 1.35; }
+.rail nav { display: flex; flex-direction: column; gap: 2px; }
+.rail nav a {
+  color: #dbe6f3; text-decoration: none; font-weight: 500; font-size: 15px;
+  padding: 7px 10px; margin-left: -10px; border-left: 3px solid transparent; border-radius: 0 var(--radius-s) var(--radius-s) 0;
+}
+.rail nav a:hover { color: #fff; background: rgba(255,255,255,.06); }
+.rail nav a:focus-visible { outline: 2px solid #fff; outline-offset: 1px; }
+.rail nav a[aria-current="true"] { color: #fff; border-left-color: var(--course); background: rgba(255,255,255,.09); font-weight: 600; }
+.rail-foot { margin-top: auto; color: #a9bad0; font-size: 13px; }
+.rail-foot:hover { color: #fff; }
+@media (max-width: 960px) {
+  body { padding-left: 0; }
+  .rail {
+    position: sticky; inset: auto; top: 0; width: auto; height: auto;
+    flex-direction: row; align-items: center; gap: 14px; padding: 10px 16px; overflow: visible;
+  }
+  .rail-tag, .rail-foot { display: none; }
+  .rail .brand { font-size: 19px; flex: none; }
+  .rail nav { flex-direction: row; gap: 4px; overflow-x: auto; scrollbar-width: none; flex: 1; }
+  .rail nav::-webkit-scrollbar { display: none; }
+  .rail nav a { white-space: nowrap; margin: 0; padding: 6px 9px; font-size: 14px; border-left: 0; border-bottom: 3px solid transparent; border-radius: 0; }
+  .rail nav a[aria-current="true"] { border-bottom-color: var(--course); background: none; }
+  section[id] { scroll-margin-top: 56px; }
+}
 
 /* map chrome */
 .map { display: block; width: 100%; background: var(--water); }
@@ -79,7 +104,7 @@ h3 { font-size: 19px; }
 .map .focus { stroke-width: 3.5 !important; opacity: 1 !important; }
 
 /* checker hero */
-.checker .chart-frame { position: relative; min-height: 640px; height: 78vh; max-height: 820px; overflow: hidden; border-bottom: 1px solid var(--rule); }
+.checker .chart-frame { position: relative; min-height: 640px; height: 88vh; max-height: 880px; overflow: hidden; border-bottom: 1px solid var(--rule); }
 .checker .map { position: absolute; inset: 0; height: 100%; }
 .plotter {
   position: absolute; left: clamp(12px, 3vw, 40px); top: clamp(12px, 3vw, 36px);
@@ -209,7 +234,7 @@ button.ghost:hover { background: var(--water); }
 .bt-folds .model-col { font-weight: 700; color: var(--ink); }
 .calib-read { font-size: 14px; color: var(--ink); margin: 6px 0 12px; max-width: 60ch; }
 .method-grid { display: grid; grid-template-columns: 220px minmax(0, 72ch); gap: 48px; align-items: start; }
-.method-toc { position: sticky; top: 76px; display: flex; flex-direction: column; gap: 2px; border-left: 2px solid var(--rule); padding-left: 14px; font-size: 14px; }
+.method-toc { position: sticky; top: 24px; display: flex; flex-direction: column; gap: 2px; border-left: 2px solid var(--rule); padding-left: 14px; font-size: 14px; }
 .method-toc a { color: var(--ink-2); text-decoration: none; padding: 4px 0; }
 .method-toc a:hover, .method-toc a:focus-visible { color: var(--ink); text-decoration: underline; }
 .prose h3[id] { scroll-margin-top: 76px; }
@@ -243,7 +268,6 @@ button.ghost:hover { background: var(--water); }
   .plotter, .verdict { position: relative; inset: auto; width: auto; margin: 12px; }
   .plotter { order: 1; }
   .verdict { order: 3; }
-  .top nav { display: none; }
 }
 
 .verdict .callout, .callout {
@@ -352,3 +376,10 @@ button.btn-quiet:hover { background: var(--water); }
 .cb-more { margin-top: 24px; max-width: 90ch; }
 @media (max-width: 960px) { .cb-top, .cb-grid { grid-template-columns: 1fr; } .cb-row { grid-template-columns: 110px minmax(0, 1fr) 90px; } }
 .canada td b { white-space: nowrap; }
+
+/* track record */
+.track-wrap { margin: 8px 0 36px; padding: 18px 20px; border: 1px solid var(--rule); border-left: 3px solid var(--course); border-radius: var(--radius-m); background: var(--land); }
+.track-wrap h3 { margin: 0 0 6px; }
+.track-head { margin: 0 0 12px; color: var(--ink-2); max-width: 90ch; }
+.track-head b { color: var(--ink); font-family: var(--font-cond); font-size: 20px; }
+.track-book .small { margin-top: 10px; color: var(--ink-2); }

@@ -361,6 +361,24 @@ def run() -> int:
                   for f in fl) + ". Few launches per test, so these rates are noisy; the earlier test learned only from 2020–21, "
         "when travel across the border was restricted, and is shown on the site as a tie.")
 
+    # (14) track record: published pick lists are frozen; the scores on the site come from them
+    import subprocess
+    led_dir = SITE_DATA / "ledger"
+    books = sorted(led_dir.glob("[0-9][0-9][0-9][0-9]-[0-9][0-9].json")) if led_dir.exists() else []
+    changed = []
+    for f in books:
+        rel = str(f.relative_to(SITE_DATA.parents[1]))
+        tracked = subprocess.run(["git", "ls-files", "--error-unmatch", rel], cwd=SITE_DATA.parents[1], capture_output=True).returncode == 0
+        if tracked and subprocess.run(["git", "diff", "--quiet", "HEAD", "--", rel], cwd=SITE_DATA.parents[1]).returncode != 0:
+            changed.append(f.name)
+    idx = json.loads((led_dir / "index.json").read_text()) if (led_dir / "index.json").exists() else {"books": []}
+    same = all(len(b["us"]) == len(json.loads((led_dir / b["file"]).read_text())["us"]) and
+               [(p["a"], p["b"]) for p in b["us"]] == [(p["a"], p["b"]) for p in json.loads((led_dir / b["file"]).read_text())["us"]]
+               for b in idx["books"])
+    rec("14", "Track record: frozen pick lists unchanged in git, site scores read from them",
+        "PASS" if books and not changed and same and len(idx["books"]) == len(books) else "CHECK",
+        f"{len(books)} list(s); changed after publishing: {changed or 'none'}; index matches files: {same}")
+
     rec("-", "Not verifiable from the data", "INFO",
         "aircraft ranges (published approximate figures), reason wording, method narrative")
 

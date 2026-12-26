@@ -7,7 +7,7 @@ import json
 import numpy as np
 import pandas as pd
 
-from . import db
+from . import db, ledger
 from .config import (BRANDS, CUT_LF_GAP, CUT_PROB_Q, LIVE_YEAR, MIN_WEEKLY_RT, PROCESSED, SITE_DATA, TEST_YEAR,
                      DB1B_QUARTERS, PERIMETER, SLOT_AIRPORTS, Window, canon_src)
 
@@ -365,6 +365,8 @@ def run() -> None:
         "national.json": _write("national.json", national),
         "network.json": _write("network.json", network),
     }
+    led = ledger.run(con, SITE_DATA, national, transborder)
+    print(f"[export] ledger: {len(led['books'])} dated pick lists, latest data {led['latest_data_label']}")
     for k, v in sizes.items():
         print(f"[export] {k}: {v / 1e6:.2f} MB")
     print(f"[export] {len(index)} airline files, {len(pair_obj['rows']):,} pairs, {len(intl_rows):,} intl routes")
