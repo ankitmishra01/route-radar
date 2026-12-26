@@ -18,6 +18,7 @@ import time
 from pathlib import Path
 
 import duckdb
+import pandas as pd
 import requests
 
 from .config import DB1B_QUARTERS, PROCESSED, RAW, T100_YEARS
@@ -232,7 +233,9 @@ def t100(force: bool = False) -> None:
 def t100_intl(force: bool = False) -> None:
     """T-100 International Segment, all carriers (US and foreign) touching the US."""
     (RAW / "t100_intl").mkdir(parents=True, exist_ok=True)
-    for y in (2025, 2026):
+    # 2018 on: Canada–US history for the transborder launch backtest (2018 = the last year
+    # Statistics Canada published city-pair journeys)
+    for y in range(2018, 2027):
         out = PROCESSED / f"intl_{y}.parquet"
         if out.exists() and not force:
             continue
@@ -242,6 +245,34 @@ def t100_intl(force: bool = False) -> None:
             _transtats("FJE", y, INTL_FIELDS, z)
         n = _zip_csv_to_parquet(z, out, ", ".join(INTL_FIELDS))
         _log(f"T-100 International {y}: {n:,} rows")
+
+
+STATCAN_CITY_PAIRS = "https://www150.statcan.gc.ca/n1/tbl/csv/23100256-eng.zip"
+
+
+def statcan_transborder(force: bool = False) -> None:
+    """Statistics Canada table 23-10-0256-01: Canada–US air journeys by city pair (outbound plus
+    inbound passengers, pairs over 4,000 a year). Published 1997–2018 only, so it is used as a
+    labelled pre-COVID reference, never as current demand."""
+    out = PROCESSED / "statcan_transborder.parquet"
+    if out.exists() and not force:
+        return
+    (RAW / "statcan").mkdir(parents=True, exist_ok=True)
+    z = RAW / "statcan" / "23100256.zip"
+    if not z.exists() or force:
+        _log("Statistics Canada 23-10-0256: downloading")
+        r = requests.get(STATCAN_CITY_PAIRS, timeout=120)
+        r.raise_for_status()
+        z.write_bytes(r.content)
+    import zipfile
+    with zipfile.ZipFile(z) as zf, zf.open("23100256.csv") as f:
+        df = pd.read_csv(f, encoding="utf-8-sig")
+    df = df[df.Estimates.str.startswith("Number") & df.VALUE.notna() & (df.GEO != "Other cities")]
+    pair = df.GEO.str.split(" - ", n=1, expand=True)
+    out_df = pd.DataFrame({"year": df.REF_DATE.astype(int), "us_city": pair[0], "ca_city": pair[1],
+                           "journeys": df.VALUE.astype(float)})
+    out_df.to_parquet(out, index=False)
+    _log(f"Statistics Canada 23-10-0256: {len(out_df):,} city-pair years, {out_df.year.min()}–{out_df.year.max()}")
 
 
 def p12(force: bool = False) -> None:
@@ -393,5 +424,6 @@ def run_all(force: bool = False) -> None:
     eas(force)
     cpi_airfare(force)
     t100_intl(force)
+    statcan_transborder(force)
     db1b(force)
     write_manifest()

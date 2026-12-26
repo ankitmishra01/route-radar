@@ -327,3 +327,28 @@ button.btn-quiet:hover { background: var(--water); }
 @media (max-width: 760px) { .proof ul { grid-template-columns: minmax(0, 1fr); gap: 16px; padding: 18px 20px; } }
 .foot p + p { margin-top: 6px; }
 .prose table td + td, .prose table th + th { text-align: right; padding-left: 14px; }
+
+/* Canada–US */
+.canada { padding: 56px clamp(16px, 3vw, 40px); border-top: 1px solid var(--rule); }
+.cb-top { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 24px; margin: 4px 0 28px; }
+.cb-stat { display: flex; flex-direction: column; gap: 6px; border-left: 3px solid var(--course); padding-left: 14px; color: var(--ink-2); font-size: 14px; line-height: 1.4; }
+.cb-stat .big { font: 700 38px/1 var(--font-cond); color: var(--ink); }
+.cb-stat b { color: var(--ink); }
+.cb-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 32px 40px; }
+.cb-grid h3 { margin-bottom: 4px; }
+.cb-grid .nat-table { max-height: 440px; }
+.cb-brands { margin-top: 10px; }
+.cb-row { display: grid; grid-template-columns: 150px minmax(0, 1fr) 96px; gap: 10px; align-items: center; margin: 7px 0; font-size: 14px; }
+.cb-row .val { text-align: right; font-variant-numeric: tabular-nums; font-weight: 600; }
+.cb-row .val small { font-weight: 500; margin-left: 4px; }
+.cb-row .val small.up { color: var(--good-text); }
+.cb-row .val small.down { color: #b3261e; }
+.cb-bars { display: flex; flex-direction: column; gap: 2px; }
+.cb-bar { display: block; height: 7px; border-radius: 0 3px 3px 0; }
+.cb-bar.before, .key.before { background: #c3ccd5; }
+.cb-bar.now, .key.now { background: var(--launch); }
+.key { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin: 0 4px 0 8px; vertical-align: -1px; }
+.key:first-child { margin-left: 0; }
+.cb-more { margin-top: 24px; max-width: 90ch; }
+@media (max-width: 960px) { .cb-top, .cb-grid { grid-template-columns: 1fr; } .cb-row { grid-template-columns: 110px minmax(0, 1fr) 90px; } }
+.canada td b { white-space: nowrap; }

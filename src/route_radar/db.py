@@ -57,6 +57,21 @@ DICTIONARY = {
     "live_prev_served": "Airline x pair flown regularly in either of the two previous windows (resumption signal).",
     "backtest_top": "Backtest: each airline's top 50 scored launches/cuts in the test window and whether they "
                     "actually happened two years later (label).",
+    "transborder_monthly": "Canada–US (T-100 International, all airlines): operator x US airport x Canadian airport x "
+                           "month, credited to the brand that sells the seats (Jazz and Rouge to Air Canada, Encore and "
+                           "Swoop to WestJet, US regionals by the DB1B airport map).",
+    "transborder_windows": "Canada–US airport pair x 12-month window: passengers, seats, departures, months flown, "
+                           "regular = any airline flew it regularly.",
+    "transborder_candidates": "Canada–US pairs not flown in a window, with launch-model features and label = 1 if "
+                              "any airline flew them regularly two years later.",
+    "transborder_launch": "Live Canada–US launch picks: probability, top reasons, best-placed airline.",
+    "transborder_routes": "Canada–US pairs flown regularly in the live window, with passengers then and in the "
+                          "Oct 2018 – Sep 2019 window.",
+    "transborder_route_brand": "Live Canada–US passengers, seats and departures per pair and airline.",
+    "transborder_lost": "Canada–US pairs flown regularly in Oct 2018 – Sep 2019 but not today.",
+    "transborder_brands": "Canada–US passengers per airline, Oct 2018 – Sep 2019 vs the live window.",
+    "transborder_statcan_pairs": "Statistics Canada table 23-10-0256-01 (2018, the last year published): Canada–US "
+                                 "journeys per city pair, mapped to every airport pair in the two cities.",
     "meta": "JSON: windows, gravity-model coefficients, passenger-sizing model, logistic model coefficients "
             "(these power the in-browser Route Checker) and backtest metrics.",
 }

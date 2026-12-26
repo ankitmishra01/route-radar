@@ -10,7 +10,7 @@ import json
 import numpy as np
 import pandas as pd
 
-from . import costs, db, demand, economics, effects, features, network
+from . import costs, db, demand, economics, effects, features, network, transborder
 from .config import (BRANDS, FOLDS, HORIZON, LIVE_YEAR, MIN_WEEKLY_RT, PROCESSED, RECAPTURE_RESALE, TEST_YEAR,
                      TRAIN_YEARS, Window)
 from .model import (EXIT_INTUITION, EXIT_PHRASES, LAUNCH_INTUITION, LAUNCH_PHRASES, RouteModel,
@@ -415,6 +415,9 @@ def build() -> None:
         "live_brands": live_brands,
         "ended_brands": {b: int(last_month.get(b, 0)) for b in ended},
     }
+    _log("Canada–US routes")
+    tb_meta, tb_tables = transborder.build(network.regional_map()[1])
+    meta["transborder"] = tb_meta
     _log("writing DuckDB")
     db.write(
         airports=airports,
@@ -435,6 +438,7 @@ def build() -> None:
         live_pair_brand=live_od_brand,
         live_brand_airports=live_apts,
         live_prev_served=prev_served,
+        **tb_tables,
         meta=meta,
     )
     _log("done")

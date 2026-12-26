@@ -3,6 +3,7 @@ import { MapView } from "./geo.js";
 import { bindWhatIf, checkRoute, exploreFrom, exploreHtml, exploreTip, fillDatalist, resolveAirport } from "./checker.js";
 import { initAirlines } from "./airlines.js";
 import { initNational } from "./national.js";
+import { initCanada } from "./canada.js";
 import { esc, fmtInt, fmtMoney, fmtPct, hideTip, showTip } from "./util.js";
 
 const brandCache = new Map();
@@ -12,10 +13,13 @@ const loadBrand = (b) => {
 };
 
 async function loadData() {
-  const [meta, airports, pairs, intl] = await Promise.all([
+  const [meta, airports, pairs, intl, tb] = await Promise.all([
     d3.json("data/meta.json"), d3.json("data/airports.json"), d3.json("data/pairs.json"), d3.json("data/intl.json"),
+    d3.json("data/transborder.json"),
   ]);
-  const D = { meta, airports, pairs, intl };
+  const D = { meta, airports, pairs, intl, tb };
+  D.tbRoutes = new Map(tb.routes.rows.map((r) => [`${r[0]}-${r[1]}`, r]));
+  D.tbRank = new Map(Object.entries(tb.scores).sort((x, y) => y[1][0] - x[1][0] || (x[0] < y[0] ? -1 : 1)).map(([k], i) => [k, i + 1]));
   D.apt = new Map(airports.map((a) => [a.i, a]));
   const ci = Object.fromEntries(pairs.cols.map((c, i) => [c, i]));
   D.pairIndex = new Map(pairs.rows.map((r) => [`${r[ci.a]}-${r[ci.b]}`,
@@ -234,7 +238,7 @@ function initMethod(D) {
     return `<tr><td>${esc(a.name)}</td><td>${fmtInt(a.routes)}</td><td>${(a.casm).toFixed(1)}¢</td><td>${fmtPct(rep / a.reported_rev, 1)}</td><td>${fmtPct(est / a.rev, 1)}</td></tr>`;
   }).join("");
   document.getElementById("method-body").innerHTML = `
-  <p>Route Radar works in three steps. It works out what every US route earns and costs today. It learns from past years which routes airlines tend to start and which they drop. Then it applies both to every route an airline could fly. Everything comes from public US Department of Transportation data.</p>
+  <p>Route Radar works in three steps. It works out what every US route earns and costs today. It learns from past years which routes airlines tend to start and which they drop. Then it applies both to every route an airline could fly. Everything comes from public US Department of Transportation data, plus Statistics Canada for Canada–US trips.</p>
 
   <h3 id="m-money">1. What every route earns and costs</h3>
   <p><b>Money in.</b> Passengers on the route times the average fare they paid. Travellers who connect pay one ticket for several flights, so their fare is split across the flights by distance.</p>
@@ -272,7 +276,8 @@ function initMethod(D) {
   <ul>
     <li>Airport-specific fees, crew bases, gate and slot costs, and whether a spare plane exists. Federal distance limits at LaGuardia and Reagan National are applied.</li>
     <li>Ticket data comes out about a year late, so today's routes are priced with fares from a year earlier, then matched to what each airline reported.</li>
-    <li>International checks use traffic and aircraft range only: there is no public fare data for them.</li>
+    <li>International checks use traffic and aircraft range only: there is no public fare data for them. Canada–US gets its own launch model and traffic tables, but no margins: Canadian airlines publish no route costs.</li>
+    <li>Flights within Canada are not covered: Canada publishes no route-level traffic, fare or cost data. Statistics Canada's Canada–US city-pair trip counts stop at 2018.</li>
     <li>Connecting revenue assumes those passengers would be lost with the route. Some would rebook with the same airline, so the real figure is lower.</li>
     <li>New routes are costed at ${D.meta.min_weekly_rt} or more round trips a week, so small markets pay for their empty seats.</li>
   </ul>
@@ -283,6 +288,7 @@ function initMethod(D) {
     <li><b>Tickets and fares:</b> BTS DB1B, a 10% sample of domestic tickets, giving true origin-to-destination demand.</li>
     <li><b>Costs and revenue:</b> Form 41 Schedule P-1.2 (quarterly profit and loss) and P-5.2 (aircraft operating cost and airborne hours by type). Aircraft sizes an airline doesn't fly use a cost curve fitted across ${fmtInt(m.cost_curve.n_types)} types.</li>
     <li><b>Subsidies:</b> DOT Essential Air Service reports (November 2026). Airports: OurAirports.</li>
+    <li><b>Canada–US:</b> T-100 International Segment for every airline since 2018 (Air Canada, WestJet, Porter, Flair, Transat and US airlines; Jazz and Rouge counted with Air Canada, Encore and Swoop with WestJet) and Statistics Canada table 23-10-0256-01 (Canada–US journeys by city pair, 2018, the last year published). The launch model is a logistic regression on airport size on each side, past service, 2018 city-pair trips, distance and sun destinations, backtested on data frozen at Sep 2023 and Sep 2024.</li>
     <li><b>Models:</b> launch and cut are logistic regressions, backtested ${m.folds.length} times on data frozen at each test date. Demand is a Poisson gravity model with airport fixed effects; pairs with a nonstop carry about ${Math.exp(g.nonstop_share).toFixed(1)} times as much traffic as similar pairs without (an association, used as one input). Effects are difference-in-differences over ${esc(e.spans.join(", ").replaceAll("->", "→"))}; fare effect ${fmtPct(-Math.expm1(e.entry_fares_low_cost.effect))} for low-cost and ${fmtPct(-Math.expm1(e.entry_fares_network.effect))} for network newcomers.</li>
     <li><b>Fares:</b> market fares in the Route Checker are moved to today's prices with the airline-fare CPI (×${m.fare_cpi.factor.toFixed(3)}). Cut tests are repeated under four overhead splits (the airline's own expense lines, all by seats, all by passengers, all by seat-miles).</li>
     <li><b>Database:</b> every table is in one DuckDB file you can open from Python, R or SQL. See the repository README.</li>
@@ -293,13 +299,15 @@ function initMethod(D) {
   try {
     const D = await loadData();
     await initChecker(D);
-    initNational(D, (a, b) => {
+    const pickRoute = (a, b) => {
       document.getElementById("from").value = a;
       document.getElementById("to").value = b || "";
       document.getElementById("checker").scrollIntoView();
       if (b) document.getElementById("route-form").requestSubmit();
       else document.getElementById("to").focus();  // an airport: pick where to fly
-    });
+    };
+    initNational(D, pickRoute);
+    initCanada(D, pickRoute);
     initProof(D);
     initBacktest(D);
     initMethod(D);

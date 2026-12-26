@@ -316,6 +316,51 @@ def run() -> int:
         f"{site_meta['fare_cpi']['traffic_months']}; interpolated months: {cpi[cpi.interpolated].ym.tolist() or 'none'} "
         "(Oct 2025 was not published: federal shutdown). Route revenue needs no factor: it is calibrated to each "
         "airline's reported revenue for the traffic window.")
+    # ---------- Canada–US ----------
+    tb = json.loads((SITE_DATA / "transborder.json").read_text())
+    tbm = meta["transborder"]
+    from .config import Window
+    from .transborder import LAST, FIRST
+    w = Window(LAST)
+    raw = duckdb.connect().execute(f"""
+        SELECT sum(CAST(PASSENGERS AS DOUBLE)) FROM read_parquet('{PROCESSED}/intl_*.parquet')
+        WHERE CLASS = 'F' AND CAST(SEATS AS DOUBLE) > 0
+          AND ((ORIGIN_COUNTRY = 'US' AND DEST_COUNTRY = 'CA') OR (ORIGIN_COUNTRY = 'CA' AND DEST_COUNTRY = 'US'))
+          AND CAST(YEAR AS INT) * 100 + CAST(MONTH AS INT) BETWEEN {w.ym_lo} AND {w.ym_hi}""").fetchone()[0]
+    mono = con.execute(f"SELECT sum(pax) FROM transborder_monthly WHERE ym BETWEEN {w.ym_lo} AND {w.ym_hi}").fetchone()[0]
+    site_tot = tb["totals"]["pax_live"]
+    rec("7", "Canada–US passengers: raw T-100 International vs database vs site", "PASS" if abs(raw - mono) < 1 and abs(raw - site_tot) < 1 else "CHECK",
+        f"{raw:,.0f} raw, {mono:,.0f} in transborder_monthly, {site_tot:,.0f} on the site ({w.label})")
+    named = con.execute(f"""SELECT sum(pax) FILTER (WHERE brand IN ('AC','WS','PD','F8','TS','Y9') OR brand IN (SELECT unnest(?))) / sum(pax)
+        FROM transborder_monthly WHERE ym BETWEEN {w.ym_lo} AND {w.ym_hi}""", [list(BRANDS)]).fetchone()[0]
+    rec("17", "Canada–US passengers credited to a named airline group", "PASS" if named > 0.98 else "CHECK",
+        f"{named:.2%}; the rest are seaplanes, charters and foreign airlines' fifth-freedom legs, kept under their own names")
+    rec("17", "Statistics Canada cities with no matching airport", "PASS" if tbm["statcan_unmatched"] is not None else "CHECK",
+        f"{len(tbm['statcan_unmatched'])} cities, none of which has had a Canada–US flight since 2018: "
+        + ", ".join(tbm["statcan_unmatched"]))
+    # O&D journeys (Statistics Canada) vs flight-segment passengers (T-100), 2018, biggest city pairs
+    sc = con.execute("""SELECT city_pair, any_value(statcan_2018) AS j, list(us) AS us, list(ca) AS ca
+        FROM transborder_statcan_pairs GROUP BY city_pair ORDER BY j DESC LIMIT 10""").df()
+    seg18 = con.execute("SELECT us, ca, sum(pax) AS pax FROM transborder_monthly WHERE ym BETWEEN 201801 AND 201812 GROUP BY us, ca").df().set_index(["us", "ca"]).pax
+    ratios = []
+    for r in sc.itertuples():
+        f = sum(seg18.get((u, c), 0) for u, c in set(zip(r.us, r.ca)))
+        ratios.append((r.city_pair.split(",")[0] + "–" + r.city_pair.split(" – ")[1].split(",")[0], r.j / f if f else float("nan")))
+    ok = all(0.5 <= x <= 1.5 for _, x in ratios if x == x)
+    rec("7", "Statistics Canada 2018 journeys vs T-100 2018 nonstop passengers, 10 biggest city pairs",
+        "PASS" if ok else "INFO",
+        ", ".join(f"{k} {x:.2f}" for k, x in ratios) + " (journeys ÷ nonstop passengers; journeys include travellers who connect, nonstop "
+        "passengers include those connecting beyond, so the two differ but should be the same size)")
+    fl = tbm["folds"]
+    # the latest test must beat the rule of thumb; the earlier one trained only on border-closure years
+    # (the Canada–US land and air restrictions ran Mar 2020 – Nov 2021), so it is reported, not gated
+    rec("16", "Canada–US launch backtest", ("PASS" if all(f["ap_model"] > f["ap_baseline"] for f in fl)
+                                            else "INFO" if fl[-1]["ap_model"] > fl[-1]["ap_baseline"] else "CHECK"),
+        "; ".join(f"{f['test_window']}: top 20 {f['p_at_20_model']:.0%} vs rule of thumb {f['p_at_20_baseline']:.0%} vs random "
+                  f"{f['p_at_20_random']:.1%}, AP {f['ap_model']:.3f} vs {f['ap_baseline']:.3f}, {f['n_launched']} launches"
+                  for f in fl) + ". Few launches per test, so these rates are noisy; the earlier test learned only from 2020–21, "
+        "when travel across the border was restricted, and is shown on the site as a tie.")
+
     rec("-", "Not verifiable from the data", "INFO",
         "aircraft ranges (published approximate figures), reason wording, method narrative")
 

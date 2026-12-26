@@ -323,7 +323,38 @@ def run() -> None:
         "aircraft": AIRCRAFT,
         "min_weekly_rt": MIN_WEEKLY_RT,
     }
+    # ---------- Canada–US ----------
+    tbm = meta["transborder"]
+    tb_routes = q("SELECT * FROM transborder_routes ORDER BY pax DESC, us, ca")
+    tb_rb = q("SELECT * FROM transborder_route_brand ORDER BY us, ca, pax DESC, brand")
+    # airlines with a real share of the route (drops diversions and one-off fifth-freedom legs)
+    carriers = {k: [[r.brand_name, _r(r.pax)] for r in g.itertuples() if r.pax >= max(1000, 0.01 * g.pax.sum())]
+                for k, g in tb_rb.groupby(["us", "ca"], sort=True)}
+    tb_launch = q("SELECT * FROM transborder_launch ORDER BY p DESC, us, ca")
+    sc_city = q("SELECT us, ca, any_value(city_pair) AS city_pair FROM transborder_statcan_pairs GROUP BY us, ca").set_index(["us", "ca"]).city_pair
+    bname = dict(zip(q("SELECT brand, brand_name FROM transborder_brands").brand, q("SELECT brand, brand_name FROM transborder_brands").brand_name))
+    lost = q("SELECT * FROM transborder_lost ORDER BY pax DESC, us, ca")
+    transborder = {
+        "windows": tbm["windows"], "totals": tbm["totals"], "coef": tbm["coef"], "feature_text": tbm["feature_text"],
+        "statcan_unmatched": tbm["statcan_unmatched"],
+        "folds": [{k: v for k, v in f.items()} for f in tbm["folds"]],
+        "brands": [[r.brand, r.brand_name, _r(getattr(r, "_3")), _r(getattr(r, "_4"))] for r in
+                   q("SELECT * FROM transborder_brands").itertuples()],
+        "routes": {"cols": ["us", "ca", "pax", "seats", "lf", "months", "pax_before", "dist", "carriers"],
+                   "rows": [[r.us, r.ca, _r(r.pax), _r(r.seats), _r(r.pax / r.seats, 3) if r.seats else None, int(r.months),
+                             _r(r.pax_2019), _r(r.dist), carriers.get((r.us, r.ca), [])] for r in tb_routes.itertuples()]},
+        "lost": {"cols": ["us", "ca", "pax_before", "pax_now", "dist"],
+                 "rows": [[r.us, r.ca, _r(r.pax), _r(r.pax_now), _r(r.dist)] for r in lost.itertuples()]},
+        "picks": {"cols": ["us", "ca", "p", "best", "reasons", "hist_pax", "statcan_2018", "city_pair", "dist"],
+                  "rows": [[r.us, r.ca, _r(r.p, 4), bname.get(r.best, r.best) if r.best else None, r.reasons.split(";") if r.reasons else [],
+                            _r(r.hist_pax), _r(r.statcan_2018), sc_city.get((r.us, r.ca)), _r(r.dist)]
+                           for r in tb_launch.head(40).itertuples()]},
+        # every live candidate's score, for the Route Checker
+        "scores": {f"{r.us}-{r.ca}": [_r(r.p, 4), r.reasons.split(";") if r.reasons else [], _r(r.hist_pax), _r(r.statcan_2018)]
+                   for r in tb_launch.itertuples()},
+    }
     sizes = {
+        "transborder.json": _write("transborder.json", transborder),
         "meta.json": _write("meta.json", out_meta),
         "airports.json": _write("airports.json", apt_rows),
         "pairs.json": _write("pairs.json", pair_obj),

@@ -11,7 +11,7 @@
 
 [![Route Radar: the US network and a worked route verdict](docs/img/hero.png)](https://ankitmishra01.github.io/route-radar/)
 
-**Try it:** [Boston–Austin](https://ankitmishra01.github.io/route-radar/#check=BOS-AUS) (a route three airlines already fight over) · [New Orleans–Louisville](https://ankitmishra01.github.io/route-radar/#check=MSY-SDF) (a route nobody flies that the model likes) · [New York–Mauritius](https://ankitmishra01.github.io/route-radar/#check=JFK-MRU) (an international pair, lower confidence)
+**Try it:** [Boston–Austin](https://ankitmishra01.github.io/route-radar/#check=BOS-AUS) (a route three airlines already fight over) · [New Orleans–Louisville](https://ankitmishra01.github.io/route-radar/#check=MSY-SDF) (a route nobody flies that the model likes) · [Hartford–Toronto](https://ankitmishra01.github.io/route-radar/#check=BDL-YYZ) (the top Canada–US pick) · [New York–Mauritius](https://ankitmishra01.github.io/route-radar/#check=JFK-MRU) (an international pair, lower confidence)
 
 ## Highlights
 
@@ -19,7 +19,8 @@
 - **The money adds up.** Revenue and cost for every route sum to what each airline reported to the US Department of Transportation (Form 41), to the dollar.
 - **Its uncertainty is measured, not guessed.** Each new route carries a chance of making money read off past launches: from 31% for the weakest estimates to 64% for the strongest.
 - **Market effects come from the data.** Measured on real entries, not assumed: a first nonstop grows travel between two airports by 76%, and one more airline cuts average fares by 4.9% (difference-in-differences).
-- **Everything is checked on every build.** 37 automated data checks run before publishing; 3,555 airport pairs across 11 airlines, refreshed monthly by a GitHub Action.
+- **Canada–US too.** Every airline on both sides of the border (Air Canada, WestJet, Porter, Flair and the US airlines): 28.3 million passengers a year, −11% on before COVID, plus a launch model whose top 20 picks came true 20% of the time in the latest test, against 5% for a rule of thumb. Statistics Canada's city-pair trip counts feed the model.
+- **Everything is checked on every build.** 42 automated data checks run before publishing; 3,555 airport pairs across 11 airlines, refreshed monthly by a GitHub Action.
 
 ## How it fits together
 
@@ -49,7 +50,7 @@ For every airline it answers the questions network planners ask:
 2. **What should we do with each route we fly?** One action per route (Keep, Trim some months, Reprice, Watch, Cut, or Subsidized), with the reason, the route's revenue, cost, margin, break-even load factor and the connecting revenue it feeds to other flights.
 3. **When should we fly it?** Month-by-month margins show which months lose money, so a route can be trimmed seasonally instead of cut.
 
-It also has a **Route Checker**: pick any two airports for a verdict with reasons, the best-placed airline, its schedule, revenue, cost, margin, margin per airborne hour, break-even fare and load factor, the chance it makes money, and the best season. You can change the fare, frequency, aircraft and price elasticity and **download the workings as an Excel file with live formulas**. It works for international pairs too (e.g. New York–Mauritius), with lower confidence. An **All airlines** view ranks every new route, every route action and every large airport.
+It also has a **Route Checker**: pick any two airports for a verdict with reasons, the best-placed airline, its schedule, revenue, cost, margin, margin per airborne hour, break-even fare and load factor, the chance it makes money, and the best season. You can change the fare, frequency, aircraft and price elasticity and **download the workings as an Excel file with live formulas**. It works for international pairs too (e.g. New York–Mauritius), with lower confidence. An **All airlines** view ranks every new route, every route action and every large airport, and a **Canada–US** view covers transborder traffic by airline, the most likely next routes and the routes lost since 2019.
 
 Database download: [latest release](https://github.com/ankitmishra01/route-radar/releases/latest) · Teaching notebook: [`notebooks/route_radar_exercises.ipynb`](notebooks/route_radar_exercises.ipynb)
 
@@ -95,7 +96,7 @@ The baseline edges the model on average precision for launches in Oct 2022 – S
 - **BTS Form 41**: Schedule P-1.2 (each airline's quarterly domestic profit and loss, including subsidies) and P-5.2 (aircraft operating cost and airborne hours by aircraft type).
 - **DOT Essential Air Service reports** (Nov 2026): every subsidized small-community contract.
 - **BLS CPI airline fares** (CUUR0000SETG01), to move the year-old ticket fares to today's price level.
-- **BTS T-100 International Segment** for international checks; **OurAirports** for coordinates.
+- **BTS T-100 International Segment** (2018 on, every airline) for international checks and the Canada–US view; **Statistics Canada table 23-10-0256-01** (Canada–US journeys by city pair, 2018, the last year published); **OurAirports** for coordinates.
 
 **Route economics.** Revenue = passengers × the average fare on that flight leg, scaled so each airline's routes add up to its reported domestic revenue less subsidies (shown separately, so subsidized routes such as Adak, AK show both). Flying cost = the route's airborne hours × what the operator reports it costs to fly that aircraft type for an hour; the rest of reported expense is split by seats flown, passengers and seat-miles using the airline's own expense lines. Route revenue and cost therefore tie to each airline's reported totals to the dollar. Each route also carries the fares its connecting passengers pay for their other flights.
 
@@ -107,7 +108,7 @@ The baseline edges the model on average precision for launches in Oct 2022 – S
 
 ## The database
 
-Everything lands in one DuckDB file (102 MB; also as Parquet). Download it from the [latest release](https://github.com/ankitmishra01/route-radar/releases/latest) or rebuild it with `uv run route-radar all`. Open it from Python, R, the DuckDB CLI or any SQL tool:
+Everything lands in one DuckDB file (105 MB; also as Parquet). Download it from the [latest release](https://github.com/ankitmishra01/route-radar/releases/latest) or rebuild it with `uv run route-radar all`. Open it from Python, R, the DuckDB CLI or any SQL tool:
 
 ```python
 import duckdb
@@ -141,7 +142,7 @@ uv sync
 uv run route-radar ingest   # downloads from BTS, DOT, BLS and OurAirports; slow the first time
 uv run route-radar build    # networks, economics, effects, models, backtests -> DuckDB
 uv run route-radar export   # site/data/*.json
-uv run route-radar verify   # 37 data-quality checks; any CHECK stops a publish
+uv run route-radar verify   # 42 data-quality checks; any CHECK stops a publish
 uv run pytest
 cd site && python3 -m http.server 8791
 ```
@@ -150,7 +151,7 @@ A GitHub Action refreshes the data monthly and only publishes if every check pas
 
 ## Data-quality checks
 
-`route-radar verify` runs 37 checks on every build. Examples: no missing months; passengers recomputed from raw T-100 match the pipeline exactly; route revenue and cost tie to each airline's reported P&L to the dollar; parsed subsidy contracts sum to the DOT reports' own totals; subsidies only attach to contracted airport-hub routes; no published launch breaks a perimeter rule; cuts survive every overhead allocation; the site JSON equals the database; and the Route Checker in your browser reproduces the pipeline's numbers (tested in `pytest`).
+`route-radar verify` runs 42 checks on every build. Examples: no missing months; passengers recomputed from raw T-100 match the pipeline exactly; route revenue and cost tie to each airline's reported P&L to the dollar; parsed subsidy contracts sum to the DOT reports' own totals; subsidies only attach to contracted airport-hub routes; no published launch breaks a perimeter rule; cuts survive every overhead allocation; the site JSON equals the database; and the Route Checker in your browser reproduces the pipeline's numbers (tested in `pytest`).
 
 ## Limits
 
@@ -159,7 +160,7 @@ A GitHub Action refreshes the data monthly and only publishes if every check pas
 - Fares lag traffic: BTS publishes the ticket sample about a year late (latest: Jun 2025).
 - Hawaiian (merged into Alaska) stops reporting after Dec 2025 and Spirit after May 2026; both are left out of live picks.
 - Subsidy contracts flown by commuter airlines outside the 13 airlines here (Cape Air, Contour, Southern, Alaska bush carriers) are not modelled.
-- International checks use observed traffic, aircraft range and a rough cost per seat; there is no public international fare data.
+- International checks use observed traffic, aircraft range and a rough cost per seat; there is no public international fare data. Canada–US has traffic and a launch model but no margins (Canadian airlines publish no route costs); flights within Canada are not covered.
 - Estimates for research and teaching, not airline guidance.
 
 ## License

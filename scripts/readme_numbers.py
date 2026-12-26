@@ -19,6 +19,7 @@ def pct(x: float, d: int = 1) -> str:
 def main() -> None:
     m = json.loads((ROOT / "site/data/meta.json").read_text())
     net = json.loads((ROOT / "site/data/network.json").read_text())
+    tb = json.loads((ROOT / "site/data/transborder.json").read_text())
     con = duckdb.connect(str(ROOT / "data/route_radar.duckdb"), read_only=True)
     L, C = m["backtest"]["launch"]["folds"], m["backtest"]["cut"]["folds"]
     fold_rows = "\n".join(f"| {i + 1} | {', '.join(f['train_windows'])} | {f['test_window']} | {f['outcome_window']} |"
@@ -63,6 +64,9 @@ def main() -> None:
         hl_cut=pct(C[-1]["p_at_20_model"], 0), hl_cut_base=pct(C[-1]["p_at_20_baseline"], 0),
         hl_window=L[-1]["test_window"], hl_outcome=L[-1]["outcome_window"],
         n_pairs=f"{net['n_routes']:,}", n_airlines=str(len(m["airlines"])),
+        tb_pax=f"{tb['totals']['pax_live'] / 1e6:.1f} million",
+        tb_chg=f"{'+' if tb['totals']['pax_live'] >= tb['totals']['pax_before'] else '−'}{pct(abs(tb['totals']['pax_live'] / tb['totals']['pax_before'] - 1), 0)}",
+        tb_p20=pct(tb["folds"][-1]["p_at_20_model"], 0), tb_base=pct(tb["folds"][-1]["p_at_20_baseline"], 0),
         pc_lo=pct(m["profit_calibration"]["bands"][0]["made_money"], 0),
         pc_hi=pct(m["profit_calibration"]["bands"][-1]["made_money"], 0),
     )

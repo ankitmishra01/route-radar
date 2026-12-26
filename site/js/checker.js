@@ -190,11 +190,33 @@ function checkInternational(D, A, B, dist) {
     kind = "bad"; label = "Not viable";
     cons.push(`only ${fmtInt(countryPax)} passengers a year fly nonstop between the US and ${countryName}, short of the ~${fmtInt(need3x)} a 3-times-weekly flight needs`);
   }
+  // Canada–US: the transborder launch model and Statistics Canada trips replace the generic test
+  const tbKey = `${us.i}-${fx.i}`, tbScore = fx.co === "CA" ? D.tb?.scores[tbKey] : null, tbRoute = fx.co === "CA" ? D.tbRoutes?.get(tbKey) : null;
+  if (tbScore && planes.length && !exact.length) {
+    const [p, why, hist, sc] = tbScore, rank = D.tbRank.get(tbKey), n = D.tbRank.size;
+    kind = rank <= 25 ? "good" : p >= 0.15 ? "warn" : "bad";
+    label = rank <= 25 ? "Likely next route" : p >= 0.15 ? "Possible" : "Unlikely soon";
+    pros.length = 0; cons.length = 0;
+    pros.push(`ranks #${fmtInt(rank)} of ${fmtInt(n)} Canada–US airport pairs with no regular flight today`);
+    // the two history signals get their own line with the number, below
+    for (const f of why) if (!(f === "log_hist" && hist > 0) && !(f === "log_statcan" && sc > 0)) pros.push(D.tb.feature_text[f][0]);
+    if (hist > 0) pros.push(`carried ${fmtInt(hist)} passengers a year when last flown regularly`);
+    if (sc > 0) pros.push(`${fmtInt(sc)} trips a year between the two cities in 2018 (Statistics Canada)`);
+    else cons.push("too few trips between the two cities for Statistics Canada to list them (under 4,000 a year in 2018)");
+    if (!hist) cons.push("no airline has flown it regularly in the last three years");
+    if (fx.i === "YTZ") cons.push("Toronto City Airport (YTZ) allows only turboprops, which limits range and size");
+  }
   if (planes.length && wide) cons.push(`needs a long-haul widebody (${planes.filter((p) => !narrow(p)).slice(0, 3).map((p) => p.type).join(", ")}): costly to fill`);
   if (planes.length && !wide) pros.push(`short enough for a single-aisle jet such as the ${(planes.find((p) => p.kind === "narrowbody") || planes.find(narrow))?.type || planes[0].type}`);
 
   let html = header(A, B, dist, badge(kind, label));
-  if (planes.length && !exact.length) {
+  if (tbScore && planes.length && !exact.length) {
+    html += figures([
+      [`#${fmtInt(D.tbRank.get(tbKey))}`, `of ${fmtInt(D.tbRank.size)} unflown Canada–US pairs`],
+      [tbScore[2] ? fmtInt(tbScore[2]) : "–", "passengers a year when last flown"],
+      [tbScore[3] ? fmtInt(tbScore[3]) : "–", "trips between the cities in 2018 (Statistics Canada)"],
+    ]);
+  } else if (planes.length && !exact.length) {
     const big = ["AA", "DL", "UA"].map((b2) => D.meta.brand_profile[b2]).filter(Boolean);
     const avg = {};
     for (const k of ["brand_factor", "ind_seat", "ind_pax", "ind_asm"]) avg[k] = d3.mean(big, (q) => q[k]);
@@ -205,10 +227,16 @@ function checkInternational(D, A, B, dist) {
       [fmtMoney(c.cost / sy / 0.8), "break-even fare, one way"],
     ]);
   }
-  html += `<p class="confidence">Confidence: lower. Public data covers flights to and from the US but not international ticket sales or fares, so costs below are a rough guide and there is no revenue or margin estimate.</p>`;
+  html += fx.co === "CA"
+    ? `<p class="confidence">Canada–US: traffic from the flights every airline, Canadian ones included, reports to the US DOT, plus Statistics Canada city-pair trips (2018, the last year published). There is no margin: Canadian airlines publish no route costs and US ticket data covers US airlines only.${tbScore && !exact.length ? ` The launch score ranks pairs; in the latest backtest its top 20 picks launched ${fmtPct(D.tb.folds.at(-1).p_at_20_model)} of the time, against ${fmtPct(D.tb.folds.at(-1).p_at_20_baseline)} for the rule of thumb.` : ""}</p>`
+    : `<p class="confidence">Confidence: lower. Public data covers flights to and from the US but not international ticket sales or fares, so costs below are a rough guide and there is no revenue or margin estimate.</p>`;
   html += list("Why it could work", pros, "pros") + list("Why it might not", cons, "cons");
   if (planes.length && !exact.length) html += intlSeatBlock(D, dist, sized, seats, need3x);
-  if (exact.length) {
+  if (tbRoute) {
+    const [, , pax, , lf, months, before, , car] = tbRoute;
+    html += `<h3>Flown today</h3><table class="carrier-table"><thead><tr><th>Airline</th><th class="n">Passengers a year</th><th class="n">Share</th></tr></thead><tbody>${car.map(([nm, x]) => `<tr><td>${esc(nm)}</td><td class="n">${fmtInt(x)}</td><td class="n">${fmtPct(x / pax)}</td></tr>`).join("")}</tbody></table>
+      <dl class="kv"><dt>Seats filled</dt><dd>${fmtPct(lf)}</dd><dt>Months flown</dt><dd>${months} of 12</dd><dt>Before COVID (${esc(D.tb.windows.before)})</dt><dd>${before ? `${fmtInt(before)} passengers, ${pax >= before ? "+" : "−"}${fmtPct(Math.abs(pax / before - 1))} since` : "not flown regularly"}</dd></dl>`;
+  } else if (exact.length) {
     const e = exact[0];
     html += `<h3>Flown today</h3><dl class="kv"><dt>Airlines</dt><dd>${esc(e[8])}</dd><dt>Passengers a year</dt><dd>${fmtInt(e[4])}</dd><dt>Seats filled</dt><dd>${fmtPct(e[4] / e[5])}</dd><dt>Round trips a year</dt><dd>${fmtInt(e[6])}</dd></dl>`;
   }

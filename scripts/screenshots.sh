@@ -4,8 +4,9 @@
 set -euo pipefail
 B="${BROWSE:-$HOME/.claude/skills/gstack/browse/dist/browse}"
 PORT=8791
-(cd site && python3 -m http.server "$PORT" >/dev/null 2>&1) & SERVER=$!
+python3 -m http.server -d site "$PORT" >/dev/null 2>&1 & SERVER=$!  # the server itself, so the trap stops it
 trap 'kill $SERVER' EXIT
+"$B" restart >/dev/null 2>&1 || true  # fresh browser: a cached older script once put a stale number in the images
 sleep 1
 BASE="http://localhost:$PORT/?shot=$(date +%s)"  # each shot gets its own query so the page reloads
 
