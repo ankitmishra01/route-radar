@@ -13,8 +13,9 @@ from .config import canon_src, BRANDS, LIVE_YEAR, PROCESSED, SITE_DATA, Window
 # Approximate maximum published ranges (statute miles, typical 2-class
 # configuration). Real-world range with full payload is lower; the checker
 # applies a 10% reserve.
+# Typical range in statute miles (manufacturer nmi x 1.151) and typical US-config seats.
 AIRCRAFT = [
-    {"type": "Embraer E175", "range": 2200, "seats": 76, "kind": "regional"},
+    {"type": "Embraer E175", "range": 2500, "seats": 76, "kind": "regional"},
     {"type": "Airbus A220-300", "range": 3900, "seats": 140, "kind": "narrowbody"},
     {"type": "Boeing 737 MAX 8", "range": 4100, "seats": 172, "kind": "narrowbody"},
     {"type": "Airbus A321neo", "range": 4000, "seats": 196, "kind": "narrowbody"},
@@ -23,7 +24,7 @@ AIRCRAFT = [
     {"type": "Boeing 767-300ER", "range": 6900, "seats": 211, "kind": "widebody"},
     {"type": "Boeing 787-8", "range": 8400, "seats": 242, "kind": "widebody"},
     {"type": "Airbus A330-900neo", "range": 8300, "seats": 287, "kind": "widebody"},
-    {"type": "Boeing 787-9", "range": 8800, "seats": 290, "kind": "widebody"},
+    {"type": "Boeing 787-9", "range": 8700, "seats": 290, "kind": "widebody"},
     {"type": "Boeing 777-300ER", "range": 8500, "seats": 350, "kind": "widebody"},
     {"type": "Airbus A350-900", "range": 9300, "seats": 315, "kind": "widebody"},
     {"type": "Airbus A350-1000", "range": 10000, "seats": 350, "kind": "widebody"},

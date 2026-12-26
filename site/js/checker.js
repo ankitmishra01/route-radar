@@ -76,7 +76,7 @@ function checkDomestic(D, A, B, dist) {
       html += `<tr><td>${esc(D.meta.brand_profile[s.brand]?.name || s.brand)}</td><td class="n">${fmtInt(s.deps)}</td><td class="n">${fmtPct(s.lf)}</td><td class="n ${s.mpct >= 0 ? "pos" : "negv"}">${fmtPct(s.mpct)}</td></tr>`;
     }
     html += `</tbody></table>`;
-    if (served[0]?.season) html += `<p class="small">Timing: ${esc(served[0].season)}.</p>`;
+    for (const s of served) if (s.season) html += `<p class="small">Timing for ${esc(D.meta.brand_profile[s.brand]?.name || s.brand)}: ${esc(s.season)}.</p>`;
     html += `<h3>Should another airline join?</h3>`;
   }
   html += `<div>${badge(kind, label)}</div>`;
@@ -125,8 +125,11 @@ function checkInternational(D, A, B, dist) {
   const exact = rows.filter((r) => r[0] === us.i && r[1] === fx.i);
   const fromUs = rows.filter((r) => r[0] === us.i);
   const planes = D.meta.aircraft.filter((a) => a.range * 0.9 >= dist);
-  const wide = dist > 4500;
-  const seats = wide ? 290 : 190;
+  // size the need on the smallest-range airliner that can fly it (its typical seat count)
+  const narrow = (p) => p.kind === "narrowbody" || p.kind === "regional";
+  const wide = planes.length > 0 && !planes.some(narrow);
+  const sized = [...planes].sort((x, y) => x.range - y.range)[0];
+  const seats = sized ? sized.seats : 290;
   const needDaily = 2 * seats * 0.8 * 365;
   const need3x = needDaily * 3 / 7;
   let kind, label;
@@ -152,8 +155,8 @@ function checkInternational(D, A, B, dist) {
     kind = "bad"; label = "Not viable";
     cons.push(`only ${fmtInt(countryPax)} passengers a year fly nonstop between the US and ${countryName}, short of the ~${fmtInt(need3x)} a 3-times-weekly flight needs`);
   }
-  if (planes.length && wide) cons.push(`needs a long-haul widebody (${planes.filter((p) => p.kind !== "narrowbody").slice(0, 3).map((p) => p.type).join(", ")}): costly to fill`);
-  if (planes.length && !wide) pros.push(`short enough for a narrowbody such as the ${planes.find((p) => p.kind === "narrowbody")?.type || planes[0].type}`);
+  if (planes.length && wide) cons.push(`needs a long-haul widebody (${planes.filter((p) => !narrow(p)).slice(0, 3).map((p) => p.type).join(", ")}): costly to fill`);
+  if (planes.length && !wide) pros.push(`short enough for a single-aisle jet such as the ${(planes.find((p) => p.kind === "narrowbody") || planes.find(narrow))?.type || planes[0].type}`);
 
   let html = header(A, B, dist) + `<div>${badge(kind, label)}</div>`;
   html += `<p class="confidence">Confidence: lower. Public data covers flights to and from the US but not international ticket sales or fares, so there are no revenue or margin estimates here.</p>`;
@@ -167,7 +170,7 @@ function checkInternational(D, A, B, dist) {
     html += `<h3>US airports with nonstops to ${esc(countryName)}</h3><table class="carrier-table"><tbody>${gateways.map(([g, pax]) => `<tr><td>${esc(g)} · ${esc(D.apt.get(g)?.c || "")}</td><td class="n">${fmtInt(pax)} passengers</td></tr>`).join("")}</tbody></table>`;
   }
   html += aircraftBlock(D, dist);
-  html += `<p class="small">Source: BTS T-100 International Segment, all airlines, ${esc(D.meta.windows.live)}. Seat needs assume 80% of seats filled on a ${seats}-seat aircraft.</p>`;
+  html += `<p class="small">Source: BTS T-100 International Segment, all airlines, ${esc(D.meta.windows.live)}. Seat needs assume 80% of seats filled on ${sized ? `the shortest-range airliner that can fly it (${esc(sized.type)}, ${seats} seats)` : `a ${seats}-seat aircraft`}.</p>`;
   return html;
 }
 
