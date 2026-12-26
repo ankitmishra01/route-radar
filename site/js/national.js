@@ -1,5 +1,5 @@
 // "Across all airlines": best new routes and an action for every flown route, filterable and sortable.
-import { esc, fmtInt, fmtMoney, fmtPct } from "./util.js";
+import { esc, fmtInt, fmtMoney, fmtPct, getJSON } from "./util.js";
 
 const ACTION_TEXT = {
   Cut: "loses money every month it flies, needs far more seats sold than it fills, and its connecting revenue does not cover the loss",
@@ -10,7 +10,7 @@ const ACTION_TEXT = {
 };
 
 export function initNational(D, onPick) {
-  return d3.json("data/national.json").then((N) => {
+  return getJSON("data/national.json").then((N) => {
     const name = (b) => D.meta.brand_profile[b]?.name || b;
     const launch = N.launch.map((r) => Object.fromEntries(N.launch_cols.map((c, i) => [c, r[i]])));
     const acts = N.actions.map((r) => Object.fromEntries(N.action_cols.map((c, i) => [c, r[i]])));

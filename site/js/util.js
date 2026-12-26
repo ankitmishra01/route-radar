@@ -244,3 +244,10 @@ export function pairSeason(apA, apB) {
   const peak = idx.map((v, i) => (v >= 1.0 ? i + 1 : 0)).filter(Boolean);
   return { idx, yearRound: min >= 0.8, strong: monthRanges(strong), peak: monthRanges(peak) };
 }
+
+/** d3.json, fetched once per URL: several sections read the same file. */
+const jsonCache = new Map();
+export function getJSON(url) {
+  if (!jsonCache.has(url)) jsonCache.set(url, d3.json(url));
+  return jsonCache.get(url);
+}

@@ -4,7 +4,7 @@ import { bindWhatIf, checkRoute, exploreFrom, exploreHtml, exploreTip, fillDatal
 import { initAirlines } from "./airlines.js";
 import { initNational } from "./national.js";
 import { initCanada } from "./canada.js";
-import { esc, fmtInt, fmtMoney, fmtPct, hideTip, showTip } from "./util.js";
+import { esc, fmtInt, fmtMoney, fmtPct, hideTip, showTip, getJSON } from "./util.js";
 
 const brandCache = new Map();
 const loadBrand = (b) => {
@@ -12,30 +12,34 @@ const loadBrand = (b) => {
   return brandCache.get(b);
 };
 
+// First paint needs only meta and airports (~175 KB compressed); the pair, international and
+// Canada–US files (~0.8 MB) load right after, and D.ready resolves when they are in.
 async function loadData() {
-  const [meta, airports, pairs, intl, tb] = await Promise.all([
-    d3.json("data/meta.json"), d3.json("data/airports.json"), d3.json("data/pairs.json"), d3.json("data/intl.json"),
-    d3.json("data/transborder.json"),
-  ]);
-  const D = { meta, airports, pairs, intl, tb };
-  D.tbRoutes = new Map(tb.routes.rows.map((r) => [`${r[0]}-${r[1]}`, r]));
-  D.tbRank = new Map(Object.entries(tb.scores).sort((x, y) => y[1][0] - x[1][0] || (x[0] < y[0] ? -1 : 1)).map(([k], i) => [k, i + 1]));
+  const [meta, airports] = await Promise.all([d3.json("data/meta.json"), d3.json("data/airports.json")]);
+  const D = { meta, airports };
   D.apt = new Map(airports.map((a) => [a.i, a]));
-  const ci = Object.fromEntries(pairs.cols.map((c, i) => [c, i]));
-  D.pairIndex = new Map(pairs.rows.map((r) => [`${r[ci.a]}-${r[ci.b]}`,
-    { od: r[ci.od], mkt: r[ci.mkt], ns: r[ci.ns], fare: r[ci.fare], gc: r[ci.gc], grav: r[ci.grav], nb: r[ci.nb], ps: r[ci.ps] }]));
-  D.prevSet = Object.fromEntries(Object.entries(pairs.prev).map(([b, v]) => [b, new Set(v)]));
-  D.served = new Set(Object.values(pairs.brand_apts).flatMap((o) => Object.keys(o)));
-  D.intlApts = new Set(intl.flatMap((r) => [r[0], r[1]]));
   // country names for every ISO code (the BTS names cover only countries with US flights)
   const dn = new Intl.DisplayNames(["en"], { type: "region" });
   D.countryName = new Proxy({}, { get: (_, code) => { try { return dn.of(String(code)); } catch { return String(code); } } });
+  D.ready = Promise.all([d3.json("data/pairs.json"), d3.json("data/intl.json"), d3.json("data/transborder.json")])
+    .then(([pairs, intl, tb]) => {
+      Object.assign(D, { pairs, intl, tb });
+      const ci = Object.fromEntries(pairs.cols.map((c, i) => [c, i]));
+      D.pairIndex = new Map(pairs.rows.map((r) => [`${r[ci.a]}-${r[ci.b]}`,
+        { od: r[ci.od], mkt: r[ci.mkt], ns: r[ci.ns], fare: r[ci.fare], gc: r[ci.gc], grav: r[ci.grav], nb: r[ci.nb], ps: r[ci.ps] }]));
+      D.prevSet = Object.fromEntries(Object.entries(pairs.prev).map(([b, v]) => [b, new Set(v)]));
+      D.served = new Set(Object.values(pairs.brand_apts).flatMap((o) => Object.keys(o)));
+      D.intlApts = new Set(intl.flatMap((r) => [r[0], r[1]]));
+      D.tbRoutes = new Map(tb.routes.rows.map((r) => [`${r[0]}-${r[1]}`, r]));
+      D.tbRank = new Map(Object.entries(tb.scores).sort((x, y) => y[1][0] - x[1][0] || (x[0] < y[0] ? -1 : 1)).map(([k], i) => [k, i + 1]));
+      return D;
+    });
   return D;
 }
 
 async function initChecker(D) {
   const map = await new MapView(document.getElementById("checker-map"), { kind: "world" }).init();
-  fillDatalist(D);
+  D.ready.then(() => fillDatalist(D));
   const panel = document.getElementById("verdict");
   const from = document.getElementById("from"), to = document.getElementById("to");
   const exploreBtn = document.getElementById("explore-btn");
@@ -65,8 +69,9 @@ async function initChecker(D) {
     if (my === busy) reveal(html);
   }
 
-  document.getElementById("route-form").addEventListener("submit", (e) => {
+  document.getElementById("route-form").addEventListener("submit", async (e) => {
     e.preventDefault();
+    await D.ready;
     const A = resolveAirport(D, from.value), B = resolveAirport(D, to.value);
     if (!A || !B) {
       reveal(`<div class="route-name">Airport not found</div><p>Type a three-letter code such as JFK, or a city name such as Nashville.${!A ? ` “${esc(from.value)}” did not match.` : ""}${!B ? ` “${esc(to.value)}” did not match.` : ""}</p>`);
@@ -85,6 +90,7 @@ async function initChecker(D) {
     document.getElementById("route-form").requestSubmit();
   });
   exploreBtn.addEventListener("click", async () => {
+    await D.ready;
     const apt = D.apt.get(exploreBtn.dataset.apt);
     const my = ++busy;
     map.gTop.selectAll("*").remove();
@@ -98,7 +104,7 @@ async function initChecker(D) {
   });
 
   // Opening view: today's US network, then (unless a route was linked) a worked example.
-  const [net, nat] = await Promise.all([d3.json("data/network.json"), d3.json("data/national.json")]);
+  const [net, nat] = await Promise.all([getJSON("data/network.json"), getJSON("data/national.json")]);
   await map.fitUS(0);
   const shown = map.network(net.rows, D.apt);
   const m = location.hash.match(/^#check=([A-Z]{3})-([A-Z]{3})$/);
@@ -107,6 +113,7 @@ async function initChecker(D) {
     document.getElementById("route-form").requestSubmit();
     return;
   }
+  await D.ready;
   // the model's most likely launch among those with a strong chance of making money
   const L = nat.launch.map((r) => Object.fromEntries(nat.launch_cols.map((c, i) => [c, r[i]])));
   // a route nobody flies today, so the example shows a full launch verdict
@@ -120,7 +127,7 @@ async function initChecker(D) {
 
 /** Three reasons to trust the numbers, all read from the published data, none typed. */
 async function initProof(D) {
-  const [net, chk] = await Promise.all([d3.json("data/network.json"), d3.json("data/checks.json").catch(() => null)]);
+  const [net, chk] = await Promise.all([getJSON("data/network.json"), d3.json("data/checks.json").catch(() => null)]);
   const L = D.meta.backtest.launch, C = D.meta.backtest.cut;
   const items = [
     [`${fmtPct(L.p_at_20_model, 0)} vs ${fmtPct(L.p_at_20_baseline, 0)}`,
@@ -169,17 +176,16 @@ function initBacktest(D) {
   }
   drawCalibration(bt);
 
-  Promise.all(D.meta.airlines.map((a) => loadBrand(a.brand))).then((files) => {
-    const blocks = files.map((f) => {
-      const hits = f.backtest.launch.filter((x) => x.rank <= 10);
-      const n = hits.filter((x) => x.hit).length;
-      return { name: f.summary.name, n, hits };
-    }).sort((a, b) => b.n - a.n).slice(0, 6);
+  {
+    const names = Object.fromEntries(D.meta.airlines.map((a) => [a.brand, a.name]));
+    const blocks = Object.entries(D.meta.bt_top10 || {}).map(([b, rows]) => ({
+      name: names[b] || b, n: rows.filter((r) => r[2]).length, hits: rows.map(([a, bb, h]) => ({ a, b: bb, hit: !!h })),
+    })).sort((a, b) => b.n - a.n || (a.name < b.name ? -1 : 1)).slice(0, 6);
     document.getElementById("bt-hits").innerHTML = `<h3>The actual picks: each airline's top 10 new routes as of ${esc(asOf)}</h3>
       <p class="small"><span class="pick hit">Green</span> = flying it regularly by ${esc(bt.launch.outcome_window)}. <span class="pick">Grey</span> = not yet, which is not always wrong: some may still launch.</p>
       <div class="hit-rows">${blocks.map((b) => `<div class="hit-row"><div class="hit-name"><b>${esc(b.name)}</b><span>${b.n} of 10</span></div>
         <div class="hit-picks">${b.hits.map((h) => `<span class="pick${h.hit ? " hit" : ""}" title="${h.hit ? "Launched" : "Not yet"}">${esc(h.a)}–${esc(h.b)}</span>`).join("")}</div></div>`).join("")}</div>`;
-  });
+  }
 }
 
 // Calibration: does a 10% score mean 10% of such routes really launched (or were cut)?
@@ -307,11 +313,17 @@ function initMethod(D) {
       else document.getElementById("to").focus();  // an airport: pick where to fly
     };
     initNational(D, pickRoute);
-    initCanada(D, pickRoute);
     initProof(D);
     initBacktest(D);
     initMethod(D);
-    await initAirlines(D, loadBrand);
+    D.ready.then(() => initCanada(D, pickRoute));
+    // the airline browser downloads a ~0.2 MB airline file: start it only when the section is near
+    const airSec = document.getElementById("airlines");
+    const startAirlines = () => D.ready.then(() => initAirlines(D, loadBrand));
+    if ("IntersectionObserver" in window) {
+      const io = new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting)) { io.disconnect(); startAirlines(); } }, { rootMargin: "600px" });
+      io.observe(airSec);
+    } else startAirlines();
   } catch (err) {
     console.error(err);
     document.querySelector(".plotter").insertAdjacentHTML("beforeend",
