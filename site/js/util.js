@@ -1,0 +1,176 @@
+// Shared helpers: formatting, geometry, the in-browser route model.
+
+export const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+export const fmtInt = (x) => (x == null ? "–" : Math.round(x).toLocaleString("en-US"));
+export function fmtMoney(x) {
+  if (x == null || !isFinite(x)) return "–";
+  const s = x < 0 ? "−" : "";
+  const a = Math.abs(x);
+  if (a >= 1e9) return `${s}$${(a / 1e9).toFixed(2)}B`;
+  if (a >= 1e6) return `${s}$${(a / 1e6).toFixed(a >= 1e8 ? 0 : 1)}M`;
+  if (a >= 1e3) return `${s}$${(a / 1e3).toFixed(0)}K`;
+  return `${s}$${a.toFixed(0)}`;
+}
+export const fmtPct = (x, d = 0) => (x == null || !isFinite(x) ? "–" : `${(x * 100).toFixed(d)}%`);
+export const fmtSignedPct = (x) => (x == null || !isFinite(x) ? "–" : `${x >= 0 ? "+" : "−"}${Math.abs(x * 100).toFixed(0)}%`);
+export const fmtMi = (x) => `${fmtInt(x)} mi`;
+
+export function haversine(a, b) {
+  const r = Math.PI / 180;
+  const h = Math.sin(((b.lat - a.lat) * r) / 2) ** 2 +
+    Math.cos(a.lat * r) * Math.cos(b.lat * r) * Math.sin(((b.lon - a.lon) * r) / 2) ** 2;
+  return 3958.8 * 2 * Math.asin(Math.sqrt(h));
+}
+
+export const pairKey = (x, y) => (x < y ? `${x}-${y}` : `${y}-${x}`);
+export const sigmoid = (z) => 1 / (1 + Math.exp(-z));
+
+export function monthRanges(months) {
+  const s = new Set(months);
+  if (!s.size) return "";
+  if (s.size === 12) return "year-round";
+  const prev = (m) => ((m + 10) % 12) + 1;
+  const next = (m) => (m % 12) + 1;
+  const starts = [...s].sort((a, b) => a - b).filter((m) => !s.has(prev(m)));
+  return starts.map((st) => {
+    let e = st;
+    while (s.has(next(e))) e = next(e);
+    return st === e ? MONTHS[st - 1] : `${MONTHS[st - 1]}–${MONTHS[e - 1]}`;
+  }).join(", ");
+}
+
+export const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+// ---------- tooltip ----------
+const tip = () => document.getElementById("tooltip");
+export function showTip(evt, html) {
+  const t = tip();
+  t.innerHTML = html;
+  t.hidden = false;
+  const pad = 14;
+  const w = t.offsetWidth, h = t.offsetHeight;
+  let x = evt.clientX + pad, y = evt.clientY + pad;
+  if (x + w > window.innerWidth - 8) x = evt.clientX - w - pad;
+  if (y + h > window.innerHeight - 8) y = evt.clientY - h - pad;
+  t.style.left = `${x}px`;
+  t.style.top = `${y}px`;
+}
+export const hideTip = () => { tip().hidden = true; };
+
+export const reducedMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+// ---------- the route model, mirrored from Python (model.py, pipeline.py) ----------
+export const LAUNCH_PHRASES = {
+  log_od: ["big existing passenger flow", "little passenger demand today"],
+  log_mkt_od: ["large city-pair market", "small city-pair market"],
+  log_grav: ["demand model expects strong nonstop traffic", "demand model expects weak traffic"],
+  brand_od_share: ["airline already carries these passengers via connections", "passengers mostly fly other airlines"],
+  log_brand_od: ["airline already sells many tickets here", "airline sells few tickets here"],
+  log_dist: ["longer flight", "short flight"],
+  dist_ratio: ["long flight for this fleet", "comfortably within the fleet's range"],
+  fare_per_mile: ["high fares per mile", "low fares per mile"],
+  n_comp_all: ["market already proven by other airlines", "no one else flies it nonstop"],
+  log_comp_seats: ["rivals fly lots of seats", "little rival capacity"],
+  hub_big: ["anchored at one of the airline's big bases", "no strong base at either end"],
+  hub_small: ["airline is strong at both ends", "weak presence at the smaller end"],
+  both_stations: ["airline already serves both airports", "would need a new station"],
+  prev_served: ["airline flew it recently (resumption)", "not flown recently"],
+  brand_growth: ["airline is growing", "airline is shrinking"],
+  nonstop_share: ["travellers here already fly nonstop", "travellers mostly connect today"],
+};
+
+/** Feature vector for brand b on pair p (mirrors features._common_features). */
+export function launchFeatures(D, b, A, B, dist) {
+  const key = pairKey(A, B);
+  const p = D.pairIndex.get(key) || {};
+  const prof = D.meta.brand_profile[b];
+  const apts = D.pairs.brand_apts[b] || {};
+  const da = apts[A] || 0, db = apts[B] || 0;
+  const od = p.od || 0;
+  const bod = (D.pairs.brand_od[key] || {})[b] || 0;
+  const rawFare = p.fare || Math.exp(prof.fare_c + prof.fare_e * Math.log(Math.max(dist, 50)));
+  return {
+    log_od: Math.log1p(od),
+    log_mkt_od: Math.log1p(p.mkt || od),
+    log_grav: Math.log1p(p.grav || 0),
+    brand_od_share: od > 0 ? bod / od : 0,
+    log_brand_od: Math.log1p(bod),
+    log_dist: Math.log(dist),
+    dist_ratio: dist / prof.max_dist,
+    fare_per_mile: Math.log(rawFare / Math.max(dist, 100)),
+    n_comp_all: p.nb || 0,
+    log_comp_seats: Math.log1p(p.ps || 0),
+    hub_big: Math.log1p(Math.max(da, db)),
+    hub_small: Math.log1p(Math.min(da, db)),
+    both_stations: da > 0 && db > 0 ? 1 : 0,
+    prev_served: D.prevSet[b]?.has(key) ? 1 : 0,
+    brand_growth: prof.growth,
+    nonstop_share: p.ns || 0,
+    // for the passenger-sizing model
+    n_comp: p.nb || 0,
+  };
+}
+
+export function scoreLaunch(D, b, f) {
+  const m = D.meta.models.launch;
+  let z = m.intercept + (m.coef[`brand_${b}`] || 0);
+  const contrib = {};
+  for (const k of m.features) {
+    const sd = m.std[k] || 1;
+    let x = (f[k] - m.mean[k]) / sd;
+    if (!isFinite(x)) x = 0;
+    x = Math.max(-5, Math.min(5, x));
+    contrib[k] = { c: m.coef[k] * x, high: x > 0 };
+    z += m.coef[k] * x;
+  }
+  return { prob: sigmoid(z), contrib };
+}
+
+/** Passengers, seats, revenue, cost and margin for brand b flying the pair. */
+export function sizeRoute(D, b, f, dist) {
+  const pm = D.meta.pax_model;
+  const prof = D.meta.brand_profile[b];
+  let z = pm.intercept + (pm.brand[b] || 0);
+  for (const k of pm.features) z += pm.coef[k] * f[k];
+  const pax = Math.exp(z);
+  const seats = pax / prof.med_lf;
+  const fare = Math.exp(prof.fare_c + prof.fare_e * Math.log(Math.max(dist, 50))) * prof.k_rev;
+  const rev = pax * fare;
+  const cost = seats * dist * prof.k_cost * Math.pow(dist / prof.stage, D.meta.stage_elasticity);
+  return { pax, seats, fare, rev, cost, margin: rev - cost, mpct: (rev - cost) / rev, daily: seats / 365 / 2 / 150 };
+}
+
+// +1: a high value should help a launch; -1: should hurt; 0: either way reads fine.
+// Correlated features can carry "backwards" coefficients inside the model (e.g. a high
+// value of one demand measure offsetting another); those are left out of the reasons.
+export const LAUNCH_INTUITION = {
+  log_od: 1, log_mkt_od: 1, log_grav: 1, brand_od_share: 1, log_brand_od: 1, log_dist: 0,
+  dist_ratio: -1, fare_per_mile: 1, n_comp_all: 0, log_comp_seats: 0, hub_big: 1, hub_small: 1,
+  both_stations: 1, prev_served: 1, brand_growth: 1, nonstop_share: 0,
+};
+function reads(intuition, k, v) {
+  const d = intuition[k] ?? 0;
+  if (d === 0) return true;
+  const helps = v.c > 0;
+  return (v.high ? d > 0 : d < 0) === helps;
+}
+export function topReasons(contrib, phrases, n = 3, intuition = LAUNCH_INTUITION) {
+  const arr = Object.entries(contrib).filter(([k, v]) => reads(intuition, k, v)).sort((a, b) => b[1].c - a[1].c);
+  const pros = arr.filter(([, v]) => v.c > 0.05).slice(0, n).map(([k, v]) => phrases[k]?.[v.high ? 0 : 1] || k);
+  const cons = arr.filter(([, v]) => v.c < -0.05).sort((a, b) => a[1].c - b[1].c).slice(0, n)
+    .map(([k, v]) => phrases[k]?.[v.high ? 0 : 1] || k);
+  return { pros, cons };
+}
+
+/** Seasonality for a pair from the two airports' monthly passenger index. */
+export function pairSeason(apA, apB) {
+  if (!apA?.s || !apB?.s) return null;
+  let idx = apA.s.map((v, i) => Math.sqrt(Math.max(v, 0.05) * Math.max(apB.s[i], 0.05)));
+  const mean = idx.reduce((s, v) => s + v, 0) / 12;
+  idx = idx.map((v) => v / mean);
+  const min = Math.min(...idx);
+  const strong = idx.map((v, i) => (v >= 0.95 ? i + 1 : 0)).filter(Boolean);
+  const peak = idx.map((v, i) => (v >= 1.0 ? i + 1 : 0)).filter(Boolean);
+  return { idx, yearRound: min >= 0.8, strong: monthRanges(strong), peak: monthRanges(peak) };
+}

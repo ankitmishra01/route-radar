@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Route Radar: where US airlines should fly next</title>
+<meta name="description" content="An open, backtested route planner for US airlines. Check any route, see what each airline should launch or cut, and when to fly it.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@500;600;700&family=Barlow:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="css/site.css">
+</head>
+<body>
+<a class="skip" href="#checker">Skip to the route checker</a>
+<header class="top">
+  <a class="brand" href="#">Route Radar</a>
+  <nav aria-label="Sections">
+    <a href="#checker">Check a route</a>
+    <a href="#airlines">Airlines</a>
+    <a href="#backtest">Does it work?</a>
+    <a href="#method">Method and data</a>
+  </nav>
+</header>
+
+<main>
+<section id="checker" class="checker" aria-labelledby="checker-title">
+  <div class="chart-frame">
+    <svg id="checker-map" class="map" role="img" aria-label="Map of the route being checked"></svg>
+    <div class="plotter">
+      <h1 id="checker-title">Should anyone fly this route?</h1>
+      <p class="lede">Pick two airports. Route Radar checks demand, fares, competition, cost and range from public US flight and ticket data, then gives a verdict.</p>
+      <form id="route-form" autocomplete="off">
+        <label for="from">From</label>
+        <input id="from" list="airport-list" placeholder="JFK or New York" required>
+        <label for="to">To</label>
+        <input id="to" list="airport-list" placeholder="MRU or Mauritius" required>
+        <button type="submit">Check route</button>
+      </form>
+      <datalist id="airport-list"></datalist>
+      <p class="try">Try
+        <button class="chip" data-pair="JFK-MRU">JFK–MRU</button>
+        <button class="chip" data-pair="AUS-RDU">AUS–RDU</button>
+        <button class="chip" data-pair="BNA-SAN">BNA–SAN</button>
+        <button class="chip" data-pair="ORD-LAX">ORD–LAX</button>
+      </p>
+      <button id="explore-btn" class="ghost" hidden>Show the best new routes from <span id="explore-apt"></span></button>
+    </div>
+    <aside id="verdict" class="verdict" aria-live="polite" hidden></aside>
+  </div>
+</section>
+
+<section id="airlines" class="airlines" aria-labelledby="airlines-title">
+  <div class="section-head">
+    <h2 id="airlines-title">What each airline should launch, cut and re-time</h2>
+    <p id="airlines-sub" class="sub"></p>
+  </div>
+  <div id="airline-picker" class="picker" role="tablist" aria-label="Airline"></div>
+  <div class="airline-body">
+    <div class="map-col">
+      <svg id="airline-map" class="map" role="img" aria-label="Airline network map"></svg>
+      <div class="legend" aria-hidden="true">
+        <span><i class="sw net"></i>Flown today</span>
+        <span><i class="sw launch"></i>Launch pick</span>
+        <span><i class="sw cut"></i>Cut pick</span>
+      </div>
+      <div id="airline-summary" class="summary"></div>
+    </div>
+    <div class="list-col">
+      <div class="tabs" role="tablist" aria-label="Recommendation type">
+        <button role="tab" aria-selected="true" data-tab="launch">Launch</button>
+        <button role="tab" aria-selected="false" data-tab="cut">Cut</button>
+        <button role="tab" aria-selected="false" data-tab="timing">Timing</button>
+        <button role="tab" aria-selected="false" data-tab="network">All routes</button>
+      </div>
+      <div id="rec-list" class="rec-list"></div>
+    </div>
+  </div>
+  <div id="route-detail" class="route-detail" hidden></div>
+</section>
+
+<section id="backtest" class="backtest" aria-labelledby="bt-title">
+  <div class="section-head">
+    <h2 id="bt-title">Does it work? We tested it on what airlines actually did</h2>
+    <p id="bt-sub" class="sub"></p>
+  </div>
+  <div id="bt-charts" class="bt-charts"></div>
+  <div id="bt-hits" class="bt-hits"></div>
+</section>
+
+<section id="method" class="method" aria-labelledby="method-title">
+  <h2 id="method-title">Method and data</h2>
+  <div class="prose" id="method-body"></div>
+</section>
+</main>
+
+<footer class="foot">
+  <p>Built with Claude Code from public US Department of Transportation data. Estimates, not airline guidance. Source code and database on <a href="https://github.com/ankitmishra01/route-radar">GitHub</a>.</p>
+</footer>
+
+<div id="tooltip" class="tooltip" role="tooltip" hidden></div>
+<script src="https://cdn.jsdelivr.net/npm/d3@7.9.0/dist/d3.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/topojson-client@3.1.0/dist/topojson-client.min.js"></script>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>

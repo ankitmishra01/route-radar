@@ -1,0 +1,30 @@
+[project]
+name = "route-radar"
+version = "0.1.0"
+description = "Open, backtested route planner for US airlines: where to fly next, what to cut, when to fly it."
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+  "duckdb>=1.1",
+  "pandas>=2.2",
+  "numpy>=1.26",
+  "scikit-learn>=1.5",
+  "pyarrow>=17",
+  "requests>=2.32",
+  "scipy>=1.13",
+]
+
+[project.scripts]
+route-radar = "route_radar.cli:main"
+
+[dependency-groups]
+dev = [
+    "pytest>=8",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/route_radar"]

@@ -1,0 +1,251 @@
+"""Write the static site's JSON from the DuckDB database."""
+from __future__ import annotations
+
+import datetime as dt
+import json
+
+import numpy as np
+import pandas as pd
+
+from . import db
+from .config import canon_src, BRANDS, LIVE_YEAR, PROCESSED, SITE_DATA, Window
+
+# Approximate maximum published ranges (statute miles, typical 2-class
+# configuration). Real-world range with full payload is lower; the checker
+# applies a 10% reserve.
+AIRCRAFT = [
+    {"type": "Embraer E175", "range": 2200, "seats": 76, "kind": "regional"},
+    {"type": "Airbus A220-300", "range": 3900, "seats": 140, "kind": "narrowbody"},
+    {"type": "Boeing 737 MAX 8", "range": 4100, "seats": 172, "kind": "narrowbody"},
+    {"type": "Airbus A321neo", "range": 4000, "seats": 196, "kind": "narrowbody"},
+    {"type": "Airbus A321LR", "range": 4600, "seats": 190, "kind": "narrowbody"},
+    {"type": "Airbus A321XLR", "range": 5400, "seats": 180, "kind": "narrowbody"},
+    {"type": "Boeing 767-300ER", "range": 6900, "seats": 211, "kind": "widebody"},
+    {"type": "Boeing 787-8", "range": 8400, "seats": 242, "kind": "widebody"},
+    {"type": "Airbus A330-900neo", "range": 8300, "seats": 287, "kind": "widebody"},
+    {"type": "Boeing 787-9", "range": 8800, "seats": 290, "kind": "widebody"},
+    {"type": "Boeing 777-300ER", "range": 8500, "seats": 350, "kind": "widebody"},
+    {"type": "Airbus A350-900", "range": 9300, "seats": 315, "kind": "widebody"},
+    {"type": "Airbus A350-1000", "range": 10000, "seats": 350, "kind": "widebody"},
+    {"type": "Boeing 777-200LR", "range": 9800, "seats": 300, "kind": "widebody"},
+    {"type": "Airbus A350-900ULR", "range": 11100, "seats": 161, "kind": "ultra-long-haul"},
+]
+
+
+def _r(x, n=0):
+    if x is None or (isinstance(x, float) and not np.isfinite(x)):
+        return None
+    return round(float(x), n) if n else int(round(float(x)))
+
+
+def _clean(o):
+    """NaN/inf -> None recursively (pandas fills missing text with float NaN)."""
+    if isinstance(o, float):
+        return o if np.isfinite(o) else None
+    if isinstance(o, dict):
+        return {k: _clean(v) for k, v in o.items()}
+    if isinstance(o, (list, tuple)):
+        return [_clean(v) for v in o]
+    if isinstance(o, np.generic):
+        return _clean(o.item())
+    if o is pd.NA or o is pd.NaT:
+        return None
+    return o
+
+
+def _write(name: str, obj) -> int:
+    p = SITE_DATA / name
+    p.parent.mkdir(parents=True, exist_ok=True)
+    # allow_nan=False: fail the export rather than ship invalid JSON
+    txt = json.dumps(_clean(obj), separators=(",", ":"), default=lambda o: None, allow_nan=False)
+    p.write_text(txt)
+    return len(txt)
+
+
+def run() -> None:
+    con = db.connect()
+    meta = db.meta()
+    q = lambda sql: con.execute(sql).df()  # noqa: E731
+
+    econ = q(f"SELECT * FROM route_economics WHERE window_year = {LIVE_YEAR} AND regular")
+    trims = q("SELECT brand, a, b, season_verdict, trim_months, flown_months FROM seasonal_trims")
+    econ = econ.merge(trims, on=["brand", "a", "b"], how="left")
+    launch = q("SELECT * FROM launch_recs")
+    cut = q("SELECT * FROM cut_recs")
+    cal = q(f"SELECT * FROM calibration WHERE window_year = {LIVE_YEAR}")
+    sidx = q("SELECT * FROM seasonal_index")
+    airports = q("SELECT * FROM airports")
+    pairs = q("SELECT * FROM live_pairs")
+    pair_brand = q("SELECT * FROM live_pair_brand")
+    bapts = q("SELECT * FROM live_brand_airports")
+    prev = q("SELECT * FROM live_prev_served")
+    bt_top = q("SELECT * FROM backtest_top")
+    pak = q("SELECT * FROM precision_at_k")
+
+    live_brands = [b for b in meta["live_brands"] if b in meta["brand_profile"]]
+    used_apts: set[str] = set()
+
+    # ---------- per-airline files ----------
+    index = []
+    for b in live_brands:
+        g = econ[econ.brand == b].sort_values("pax", ascending=False)
+        routes = []
+        for _, r in g.iterrows():
+            used_apts.update([r.a, r.b])
+            routes.append({
+                "a": r.a, "b": r.b, "deps": _r(r.deps), "pax": _r(r.pax), "seats": _r(r.seats),
+                "lf": _r(r.lf, 3), "dist": _r(r.dist), "fare": _r(r.fare), "rev": _r(r.revenue),
+                "cost": _r(r.cost), "margin": _r(r.margin), "mpct": _r(r.margin_pct, 3),
+                "src": r.fare_source, "months": _r(r.months_active), "reg": _r(r.regional_share, 2),
+                "pax_m": [_r(r[f"pax_m{m:02d}"]) for m in range(1, 13)],
+                "lf_m": [_r(r[f"lf_m{m:02d}"], 3) for m in range(1, 13)],
+                "margin_m": [_r(r[f"margin_m{m:02d}"]) for m in range(1, 13)],
+                "season": r.season_verdict, "trim": r.trim_months,
+            })
+        lr = launch[launch.brand == b].sort_values("prob", ascending=False)
+        launches = []
+        for _, r in lr.iterrows():
+            used_apts.update([r.a, r.b])
+            launches.append({
+                "a": r.a, "b": r.b, "dist": _r(r.dist), "prob": _r(r.prob, 4),
+                "reasons": json.loads(r.reasons), "od": _r(r.od_pax), "grav": _r(r.grav_ns),
+                "comp": _r(r.n_comp_all), "pax": _r(r.est_pax), "seats": _r(r.est_seats),
+                "fare": _r(r.est_fare), "rev": _r(r.est_revenue), "cost": _r(r.est_cost),
+                "margin": _r(r.est_margin), "mpct": _r(r.est_margin_pct, 3),
+                "season": r.season, "peak": r.peak_months, "resume": bool(r.prev_served),
+            })
+        cr = cut[cut.brand == b].sort_values("prob", ascending=False)
+        cuts = []
+        for _, r in cr.iterrows():
+            cuts.append({
+                "a": r.a, "b": r.b, "dist": _r(r.dist), "prob": _r(r.prob, 4),
+                "reasons": json.loads(r.reasons), "pax": _r(r.pax), "lf": _r(r.lf, 3),
+                "rev": _r(r.revenue), "cost": _r(r.cost), "margin": _r(r.margin),
+                "mpct": _r(r.margin_pct, 3), "yoy": _r(r.pax_yoy, 3), "comp": _r(r.n_comp),
+                "season": r.season,
+            })
+        c = cal[cal.brand == b].iloc[0]
+        summary = {
+            "brand": b, "name": BRANDS[b], "routes": len(routes),
+            "pax": _r(g.pax.sum()), "rev": _r(g.revenue.sum()), "cost": _r(g.cost.sum()),
+            "margin": _r(g.margin.sum()), "reported_rev": _r(c.reported_rev), "reported_exp": _r(c.reported_exp),
+            "pl_source": c.pl_source, "casm": _r(c.casm * 100, 2), "losing_routes": int((g.margin < 0).sum()),
+            "seasonal_trims": int(g.trim_months.fillna("").ne("").sum()),
+        }
+        hits = bt_top[(bt_top.brand == b)].sort_values(["kind", "rank"])
+        backtest = {
+            kind: [{"a": r.a, "b": r.b, "rank": int(r["rank"]), "hit": bool(r.label)}
+                   for _, r in hits[(hits.kind == kind) & (hits["rank"] <= 20)].iterrows()]
+            for kind in ("launch", "cut")
+        }
+        _write(f"brands/{b}.json", {"summary": summary, "routes": routes, "launch": launches,
+                                    "cut": cuts, "backtest": backtest})
+        index.append(summary)
+
+    # ---------- airports ----------
+    apts = airports.set_index("iata")
+    active = set(bapts.apt) | used_apts
+    sidx = sidx.set_index("apt")
+    apt_rows = []
+    for a in sorted(active):
+        if a not in apts.index:
+            continue
+        r = apts.loc[a]
+        apt_rows.append({
+            "i": a, "n": r["name"], "c": r.city, "r": r.region, "co": r.country,
+            "lat": _r(r.lat, 3), "lon": _r(r.lon, 3),
+            "s": [_r(sidx.loc[a, f"m{m:02d}"], 2) for m in range(1, 13)] if a in sidx.index else None,
+        })
+
+    # ---------- international (T-100 International Segment, live window) ----------
+    w = Window(LIVE_YEAR)
+    intl = con.execute(
+        f"""
+        WITH t AS (
+          SELECT CASE WHEN ORIGIN_COUNTRY = 'US' THEN ORIGIN ELSE DEST END AS us,
+                 CASE WHEN ORIGIN_COUNTRY = 'US' THEN DEST ELSE ORIGIN END AS fx,
+                 CASE WHEN ORIGIN_COUNTRY = 'US' THEN DEST_COUNTRY ELSE ORIGIN_COUNTRY END AS cc,
+                 CASE WHEN ORIGIN_COUNTRY = 'US' THEN DEST_COUNTRY_NAME ELSE ORIGIN_COUNTRY_NAME END AS country,
+                 CASE WHEN ORIGIN_COUNTRY = 'US' THEN DEST_CITY_NAME ELSE ORIGIN_CITY_NAME END AS city,
+                 UNIQUE_CARRIER AS car, CARRIER_NAME AS car_name,
+                 CAST(PASSENGERS AS DOUBLE) AS pax, CAST(SEATS AS DOUBLE) AS seats,
+                 CAST(DEPARTURES_PERFORMED AS DOUBLE) AS deps, CAST(DISTANCE AS DOUBLE) AS dist
+          FROM {canon_src(f"'{PROCESSED}/intl_*.parquet'")}
+          WHERE CLASS = 'F' AND CAST(SEATS AS DOUBLE) > 0
+            AND (ORIGIN_COUNTRY = 'US') <> (DEST_COUNTRY = 'US')
+            AND CAST(YEAR AS INT) * 100 + CAST(MONTH AS INT) BETWEEN {w.ym_lo} AND {w.ym_hi})
+        SELECT us, fx, any_value(cc) AS cc, any_value(country) AS country, any_value(city) AS city,
+               sum(pax) AS pax, sum(seats) AS seats, sum(deps) / 2 AS deps, avg(dist) AS dist,
+               string_agg(DISTINCT car_name, '; ') AS carriers
+        FROM t GROUP BY us, fx HAVING sum(deps) >= 20
+        """
+    ).df()
+    intl_rows = [[r.us, r.fx, r.cc, r.country, _r(r.pax), _r(r.seats), _r(r.deps), _r(r.dist), r.carriers]
+                 for _, r in intl.iterrows()]
+    for fx in sorted(set(intl.fx) - {a["i"] for a in apt_rows}):
+        if fx in apts.index:
+            r = apts.loc[fx]
+            apt_rows.append({"i": fx, "n": r["name"], "c": r.city, "r": r.region, "co": r.country,
+                             "lat": _r(r.lat, 3), "lon": _r(r.lon, 3), "s": None})
+    # every other large/medium airport worldwide, so any pair can be checked
+    world = airports[airports.type.isin(["large_airport", "medium_airport"])]
+    have = {a["i"] for a in apt_rows}
+    for _, r in world[~world.iata.isin(have)].iterrows():
+        apt_rows.append({"i": r.iata, "n": r["name"], "c": r.city, "r": r.region, "co": r.country,
+                         "lat": _r(r.lat, 3), "lon": _r(r.lon, 3), "s": None, "x": 1})
+
+    # ---------- pair stats for the in-browser Route Checker ----------
+    served = econ[["brand", "a", "b", "deps", "pax", "lf", "margin_pct", "season_verdict"]]
+    sp = set(zip(served.a, served.b))
+    keep = pairs[(pairs.od_pax >= 1000) | pairs.apply(lambda r: (r.a, r.b) in sp, axis=1)]
+    keep = keep[keep.a.isin(active) & keep.b.isin(active)]
+    comp = served.groupby(["a", "b"]).agg(nb=("brand", "nunique")).reset_index()
+    seats = econ.groupby(["a", "b"]).seats.sum().rename("ps").reset_index()
+    keep = keep.merge(comp, on=["a", "b"], how="left").merge(seats, on=["a", "b"], how="left").fillna({"nb": 0, "ps": 0})
+    pb = pair_brand[pair_brand.brand.isin(live_brands)]
+    pb = pb.merge(keep[["a", "b", "od_pax"]], on=["a", "b"])
+    pb = pb[pb.brand_od_pax >= 0.01 * pb.od_pax]
+    pbd: dict[str, dict] = {}
+    for _, r in pb.iterrows():
+        pbd.setdefault(f"{r.a}-{r.b}", {})[r.brand] = _r(r.brand_od_pax)
+    srv: dict[str, list] = {}
+    for _, r in served.iterrows():
+        srv.setdefault(f"{r.a}-{r.b}", []).append([r.brand, _r(r.deps), _r(r.pax), _r(r.lf, 3),
+                                                  _r(r.margin_pct, 3), r.season_verdict])
+    pair_obj = {
+        "cols": ["a", "b", "od", "mkt", "ns", "fare", "gc", "grav", "nb", "ps"],
+        "rows": [[r.a, r.b, _r(r.od_pax), _r(r.mkt_od_pax), _r(r.nonstop_share, 3), _r(r.od_fare),
+                  _r(r.gc_miles), _r(r.grav_ns), _r(r.nb), _r(r.ps)] for _, r in keep.iterrows()],
+        "brand_od": pbd,
+        "served": srv,
+        "brand_apts": {b: {r.apt: _r(r.deps) for _, r in bapts[bapts.brand == b].iterrows()} for b in live_brands},
+        "prev": {b: sorted(f"{r.a}-{r.b}" for _, r in prev[prev.brand == b].iterrows()) for b in live_brands},
+    }
+
+    # ---------- meta ----------
+    pk20 = pak[(pak.k == 20)].groupby(["kind", "method"]).apply(
+        lambda d: d.hits.sum() / (20 * len(d))).unstack().round(3).to_dict(orient="index")
+    out_meta = {
+        "generated": dt.date.today().isoformat(),
+        "windows": meta["windows"],
+        "backtest": meta["backtest"],
+        "p_at_20": pk20,
+        "models": meta["models"],
+        "pax_model": meta["pax_model"],
+        "gravity": meta["gravity"],
+        "brand_profile": meta["brand_profile"],
+        "thresholds": meta["thresholds"],
+        "stage_elasticity": meta["stage_elasticity"],
+        "ended_brands": meta["ended_brands"],
+        "airlines": index,
+        "aircraft": AIRCRAFT,
+    }
+    sizes = {
+        "meta.json": _write("meta.json", out_meta),
+        "airports.json": _write("airports.json", apt_rows),
+        "pairs.json": _write("pairs.json", pair_obj),
+        "intl.json": _write("intl.json", intl_rows),
+    }
+    for k, v in sizes.items():
+        print(f"[export] {k}: {v / 1e6:.2f} MB")
+    print(f"[export] {len(index)} airline files, {len(pair_obj['rows']):,} pairs, {len(intl_rows):,} intl routes")
