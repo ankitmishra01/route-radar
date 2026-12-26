@@ -44,7 +44,7 @@ def ultra_long(apt, mp, me, obs, bands) -> dict:
     k = (d >= ULH_MIN) & (d <= ULH_MAX)
     a, b = ids[i[k]], ids[j[k]]
     lo_, hi_ = np.where(a < b, a, b), np.where(a < b, b, a)
-    X = g.pair_features(apt.loc[lo_].reset_index(), apt.loc[hi_].reset_index())
+    X = g.pair_features(apt.loc[lo_].reset_index(), apt.loc[hi_].reset_index(), g.regular_set(obs))
     pax = g.predict(mp, X)
     ex = me.predict_proba(X[g.FEATURES].to_numpy(float))[:, 1]
     cont = g.continents()
@@ -58,9 +58,27 @@ def ultra_long(apt, mp, me, obs, bands) -> dict:
                      int(round(p * bd["p90"], -2)), int(o.get((x, y), 0))])
     # ranked by how often comparable pairs have a nonstop: the passenger figure assumes a nonstop
     # runs and is not reliable for pairs unlike any route flown today
-    rows.sort(key=lambda r: -r[4])
-    return {"cols": ["a", "b", "dist", "pax", "exists", "lo", "hi", "observed"], "rows": rows[:300],
+    # Every pair a source counts as flown is kept (Perth-London was missing when only the top 300
+    # by model probability were kept); then the likeliest unflown pairs fill the list.
+    rows.sort(key=lambda r: (r[7] == 0, -r[4]))
+    flown = [r for r in rows if r[7] > 0]
+    rest = sorted([r for r in rows if r[7] == 0], key=lambda r: -r[4])[:max(300 - len(flown), 150)]
+    rows = sorted(flown + rest, key=lambda r: -r[4])
+    return {"cols": ["a", "b", "dist", "pax", "exists", "lo", "hi", "observed"], "rows": rows,
             "pairs": len(rows), "need_daily": int(need), "min_mi": ULH_MIN, "max_mi": ULH_MAX, "seats": SUNRISE_SEATS}
+
+
+def econ_meta(meta: dict) -> dict:
+    """Measured international fares and costs (US airlines) + published foreign airline unit costs."""
+    from . import airline_costs as ac, intl_economics as ie
+    j = ie.points()
+    f = ie.fit(j, meta)
+    us_cask = float(j.exp.sum() / (j.asm.sum() * 1.609344) * 100)
+    f["us_intl_cents_ask"] = round(us_cask, 3)
+    f["airlines"] = ac.factors(us_cask)
+    f["cabin"] = ac.CABIN_MULTIPLES
+    f["premium_seat_share"] = ac.US_PREMIUM_SEAT_SHARE
+    return f
 
 
 def run() -> dict:
@@ -92,16 +110,21 @@ def run() -> dict:
     cont = g.continents()
     # full precision on model inputs: a rounded value can land on the other side of a tree split
     rows = [[i, r["name"], r["municipality"], r["iso_country"], float(r["lat"]), float(r["lon"]), _r(r["catch_pop"]),
-             _r(r["gdp_pc"], 6), _r(r["wd_pax"]), int(r["large"]), cont.get(r["iso_country"], "")] for i, r in apt.iterrows()]
+             _r(r["gdp_pc"], 6), _r(r["wd_pax"]), int(r["large"]), cont.get(r["iso_country"], ""),
+             int(r["conn_n"]), r["conn_single"]] for i, r in apt.iterrows()]
     (OUT / "airports.json").write_text(json.dumps(
-        {"cols": ["iata", "name", "city", "cc", "lat", "lon", "pop", "gdp", "wd", "large", "cont"], "rows": rows},
+        {"cols": ["iata", "name", "city", "cc", "lat", "lon", "pop", "gdp", "wd", "large", "cont", "conn", "single"], "rows": rows},
         separators=(",", ":"), ensure_ascii=False))
 
     o = obs[obs.pax >= 1000]
-    short = {"US DOT T-100 Domestic": "T100", "US DOT T-100 International": "T100I", "UK CAA": "CAA", "Eurostat": "ESTAT"}
+    short = {"US DOT T-100 Domestic": "T100", "US DOT T-100 International": "T100I", "UK CAA": "CAA", "Eurostat": "ESTAT",
+             "Brazil ANAC": "ANAC", "Australia BITRE": "BITRE"}
     (OUT / "observed.json").write_text(json.dumps(
         {"year": observed.YEAR, "cols": ["a", "b", "pax", "src"],
-         "rows": [[a, b, int(p), short[s]] for a, b, p, s in zip(o.a, o.b, o.pax, o.source)]}, separators=(",", ":")))
+         "rows": [[a, b, int(p), short[s]] for a, b, p, s in zip(o.a, o.b, o.pax, o.source)],
+         # passengers on flights that stop on the way (BITRE counts where they board and leave)
+         "through": [[a, b, int(p)] for a, b, p in obs.attrs.get("through", pd.DataFrame(columns=["a", "b", "pax"])).itertuples(index=False)]},
+        separators=(",", ":")))
 
     vis, nts = statcan_travel.load()
     nat = nts[nts.province == "Canada"].dropna(subset=["cc", "visits"]).set_index("cc").visits
@@ -124,7 +147,7 @@ def run() -> dict:
     sa, sb = rng.choice(ids, 200), rng.choice(ids, 200)
     keep = sa != sb
     A, B = apt.loc[sa[keep]].reset_index(), apt.loc[sb[keep]].reset_index()
-    X = g.pair_features(A, B)
+    X = g.pair_features(A, B, g.regular_set(obs))
     samples = [[a, b, round(float(p), 3), round(float(e), 6)] for a, b, p, e in zip(
         sa[keep], sb[keep], g.predict(mp, X), me.predict_proba(X[g.FEATURES].to_numpy(float))[:, 1])]
 
@@ -137,5 +160,6 @@ def run() -> dict:
     meta = json.loads(meta_f.read_text())
     meta["global"] = {"training_routes": acc["training_routes"], "year": acc["year"], "bands": bands,
                       "regions": [h["region"] for h in acc["pax_holdout"]]}
+    meta["global"]["econ"] = econ_meta(meta)
     meta_f.write_text(json.dumps(meta, separators=(",", ":"), allow_nan=False))
     return acc

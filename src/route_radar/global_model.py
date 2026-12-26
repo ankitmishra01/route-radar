@@ -17,11 +17,13 @@ from .config import RAW
 from .sources.names import airports
 
 FEATURES = ["lpop_lo", "lpop_hi", "lgdp_lo", "lgdp_hi", "lwd_lo", "lwd_hi", "large_n",
-            "ldist", "same_country"]
+            "ldist", "same_country", "lconn_lo", "lconn_hi"]
 HOLDOUT = {  # region name -> test whether a pair touches it
     "United Kingdom": lambda c: c.isin(["GB", "JE", "GG", "IM"]),
     "Canada (transborder)": lambda c: c.eq("CA"),
     "Southern Europe (ES, IT, PT, GR)": lambda c: c.isin(["ES", "IT", "PT", "GR"]),
+    "Brazil": lambda c: c.eq("BR"),
+    "Australia": lambda c: c.eq("AU"),
     "Asia, Africa, Latin America, Oceania": None,  # any pair with one end on those continents
 }
 
@@ -33,7 +35,8 @@ def airport_table() -> pd.DataFrame:
         columns={"iata_code": "iata", "latitude_deg": "lat", "longitude_deg": "lon"})
     a = a.merge(raw.drop_duplicates("iata"), on="iata")
     a = a[a.type.isin(["large_airport", "medium_airport"])].drop_duplicates("iata")
-    return fg.airport_features(a[["iata", "name", "municipality", "lat", "lon", "iso_country", "type"]]).set_index("iata")
+    apt = fg.airport_features(a[["iata", "name", "municipality", "lat", "lon", "iso_country", "type"]]).set_index("iata")
+    return add_connectivity(apt, observed.build())
 
 
 def haversine_mi(lat1, lon1, lat2, lon2):
@@ -42,15 +45,48 @@ def haversine_mi(lat1, lon1, lat2, lon2):
     return 3958.8 * 2 * np.arcsin(np.sqrt(h))
 
 
-def pair_features(A: pd.DataFrame, B: pd.DataFrame) -> pd.DataFrame:
-    """A, B: airport rows aligned by position. Symmetric features (lo/hi order)."""
+def add_connectivity(apt: pd.DataFrame, obs: pd.DataFrame) -> pd.DataFrame:
+    """How many countries each airport has a regular route to, in the sources (count of partner
+    countries), plus the countries reached by exactly one route, so a pair's own route can be left
+    out of its airports' counts (otherwise the feature would give away the answer)."""
+    reg = obs[obs.pax >= MIN_PAX]
+    ctry = apt.iso_country
+    e = pd.concat([pd.DataFrame({"x": reg.a, "c": reg.b.map(ctry)}), pd.DataFrame({"x": reg.b, "c": reg.a.map(ctry)})]).dropna()
+    n = e.groupby(["x", "c"]).size()
+    apt = apt.copy()
+    apt["conn_n"] = n.groupby(level=0).size().reindex(apt.index).fillna(0).astype(int)
+    single = n[n == 1].reset_index().groupby("x").c.agg(lambda v: ",".join(sorted(v)))
+    apt["conn_single"] = single.reindex(apt.index).fillna("")
+    return apt
+
+
+def regular_set(obs: pd.DataFrame) -> set:
+    r = obs[obs.pax >= MIN_PAX]
+    return set(zip(r.a, r.b))
+
+
+def _conn(A, B, reg) -> np.ndarray:
+    n = A.conn_n.to_numpy(float) if "conn_n" in A else np.zeros(len(A))
+    if reg is None or "conn_single" not in A:
+        return np.log1p(n)
+    ia, ib = A["iata"].to_numpy(), B["iata"].to_numpy()
+    own = np.array([bool(sa) and (min(x, y), max(x, y)) in reg and cb in sa.split(",")
+                    for x, y, cb, sa in zip(ia, ib, B.iso_country.to_numpy(), A.conn_single.to_numpy())], dtype=bool)
+    return np.log1p(np.maximum(n - own, 0))
+
+
+def pair_features(A: pd.DataFrame, B: pd.DataFrame, reg: set | None = None) -> pd.DataFrame:
+    """A, B: airport rows aligned by position. Symmetric features (lo/hi order). reg: the set of
+    regular observed pairs (a < b), to leave a pair's own route out of the connectivity counts."""
     pa, pb = np.log1p(A.catch_pop.to_numpy()), np.log1p(B.catch_pop.to_numpy())
     ga = np.log(A.gdp_pc.astype(float).fillna(15000).to_numpy())
     gb = np.log(B.gdp_pc.astype(float).fillna(15000).to_numpy())
     wa, wb = np.log1p(A.wd_pax.astype(float).to_numpy()), np.log1p(B.wd_pax.astype(float).to_numpy())  # NaN = unknown
     d = haversine_mi(A.lat.to_numpy(), A.lon.to_numpy(), B.lat.to_numpy(), B.lon.to_numpy())
     ld = np.log(np.maximum(d, 50))
+    ca, cb = _conn(A, B, reg), _conn(B, A, reg)
     return pd.DataFrame({
+        "lconn_lo": np.minimum(ca, cb), "lconn_hi": np.maximum(ca, cb),
         "lpop_lo": np.minimum(pa, pb), "lpop_hi": np.maximum(pa, pb),
         "lgdp_lo": np.minimum(ga, gb), "lgdp_hi": np.maximum(ga, gb),
         "lwd_lo": np.fmin(wa, wb), "lwd_hi": np.fmax(wa, wb),
@@ -70,7 +106,7 @@ MIN_PAX = 10_000  # a regular route: about 3 weekly round trips on a 70-seat pla
 def training(apt: pd.DataFrame) -> pd.DataFrame:
     o = observed.build()
     o = o[o.a.isin(apt.index) & o.b.isin(apt.index) & (o.a != o.b) & (o.pax >= MIN_PAX)].reset_index(drop=True)
-    X = pair_features(apt.loc[o.a].reset_index(), apt.loc[o.b].reset_index())
+    X = pair_features(apt.loc[o.a].reset_index(), apt.loc[o.b].reset_index(), regular_set(o))
     return pd.concat([o[["a", "b", "pax", "source", "ca", "cb"]], X], axis=1)
 
 
@@ -117,7 +153,9 @@ from sklearn.metrics import roc_auc_score  # noqa: E402
 from .sources.eurostat import REPORTERS  # noqa: E402
 
 # Countries whose sources list every route from their airports, so a missing pair means no route.
-COVERED = {"US", "GB"} | {("GR" if c == "el" else c.upper()) for c in REPORTERS if c != "cz"}
+COVERED = {"US", "GB", "BR"} | {("GR" if c == "el" else c.upper()) for c in REPORTERS if c != "cz"}
+# Australia's source counts international routes only, so its airports join when BITRE is loaded:
+# their domestic pairs stay out of the "no route" examples (see all_pairs).
 
 
 def all_pairs(apt: pd.DataFrame, obs: pd.DataFrame) -> pd.DataFrame:
@@ -125,16 +163,20 @@ def all_pairs(apt: pd.DataFrame, obs: pd.DataFrame) -> pd.DataFrame:
     labelled 1 when a regular route (MIN_PAX+) was observed in 2024."""
     active = set(obs.a) | set(obs.b)
     sched = apt[apt["size"] >= 3] if "size" in apt else apt
-    cov = [i for i in apt.index if apt.at[i, "iso_country"] in COVERED and i in active]
+    covered = COVERED | ({"AU"} if obs.source.eq("Australia BITRE").any() else set())
+    cov = [i for i in apt.index if apt.at[i, "iso_country"] in covered and i in active]
     part = list(sched.index)
     a = np.repeat(cov, len(part)); b = np.tile(part, len(cov))
     keep = a != b
     a, b = a[keep], b[keep]
     lo, hi = np.where(a < b, a, b), np.where(a < b, b, a)
     P = pd.DataFrame({"a": lo, "b": hi}).drop_duplicates().reset_index(drop=True)
-    reg = set(zip(obs.a[obs.pax >= MIN_PAX], obs.b[obs.pax >= MIN_PAX]))
+    ctry = apt.iso_country
+    # Australian domestic pairs are not in BITRE (international only): not evidence of no route
+    P = P[~(ctry.reindex(P.a).eq("AU").to_numpy() & ctry.reindex(P.b).eq("AU").to_numpy())].reset_index(drop=True)
+    reg = regular_set(obs)
     P["y"] = [int((x, y) in reg) for x, y in zip(P.a, P.b)]
-    X = pair_features(apt.loc[P.a].reset_index(), apt.loc[P.b].reset_index())
+    X = pair_features(apt.loc[P.a].reset_index(), apt.loc[P.b].reset_index(), reg)
     P = pd.concat([P, X], axis=1)
     P["ca"], P["cb"] = apt.iso_country.reindex(P.a).to_numpy(), apt.iso_country.reindex(P.b).to_numpy()
     return P

@@ -1,13 +1,34 @@
 // Route economics anywhere: what must be true for a nonstop to pay. Every input can be changed
 // and every step of the sum is printed. Costs: US airlines' reported cost per airborne hour by
-// aircraft size (Form 41 P-5.2) and the average overheads of American, Delta and United. No public
-// fares exist outside the US, so the panel solves for the fare that breaks even; the fares you
-// type are yours, and the cabin price ratios are illustrative until you change them.
+// aircraft size (Form 41 P-5.2) and the average overheads of American, Delta and United, checked
+// against what the same airlines' international flying actually cost (P-1.2 / T-100), and
+// optionally scaled to another airline's published cost per seat-km. Fares: estimated from US
+// airlines' average international fares by trip length; type your own, or clear the box to solve
+// for the fare that breaks even. Cabin multiples come from published premium-revenue figures.
 import { esc, fmtInt, fmtMi, fmtPct, usable } from "./util.js";
 
 const CABIN = { F: "First", J: "Business", W: "Premium economy", Y: "Economy" };
-const RATIO = { F: 5, J: 3.5, W: 1.6, Y: 1 }; // illustrative fare multiples of economy
+const FALLBACK = { F: 5, J: 3.8, W: 1.6, Y: 1 };
+const ratioDefaults = (D) => {
+  const c = D.meta.global?.econ?.cabin;
+  return c ? { F: c.F.value, J: c.J.value, W: c.W.value, Y: 1 } : FALLBACK;
+};
 let S = null;
+
+/** Measured US airlines' average one-way fare at this trip length (all cabins), and the cost per
+ * seat-mile their tickets had to cover. Domestic curve below 2,500 mi, international above. */
+export function fareEstimate(D, dist) {
+  const E = D.meta.global?.econ;
+  if (!E) return null;
+  const [lo, hi] = E.blend;
+  const dom = Math.exp(E.fare_dom.a + E.fare_dom.b * Math.log(dist));
+  const intl = Math.exp(E.fare_intl.a + E.fare_intl.b * Math.log(dist));
+  const t = Math.min(1, Math.max(0, (dist - lo) / (hi - lo)));
+  const avg = Math.exp((1 - t) * Math.log(dom) + t * Math.log(intl));
+  const share = E.premium_seat_share.value, J = E.cabin.J.value;
+  return { avg, econ: avg / (1 + share * (J - 1)), lo: avg * E.fare_spread[0], hi: avg * E.fare_spread[1],
+    casm: Math.exp(E.casm.a + E.casm.b * Math.log(dist)) / 100, E };
+}
 
 function overheads(D) {
   const big = ["AA", "DL", "UA"].map((b) => D.meta.brand_profile[b]).filter(Boolean);
@@ -25,16 +46,18 @@ export function compute(D, x) {
   const hull = x.hull || seats;
   const cph = Math.exp(cc.a + cc.b * Math.log(Math.max(hull, 5))) * oh.bf;
   const ulr = hrs > 16 ? x.ulrExtra : 0;
-  const fly = hrs * cph * (1 + ulr);
-  const seatOh = seats * (oh.seat + oh.asm * x.dist);
+  const fly0 = hrs * cph * (1 + ulr);
+  const seatOh0 = seats * (oh.seat + oh.asm * x.dist);
   const flights = x.weekly * 2 * 52;
   const seatsYr = flights * seats;
   const wanted = seatsYr * x.lf;
   const paxYr = x.demand != null ? Math.min(wanted, x.demand) : wanted;
   const lfEff = paxYr / seatsYr;
   const paxFl = paxYr / flights;
-  const costFl = fly + seatOh + paxFl * oh.pax;
-  const ratios = { ...RATIO, ...(x.ratios || {}) };
+  const k = x.costFactor ?? 1; // another airline's cost level relative to US airlines' international flying
+  const fly = fly0 * k, seatOh = seatOh0 * k, paxCost = oh.pax * k;
+  const costFl = fly + seatOh + paxFl * paxCost;
+  const ratios = { ...ratioDefaults(D), ...(x.ratios || {}) };
   // with one cabin, the "economy" fare is simply the average fare
   const weight = (c) => (Object.keys(cabins).length === 1 ? 1 : ratios[c]);
   const W = Object.entries(cabins).reduce((s, [c, n]) => s + n * weight(c), 0);
@@ -42,8 +65,8 @@ export function compute(D, x) {
   const Y = x.fareY ?? beY;
   const revFl = lfEff * W * Y;
   const fixedFl = fly + seatOh;
-  const beLf = fixedFl / (W * Y - seats * oh.pax);
-  return { cabins, seats, hull, hrs, cph, ulr, fly, seatOh, oh, flights, seatsYr, wanted, paxYr, lfEff, paxFl, costFl,
+  const beLf = fixedFl / (W * Y - seats * paxCost);
+  return { cabins, seats, hull, hrs, cph, ulr, fly, fly0, seatOh, k, paxCost, oh, flights, seatsYr, wanted, paxYr, lfEff, paxFl, costFl,
     W, beY, Y, revFl, beLf, weight, profitFl: revFl - costFl,
     costYr: costFl * flights, revYr: revFl * flights, avgFare: revFl / Math.max(paxFl, 1e-9) };
 }
@@ -53,8 +76,11 @@ export function econPanel(D, ctx) {
   const ok = ctx.planes.filter((a) => usable(a) >= ctx.dist);
   const list = ok.length ? ok : ctx.planes.filter((a) => a.kind === "ultra-long-haul");
   const def = ok.find((a) => a.cabins) && ctx.dist > 8000 ? ok.find((a) => a.cabins) : list.sort((p, q) => p.seats - q.seats)[0];
-  S = { D, ctx, list, def };
+  const fe = fareEstimate(D, ctx.dist);
+  S = { D, ctx, list, def, fe };
   const d = ctx.demand;
+  const R = ratioDefaults(D);
+  const air = fe?.E.airlines || [];
   const opt = (v, l, sel) => `<option value="${v}"${sel ? " selected" : ""}>${esc(l)}</option>`;
   return `<section class="whatif gecon" aria-labelledby="ge-h"><h3 id="ge-h">What would make it pay? Change any number</h3>
     ${ok.length ? "" : `<p class="callout rule-note">No aircraft can fly ${fmtMi(ctx.dist)} nonstop. The sums below show what it would cost if one could, using the longest-range aircraft.</p>`}
@@ -68,17 +94,21 @@ export function econPanel(D, ctx) {
       <label for="ge-dem">Travellers available a year</label>
       <select id="ge-dem">${d.observed != null ? opt("obs", `Observed: ${fmtInt(d.observed)}`, true) : ""}
         ${d.central != null ? opt("c", `Estimate: ${fmtInt(d.central)}`, d.observed == null) + opt("lo", `Low end: ${fmtInt(d.lo)}`) + opt("hi", `High end: ${fmtInt(d.hi)}`) : ""}
+        ${d.through != null ? opt("thru", `On one-stop flights today: ${fmtInt(d.through)}`) : ""}
         ${opt("none", "No limit (fill the seats you aim for)")}</select>
-      <label for="ge-fare">Your economy (or average) fare, one way, US$</label>
+      <label for="ge-cost">Whose costs</label>
+      <select id="ge-cost">${opt(-1, "US airlines' international flying (measured)", true)}${air.map((a, i) => opt(i, `${a.name} (${a.year}): ${Math.round(a.factor * 100)}% of US cost per seat-km`)).join("")}</select>
+      <label for="ge-fare">Economy (or average) fare, one way, US$${fe ? ". Pre-filled with the estimate; clear it to solve for break-even" : ""}</label>
       <input type="number" id="ge-fare" min="0" step="10" placeholder="break-even">
       <label for="ge-ulr">Extra fuel cost on flights over 16 hours</label>
       <input type="number" id="ge-ulr" min="0" max="60" step="1" value="10"> 
-      <fieldset class="ge-ratios"><legend>Fare of each cabin, as a multiple of economy (illustrative)</legend>
-        ${["F", "J", "W"].map((c) => `<label>${CABIN[c]} <input type="number" id="ge-r${c}" min="0.5" max="15" step="0.1" value="${RATIO[c]}"></label>`).join(" ")}</fieldset>
+      <fieldset class="ge-ratios"><legend>Fare of each cabin, as a multiple of economy</legend>
+        ${["F", "J", "W"].map((c) => `<label>${CABIN[c]} <input type="number" id="ge-r${c}" min="0.5" max="15" step="0.1" value="${R[c]}"></label>`).join(" ")}
+        ${fe ? `<p class="small">Business ${R.J}×: Qantas International reports premium cabins earn ${R.J}× the revenue per seat-km of economy (FY26), inside IATA's published range of 3 to 6×. First ${R.F}× and premium economy ${R.W}× are assumptions: no airline publishes them separately.</p>` : ""}</fieldset>
     </div>
     <div id="ge-out" aria-live="polite"></div>
     <button type="button" id="ge-reset" class="btn-quiet">Reset</button>
-    <p class="small">Costs: what US airlines report per airborne hour for an aircraft of this size (Form 41 P-5.2, fitted on ${fmtInt(D.meta.cost_curve.n_types)} aircraft types), times the overhead level of American, Delta and United, plus their overheads per seat, per seat-mile and per passenger. These come from US airlines' own accounts, so for other airlines read them as an order of magnitude. Airlines with lower wages or cheaper fuel will be below them. The 16-hour fuel extra and the cabin fare multiples are assumptions, not measurements: on ultra-long flights the plane burns fuel to carry its own fuel, and premium cabins pay several times economy. Set them to what you believe.</p>
+    <p class="small">Costs: what US airlines report per airborne hour for an aircraft of this size (Form 41 P-5.2, fitted on ${fmtInt(D.meta.cost_curve.n_types)} aircraft types), times the overhead level of American, Delta and United, plus their overheads per seat, per seat-mile and per passenger. On long flights these sums land within a few percent of what the same airlines' international flying actually cost in ${fe?.E.year ?? 2024} (shown in the workings). Other airlines are scaled by their own published total cost per seat-km from their latest annual results, converted at the year's average exchange rate; most of those figures include cargo and short-haul flying, so treat them as approximate. Fares: US airlines' average one-way fare at this trip length (passenger revenue ÷ passengers, Form 41 P-1.2 and T-100, ${fe?.E.year ?? 2024}); economy is that average less the premium cabins, assuming ${Math.round((fe?.E.premium_seat_share.value ?? 0.12) * 100)}% of seats are premium (United, 2025). Other airlines and markets price differently, so the range shows the spread across American, Delta and United in three regions. The 16-hour fuel extra is an assumption: on ultra-long flights the plane burns fuel to carry its own fuel.</p>
   </section>`;
 }
 
@@ -88,15 +118,24 @@ const money = (v) => (isFinite(v) ? `${v < 0 ? "−" : ""}$${fmtInt(Math.abs(Mat
 export function bindEcon(root) {
   const el = (id) => root.querySelector(`#${id}`);
   if (!S || !el("ge-ac")) return;
-  const { D, ctx, list } = S;
+  const { D, ctx, list, fe } = S;
+  const airlines = fe?.E.airlines || [];
+  let typed = false;
+  const estFare = (a) => (fe ? Math.round((a.cabins && Object.keys(a.cabins).length > 1 ? fe.econ : fe.avg) / 10) * 10 : "");
   const draw = () => {
     const a = list[+el("ge-ac").value];
+    if (!typed) el("ge-fare").value = estFare(a);
+    const ci = +el("ge-cost").value, who = ci >= 0 ? airlines[ci] : null;
     const dsel = el("ge-dem").value, dm = ctx.demand;
-    const demand = { obs: dm.observed, c: dm.central, lo: dm.lo, hi: dm.hi, none: null }[dsel];
+    const demand = { obs: dm.observed, c: dm.central, lo: dm.lo, hi: dm.hi, thru: dm.through, none: null }[dsel];
     const fare = el("ge-fare").value === "" ? null : +el("ge-fare").value;
-    const ratios = Object.fromEntries(["F", "J", "W"].map((c) => [c, +el(`ge-r${c}`).value || RATIO[c]]));
-    const r = compute(D, { dist: ctx.dist, seats: a.seats, cabins: a.cabins, hull: a.hull_seats, weekly: +el("ge-wk").value,
-      lf: +el("ge-lf").value / 100, demand, fareY: fare, ratios, ulrExtra: (+el("ge-ulr").value || 0) / 100 });
+    const R = ratioDefaults(D);
+    const ratios = Object.fromEntries(["F", "J", "W"].map((c) => [c, +el(`ge-r${c}`).value || R[c]]));
+    const x = { dist: ctx.dist, seats: a.seats, cabins: a.cabins, hull: a.hull_seats, weekly: +el("ge-wk").value,
+      lf: +el("ge-lf").value / 100, demand, fareY: fare, ratios, ulrExtra: (+el("ge-ulr").value || 0) / 100, costFactor: who ? who.factor : 1 };
+    const r = compute(D, x);
+    const isEst = fe && fare != null && fare === estFare(a);
+    const band = isEst ? [fe.E.fare_spread[0], fe.E.fare_spread[1]].map((m) => compute(D, { ...x, fareY: fare * m })) : null;
     el("ge-wk-out").textContent = el("ge-wk").value;
     el("ge-lf-out").textContent = `${el("ge-lf").value}%`;
     root.querySelector(".ge-ratios").hidden = !a.cabins || Object.keys(a.cabins).length === 1;
@@ -105,33 +144,41 @@ export function bindEcon(root) {
     const rows = [
       ["Airborne hours a flight", r.hrs.toFixed(1), `${D.meta.airtime.c.toFixed(2)} + ${D.meta.airtime.k.toFixed(5)} × ${fmtInt(ctx.dist)} mi (fitted on US flights)`],
       ["Cost per airborne hour", money(r.cph), `Form 41 curve for a ${r.hull}-seat airframe${r.hull !== r.seats ? ` (this one is fitted with ${r.seats})` : ""} × ${r.oh.bf.toFixed(2)} overhead level`],
-      ["Flying cost a flight", money(r.fly), `hours × cost per hour${r.ulr ? ` × ${(1 + r.ulr).toFixed(2)} (over 16 hours)` : ""}`],
-      ["Seat overheads a flight", money(r.seatOh), `${r.seats} seats × ($${r.oh.seat.toFixed(2)} + $${r.oh.asm.toFixed(4)} × ${fmtInt(ctx.dist)} mi)`],
+      ["Flying cost a flight", money(r.fly), `hours × cost per hour${r.ulr ? ` × ${(1 + r.ulr).toFixed(2)} (over 16 hours)` : ""}${r.k !== 1 ? ` × ${r.k.toFixed(2)} (${who.name})` : ""}`],
+      ["Seat overheads a flight", money(r.seatOh), `${r.seats} seats × ($${r.oh.seat.toFixed(2)} + $${r.oh.asm.toFixed(4)} × ${fmtInt(ctx.dist)} mi)${r.k !== 1 ? ` × ${r.k.toFixed(2)}` : ""}`],
       ["Passengers a flight", fmtInt(r.paxFl), `${fmtPct(r.lfEff)} of ${r.seats} seats${r.paxYr < r.wanted - 1 ? " (limited by travellers available)" : ""}`],
-      ["Passenger costs a flight", money(r.paxFl * r.oh.pax), `passengers × $${r.oh.pax.toFixed(2)}`],
+      ["Passenger costs a flight", money(r.paxFl * r.paxCost), `passengers × $${r.paxCost.toFixed(2)}`],
       ["Total cost a flight (one way)", money(r.costFl), "sum of the three"],
       ["Cost per seat flown", money(r.costFl / r.seats), "total ÷ seats"],
+      ...(fe && ctx.dist >= 2500 ? [["Check: cost per seat-mile", `${(r.costFl / r.seats / ctx.dist * 100).toFixed(1)}¢`,
+        `US airlines' international flying at this length cost ${(fe.casm * 100 * r.k).toFixed(1)}¢ a seat-mile${r.k !== 1 ? ` scaled to ${who.name}` : ""} (cost less cargo and other non-ticket revenue, ${fe.E.year})`]] : []),
+      ...(who ? [["Cost level used", `${Math.round(who.factor * 100)}%`, `${who.name}: ${who.cents_ask}¢ per seat-km (${who.scope}) ÷ US airlines' ${fe.E.us_intl_cents_ask.toFixed(2)}¢. Source: ${who.source}`]] : []),
       [multi ? "Break-even economy fare" : "Break-even average fare", money(r.beY), multi ? `cost ÷ (seats filled × fare-weighted seats ${r.W.toFixed(0)})` : "cost ÷ passengers"],
       ...(multi ? [["Break-even fares by cabin", "", Object.entries(r.cabins).map(([c, n]) => `${CABIN[c]} ${money(r.beY * r.weight(c))}`).join(", ")]] : []),
-      ["Fares used", "", fare == null ? "break-even (type a fare to test your own)" : fares],
+      ...(fe ? [["Estimated fare at this length", money(fe.avg), `US airlines' average one-way fare at ${fmtInt(ctx.dist)} mi, all cabins (${money(fe.lo)} to ${money(fe.hi)} across airlines and regions); economy about ${money(fe.econ)}`]] : []),
+      ["Fares used", "", fare == null ? "break-even (type a fare to test your own)" : `${fares}${isEst ? " (estimated)" : ""}`],
       ["Average fare per passenger", money(r.avgFare), "revenue ÷ passengers"],
       ["Break-even seats filled at these fares", r.beLf > 1 || r.beLf < 0 ? "more than every seat" : fmtPct(r.beLf), "fixed cost ÷ (fare-weighted seats × fare − seats × passenger cost)"],
       ["Flights a year", fmtInt(r.flights), `${el("ge-wk").value} round trips × 2 × 52`],
       ["Revenue a year", money(r.revYr), "revenue a flight × flights"],
       ["Cost a year", money(r.costYr), "cost a flight × flights"],
-      ["Result a year", `<span class="${r.revYr - r.costYr >= 0 ? "pos" : "negv"}">${money(r.revYr - r.costYr)}</span>`, fare == null ? "zero by construction at break-even" : "revenue − cost"],
+      ["Result a year", `<span class="${r.revYr - r.costYr >= 0 ? "pos" : "negv"}">${money(r.revYr - r.costYr)}</span>`, `${fare == null ? "zero by construction at break-even" : isEst ? "revenue − cost, at estimated fares: an estimate, not a forecast" : "revenue − cost"}${usable(a) < ctx.dist ? ". Hypothetical: no aircraft can fly this distance nonstop" : ""}`],
+      ...(band ? [["Result range", `${money(band[0].revYr - band[0].costYr)} to ${money(band[1].revYr - band[1].costYr)}`, `fares from ${fe.E.fare_spread[0].toFixed(2)}× to ${fe.E.fare_spread[1].toFixed(2)}× the estimate, the spread across US airlines and regions`]] : []),
     ];
     el("ge-out").innerHTML = `<table class="carrier-table workings"><thead><tr><th>Step</th><th class="n">Value</th><th>How</th></tr></thead><tbody>${
       rows.map(([k, v, h]) => `<tr><td>${esc(k)}</td><td class="n">${v}</td><td class="small">${esc(h)}</td></tr>`).join("")}</tbody></table>`;
   };
   const reset = () => {
     el("ge-ac").value = String(list.indexOf(S.def));
-    el("ge-wk").value = "7"; el("ge-lf").value = "80"; el("ge-fare").value = ""; el("ge-ulr").value = "10";
+    el("ge-wk").value = "7"; el("ge-lf").value = "80"; el("ge-ulr").value = "10"; el("ge-cost").value = "-1";
+    typed = false;
     el("ge-dem").selectedIndex = 0;
-    for (const c of ["F", "J", "W"]) el(`ge-r${c}`).value = RATIO[c];
+    const R = ratioDefaults(D);
+    for (const c of ["F", "J", "W"]) el(`ge-r${c}`).value = R[c];
     draw();
   };
-  root.querySelectorAll("#ge-ac, #ge-wk, #ge-lf, #ge-dem, #ge-fare, #ge-ulr, .ge-ratios input").forEach((n) => n.addEventListener("input", draw));
+  el("ge-fare").addEventListener("input", () => { typed = true; });
+  root.querySelectorAll("#ge-ac, #ge-wk, #ge-lf, #ge-dem, #ge-cost, #ge-fare, #ge-ulr, .ge-ratios input").forEach((n) => n.addEventListener("input", draw));
   el("ge-reset").addEventListener("click", reset);
   draw();
 }

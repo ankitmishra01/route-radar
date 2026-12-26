@@ -4,11 +4,12 @@ import { predict } from "../site/js/global.js";
 import { compute } from "../site/js/econ.js";
 const dir = new URL("../site/data/global/", import.meta.url);
 const J = (f) => JSON.parse(readFileSync(new URL(f, dir)));
-const apts = J("airports.json"), model = J("model.json"), acc = J("accuracy.json");
+const apts = J("airports.json"), model = J("model.json"), acc = J("accuracy.json"), obs = J("observed.json");
+const pairs = new Map(obs.rows.map(([a, b, pax]) => [`${a}-${b}`, { pax }]));
 const apt = new Map(apts.rows.map((r) => [r[0], Object.fromEntries(apts.cols.map((c, i) => [c, r[i]]))]));
 let worstP = 0, worstE = 0, off = 0;
 for (const [a, b, p, e] of acc.samples) {
-  const q = predict(model, apt.get(a), apt.get(b));
+  const q = predict(model, apt.get(a), apt.get(b), pairs);
   worstP = Math.max(worstP, Math.abs(q.pax / p - 1));
   if (Math.abs(q.pax / p - 1) > 0.005) off++;
   worstE = Math.max(worstE, Math.abs(q.exists - e));

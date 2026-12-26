@@ -470,11 +470,11 @@ def global_sources(force: bool = False) -> None:
     """Inputs of the global layer: Eurostat and UK CAA route traffic, StatCan travel tables,
     GeoNames, World Bank, Maddison, Wikidata, OurAirports countries."""
     from . import features_global
-    from .sources import eurostat, statcan_travel, uk_caa
+    from .sources import anac, bitre, eurostat, statcan_travel, uk_caa
     c = RAW / "ourairports" / "countries.csv"
     if force or not c.exists():
         c.write_bytes(requests.get("https://davidmegginson.github.io/ourairports-data/countries.csv", timeout=120).content)
     for name, fn in (("eurostat", eurostat.fetch), ("uk_caa", uk_caa.fetch), ("statcan_travel", statcan_travel.fetch),
-                     ("features", features_global.fetch)):
+                     ("features", features_global.fetch), ("anac", anac.fetch), ("bitre", bitre.fetch)):
         _log(f"global: {name}")
         fn(force)

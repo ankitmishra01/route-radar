@@ -5,7 +5,7 @@ import {
 } from "./util.js";
 import { downloadWorkbook, newBase } from "./workbook.js";
 import { estimate, loadGlobal, oneStop } from "./global.js";
-import { bindEcon, compute, econPanel } from "./econ.js";
+import { bindEcon, compute, econPanel, fareEstimate } from "./econ.js";
 
 const US_CODES = new Set(["US", "PR", "VI", "GU", "AS", "MP"]);
 const ICON = {
@@ -517,7 +517,7 @@ export function checkRoute(D, A, B) {
 }
 
 const UNLIKE = 0.02; // below this share of comparable pairs with a nonstop, the passenger figure is a sketch
-const SRC_NAME = { T100: "US DOT T-100", T100I: "US DOT T-100 International", CAA: "UK Civil Aviation Authority", ESTAT: "Eurostat" };
+const SRC_NAME = { T100: "US DOT T-100", T100I: "US DOT T-100 International", CAA: "UK Civil Aviation Authority", ESTAT: "Eurostat", ANAC: "Brazil's civil aviation agency (ANAC)", BITRE: "Australia's BITRE" };
 
 /** Any pair outside the US models: observed traffic where a source has it, otherwise the global
  * estimate with its tested range, plus what a minimal nonstop would need and Canada's travel counts. */
@@ -551,13 +551,15 @@ async function checkGlobal(D, A, B, dist) {
     html = header(A, B, dist, badge(verdict[0], verdict[1]));
     html += figures([[fmtInt(round(e.pax)), "passengers a year if a regular nonstop ran"],
       [`${fmtInt(round(e.lo))}–${fmtInt(round(e.hi))}`, "likely range"], [odds, "comparable pairs with a nonstop"]]);
-    html += `<p class="confidence">Estimated: no published count exists for this pair. Learned from ${fmtInt(G.acc.training_routes)} routes flown in ${G.obsYear} in the US, UK and Europe (population near each airport, income, airport size, distance). On regions the model never saw, 8 in 10 real routes fell inside the likely range. Passengers are both directions, including people connecting onward.</p>`;
+    html += `<p class="confidence">Estimated: no published count of nonstop passengers exists for this pair. Learned from ${fmtInt(G.acc.training_routes)} routes flown in ${G.obsYear} in the US, UK, Europe, Brazil and Australia (population near each airport, income, airport size, distance, and how many countries each airport already reaches). On regions the model never saw, 8 in 10 real routes fell inside the likely range. Passengers are both directions, including people connecting onward.</p>`;
     const notes = [];
     if (unlike) notes.push(`Fewer than ${UNLIKE * 100} in 100 pairs like this one (similar size, income and distance) have a regular nonstop, so few real routes resemble it. The passenger figure is what such a route would carry if it behaved like flown routes; treat it as an upper-bound sketch, not a forecast.`);
     if (small && need) {
       const vs = e.pax >= need ? "above" : "below";
       notes.push(`The smallest plane that can fly ${fmtMi(dist)} within its usable range is the ${small.type} (${fmtInt(small.seats)} seats). A minimal year-round schedule, 3 round trips a week with 80% of seats filled, needs about ${fmtInt(round(need))} passengers a year. The estimate is ${vs} that${e.lo >= need ? ", even at the low end of the range" : e.hi < need ? ", even at the high end of the range" : ""}.`);
     }
+    const thru = G.through.get(A.i < B.i ? `${A.i}-${B.i}` : `${B.i}-${A.i}`);
+    if (thru) notes.push(`Demand already exists: Australia's BITRE counted ${fmtInt(thru)} passengers in ${G.obsYear} who boarded at one of these airports and left the plane at the other, on flights that stop on the way. That is the market a nonstop would first win.`);
     if (notes.length) html += `<ul class="facts">${notes.map((n) => `<li>${esc(n)}</li>`).join("")}</ul>`;
   }
   const hoursFor = (d) => D.meta.airtime.c + D.meta.airtime.k * d;
@@ -576,11 +578,11 @@ async function checkGlobal(D, A, B, dist) {
   }
   if (dist >= 8000) html += ultraBlock(D, dist, planes, hoursFor, G, A, B);
   html += econPanel(D, { dist, planes: D.meta.aircraft,
-    demand: { observed: e.observed?.pax ?? null, central: e.observed ? null : round(e.pax), lo: e.observed ? null : round(e.lo), hi: e.observed ? null : round(e.hi) } });
+    demand: { through: G.through.get(A.i < B.i ? `${A.i}-${B.i}` : `${B.i}-${A.i}`) ?? null, observed: e.observed?.pax ?? null, central: e.observed ? null : round(e.pax), lo: e.observed ? null : round(e.lo), hi: e.observed ? null : round(e.hi) } });
   html += canadaTravelBlock(D, G, A, B);
   if (A.co === "CA" || B.co === "CA") html += canadaSectorBlock(D, A, B);
   html += aircraftBlock(D, dist, A, B);
-  html += `<p class="small">Sources: ${G.obsYear} traffic from US DOT T-100, UK CAA airport data (Table 12.1) and Eurostat (avia_par); population within 100 km from GeoNames; GDP per person from the World Bank${[e.A, e.B].some((x) => x.cc === "TW") ? " (Taiwan from the Maddison Project, scaled to World Bank dollars)" : ""}; airport sizes from Wikidata where published.</p>`;
+  html += `<p class="small">Sources: ${G.obsYear} traffic from US DOT T-100, UK CAA airport data (Table 12.1), Brazil ANAC open data${G.sources?.includes("BITRE") ? ", Australia BITRE" : ""} and Eurostat (avia_par); population within 100 km from GeoNames; GDP per person from the World Bank${[e.A, e.B].some((x) => x.cc === "TW") ? " (Taiwan from the Maddison Project, scaled to World Bank dollars)" : ""}; airport sizes from Wikidata where published.</p>`;
   return html;
 }
 
@@ -592,6 +594,8 @@ function ultraBlock(D, dist, planes, hoursFor, G, A, B) {
   const x = { dist, weekly: 7, lf: 0.8, demand: null, ulrExtra: 0.1 };
   const rs = compute(D, { ...x, seats: sun.seats, cabins: sun.cabins, hull: sun.hull_seats });
   const rd = compute(D, { ...x, seats: std.seats });
+  const est = fareEstimate(D, dist);
+  const re = est ? compute(D, { ...x, seats: sun.seats, cabins: sun.cabins, hull: sun.hull_seats, fareY: Math.round(est.econ / 10) * 10 }) : null;
   const prem = sun.seats - (sun.cabins.Y || 0);
   const canSun = usable(sun) >= dist, canStd = usable(std) >= dist;
   const hrs = hoursFor(dist);
@@ -601,7 +605,7 @@ function ultraBlock(D, dist, planes, hoursFor, G, A, B) {
   return `<h3>How an ultra-long nonstop can pay</h3><ul class="facts">
     <li><b>Fewer seats, more fuel.</b> A standard ${esc(std.type)} (${std.seats} seats) ${canStd ? "can" : "cannot"} fly ${fmtMi(dist)}. Qantas' Sunrise version gives up ${std.seats - sun.seats} seats for an extra fuel tank: ${sun.seats} seats, ${canSun ? "enough range for this pair" : "and still not enough range for this pair"}.</li>
     <li><b>So each seat costs more.</b> On the same sums as the panel below, a seat costs about ${fmtMoney(Math.round(rs.costFl / rs.seats))} one way on the Sunrise jet against ${fmtMoney(Math.round(rd.costFl / rd.seats))} if a ${std.seats}-seat plane could fly it (${fmtPct(rs.costFl / rs.seats / (rd.costFl / rd.seats) - 1)} more).</li>
-    <li><b>Premium cabins carry it.</b> ${prem} of ${sun.seats} seats (${fmtPct(prem / sun.seats)}) are First, Business or Premium Economy. If those sell at the illustrative multiples of economy in the panel, economy breaks even at about ${fmtMoney(Math.round(rs.beY))} one way with 80% of seats filled; the average fare per passenger is ${fmtMoney(Math.round(rs.avgFare))}.</li>
+    <li><b>Premium cabins carry it.</b> ${prem} of ${sun.seats} seats (${fmtPct(prem / sun.seats)}) are First, Business or Premium Economy. If those sell at the multiples of economy in the panel, economy breaks even at about ${fmtMoney(Math.round(rs.beY))} one way with 80% of seats filled; the average fare per passenger is ${fmtMoney(Math.round(rs.avgFare))}.${est ? ` US airlines' fares at this length suggest economy around ${fmtMoney(Math.round(est.econ / 10) * 10)}, which would mean a result of about ${fmtMoney(re.revYr - re.costYr)} a year with daily flights: an estimate, not a forecast.` : ""}</li>
     ${saved != null && saved > 0 ? `<li><b>Time is what is sold.</b> About ${hrs.toFixed(0)} hours nonstop against about ${(best.hours + 2).toFixed(0)} with the best one-stop routing found (via ${esc(best.hub.iata)}, counting 2 hours to connect): roughly ${saved.toFixed(0)} hours saved, which business travellers pay for.</li>` : ""}
     <li><b>The test for any future route</b>: enough travellers willing to pay those premium fares, every day. Change the fares, seats filled and fuel extra in the panel to see where it stops paying.</li></ul>`;
 }
