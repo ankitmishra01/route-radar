@@ -425,15 +425,14 @@ def run() -> int:
         rec("16", "Global model: every hold-out region tested", "PASS" if len(regions) >= 6 and worst < 2.5 else "CHECK",
             "; ".join(f"{k}: median {h['median_factor']:.2f}x off, {h['within_2x']:.0%} within 2x ({h['routes']:,} routes)" for k, h in regions.items()))
         ex = acc["exists_holdout"]
-        # Australia hidden: no other trained region is as remote, so counts there are a known limit
-        # (stated on the site); every other region must rank well and count within 3x.
-        core = [h for h in ex if h["region"] != "Australia"]
-        au = [h for h in ex if h["region"] == "Australia"]
-        if au:
-            h = au[0]
-            rec("16", "Route-probability model with Australia hidden (known limit)", "INFO" if h["auc"] > 0.9 else "CHECK",
-                f"AUC {h['auc']:.3f} (ranking holds) but {h['predicted_routes']:,} predicted vs {h['routes']:,} real routes: for a "
-                "region unlike any with route data, odds are understated. Australia is now in training; Africa and most of Asia are not")
+        # every hidden region, Australia included (the reach feature tells the model how many reporting
+        # countries an airport could link to), must rank well and count within 3x, before and after the shift
+        core = ex
+        far_h = [h for h in ex if h["region"] == "Asia, Africa, Latin America, Oceania"][0]
+        rec("16", "Remote-pair correction: far hold-out's count shift, tested on every hidden region",
+            "PASS" if all(0.4 < h["predicted_after_far_shift"] / max(h["routes"], 1) < 2.5 for h in core) else "CHECK",
+            f"log-odds {far_h['shift']:+.2f} applied to pairs with no source on either end and one end on a far continent; "
+            "after it: " + "; ".join(f"{h['region']} {h['predicted_after_far_shift']:,} vs {h['routes']:,}" for h in ex))
         rec("16", "Global route-probability model: hold-out ranking and counts",
             "PASS" if all(h["auc"] > 0.9 and 0.33 < h["predicted_routes"] / max(h["routes"], 1) < 3 for h in core) else "CHECK",
             "; ".join(f"{h['region']}: AUC {h['auc']:.3f}, {h['predicted_routes']:,} predicted vs {h['routes']:,} real routes" for h in core))
@@ -478,6 +477,25 @@ def run() -> int:
         except FileNotFoundError:
             rec("17", "Australia BITRE", "INFO", "no workbook in data/raw/bitre (bitre.gov.au refuses this network; "
                 "the Internet Archive copy is used): Australia stays out of the covered countries")
+        from .sources import dgca, taiwan_caa
+        try:
+            di = dgca.load(2024)
+            t, u = di.attrs["totals"], di.attrs["unmatched_share"]
+            # DGCA's own 2024 headline totals (the files' TOTAL rows): 161,325,253 domestic, 72,210,403 international
+            ok = abs(t.get("dom", 0) - 161325253) < 1 and abs(t.get("intl", 0) - 72210403) < 1 and max(u.values()) < 0.01
+            rec("17", "India DGCA: 2024 totals equal DGCA's printed totals; city names matched", "PASS" if ok else "CHECK",
+                f"domestic {t.get('dom', 0):,.0f}, international {t.get('intl', 0):,.0f}; unmatched "
+                + ", ".join(f"{k} {v:.2%}" for k, v in u.items()) + ". Cities are names: London -> LHR, Tokyo -> HND (Narita listed apart)")
+        except FileNotFoundError:
+            rec("17", "India DGCA", "CHECK", "files missing: run route-radar ingest")
+        try:
+            tw = taiwan_caa.load(2024)
+            st = sum(tw.attrs["sheet_totals"].values())
+            ok = abs(tw.attrs["rows_total"] - st) < 1 and tw.attrs["unmatched_share"] < 0.01
+            rec("17", "Taiwan CAA: route rows add to each airport's printed total; routes matched", "PASS" if ok else "CHECK",
+                f"{tw.attrs['rows_total']:,.0f} passengers vs printed {st:,.0f}; {tw.attrs['unmatched_share']:.2%} unmatched; flight-stage basis (the table's own note)")
+        except FileNotFoundError:
+            rec("17", "Taiwan CAA", "CHECK", "file missing: run route-radar ingest")
         # (7) measured international fares and costs, recomputed by a second route (pure SQL)
         from . import intl_economics as ie
         j = ie.points()
@@ -518,12 +536,18 @@ def run() -> int:
             "PASS" if al and all(a["source"] and 0.4 < a["factor"] < 1.6 for a in al) else "CHECK",
             f"{len(al)} airlines, {min(a['factor'] for a in al):.2f}–{max(a['factor'] for a in al):.2f}x of US "
             f"{E['us_intl_cents_ask']:.2f}¢ per seat-km; gathered 2026-12-26 from annual results")
+        fl = E.get("fare_levels", {}).get("airlines", [])
+        rec("7", "Airline fare levels: each sourced and within 0.4–1.6 of US",
+            "PASS" if fl and all(a["source"] and 0.4 < a["factor"] < 1.6 for a in fl) else "CHECK",
+            f"{len(fl)} airlines, {min(a['factor'] for a in fl):.2f}–{max(a['factor'] for a in fl):.2f}x of US airlines' "
+            f"{E['fare_levels']['us']['cents_rpk']:.2f}¢ per passenger-km (2025), after moving each to a {E['fare_levels']['us_trip_km']:,} km trip "
+            f"(yield ~ trip^-{E['fare_levels']['taper']:.2f})")
         # (8) observed pairs: one row per pair, sources resolved
         o = json.loads((gdir / "observed.json").read_text())
         keys = [(a, b) for a, b, *_ in o["rows"]]
         rec("8", "Global observed pairs: one source per pair", "PASS" if len(keys) == len(set(keys)) and all(a < b for a, b in keys) else "CHECK",
             f"{len(keys):,} pairs with 1,000+ passengers in {o['year']}; US DOT for US pairs, UK CAA for UK pairs, ANAC for Brazil, "
-            f"BITRE for Australia, else Eurostat (larger of two reports); {len(o.get('through', []))} through-flight pairs listed apart")
+            f"BITRE for Australia, DGCA for India, CAA for Taiwan, else Eurostat (larger of two reports); {len(o.get('through', []))} through-flight pairs listed apart")
 
     rec("-", "Not verifiable from the data", "INFO",
         "aircraft ranges (published approximate figures), reason wording, method narrative")

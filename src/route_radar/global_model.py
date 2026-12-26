@@ -16,7 +16,7 @@ from . import features_global as fg, observed
 from .config import RAW
 from .sources.names import airports
 
-FEATURES = ["lpop_lo", "lpop_hi", "lgdp_lo", "lgdp_hi", "lwd_lo", "lwd_hi", "large_n",
+FEATURES = ["lreach_lo", "lreach_hi", "lpop_lo", "lpop_hi", "lgdp_lo", "lgdp_hi", "lwd_lo", "lwd_hi", "large_n",
             "ldist", "same_country", "lconn_lo", "lconn_hi"]
 HOLDOUT = {  # region name -> test whether a pair touches it
     "United Kingdom": lambda c: c.isin(["GB", "JE", "GG", "IM"]),
@@ -24,6 +24,7 @@ HOLDOUT = {  # region name -> test whether a pair touches it
     "Southern Europe (ES, IT, PT, GR)": lambda c: c.isin(["ES", "IT", "PT", "GR"]),
     "Brazil": lambda c: c.eq("BR"),
     "Australia": lambda c: c.eq("AU"),
+    "India": lambda c: c.eq("IN"),
     "Asia, Africa, Latin America, Oceania": None,  # any pair with one end on those continents
 }
 
@@ -45,19 +46,49 @@ def haversine_mi(lat1, lon1, lat2, lon2):
     return 3958.8 * 2 * np.arcsin(np.sqrt(h))
 
 
-def add_connectivity(apt: pd.DataFrame, obs: pd.DataFrame) -> pd.DataFrame:
-    """How many countries each airport has a regular route to, in the sources (count of partner
-    countries), plus the countries reached by exactly one route, so a pair's own route can be left
-    out of its airports' counts (otherwise the feature would give away the answer)."""
+def covered_set(obs: pd.DataFrame) -> set:
+    """Countries whose sources list every route touching them."""
+    return COVERED | ({"AU"} if obs.source.eq("Australia BITRE").any() else set()) \
+        | ({"TW"} if obs.source.eq("Taiwan CAA").any() else set())
+
+
+def add_connectivity(apt: pd.DataFrame, obs: pd.DataFrame, covered: set | None = None) -> pd.DataFrame:
+    """Which reporting countries each airport has a regular route to (countries whose sources list
+    every route touching them): conn_n = how many, conn_partners = which. The pair features then
+    count them leaving out the pair's own two countries (see _conn). A route to a reporting country
+    is visible wherever the airport is, so this is measured the same way for every airport in the
+    world, and the pair's own route can never give the answer away."""
+    covered = covered_set(obs) if covered is None else covered
     reg = obs[obs.pax >= MIN_PAX]
     ctry = apt.iso_country
     e = pd.concat([pd.DataFrame({"x": reg.a, "c": reg.b.map(ctry)}), pd.DataFrame({"x": reg.b, "c": reg.a.map(ctry)})]).dropna()
-    n = e.groupby(["x", "c"]).size()
+    e = e[e.c.isin(covered)].drop_duplicates()
+    part = e.groupby("x").c.agg(lambda v: ",".join(sorted(v)))
     apt = apt.copy()
-    apt["conn_n"] = n.groupby(level=0).size().reindex(apt.index).fillna(0).astype(int)
-    single = n[n == 1].reset_index().groupby("x").c.agg(lambda v: ",".join(sorted(v)))
-    apt["conn_single"] = single.reindex(apt.index).fillna("")
+    apt["conn_partners"] = part.reindex(apt.index).fillna("")
+    apt["conn_n"] = apt.conn_partners.map(lambda v: len(v.split(",")) if v else 0).astype(int)
+    apt["reach"] = reach(apt, set(obs.a) | set(obs.b), covered)
     return apt
+
+
+REACH_MI = 6000
+
+
+def reach(apt: pd.DataFrame, active: set, covered: set) -> np.ndarray:
+    """How many reporting countries (other than its own) have an active airport within REACH_MI.
+    Most reporting countries are European, so an airport far from Europe links to few of them
+    whatever its size; this tells the model how many it could link to."""
+    lat, lon = np.radians(apt.lat.to_numpy(float)), np.radians(apt.lon.to_numpy(float))
+    own = apt.iso_country.to_numpy()
+    n = np.zeros(len(apt), dtype=int)
+    for c in sorted(covered):
+        s = apt[(apt.iso_country == c) & apt.index.isin(active)]
+        if s.empty:
+            continue
+        la, lo = np.radians(s.lat.to_numpy(float))[None, :], np.radians(s.lon.to_numpy(float))[None, :]
+        h = np.sin((la - lat[:, None]) / 2) ** 2 + np.cos(lat[:, None]) * np.cos(la) * np.sin((lo - lon[:, None]) / 2) ** 2
+        n += ((3958.8 * 2 * np.arcsin(np.sqrt(np.clip(h, 0, 1)))).min(axis=1) < REACH_MI) & (own != c)
+    return n
 
 
 def regular_set(obs: pd.DataFrame) -> set:
@@ -65,19 +96,19 @@ def regular_set(obs: pd.DataFrame) -> set:
     return set(zip(r.a, r.b))
 
 
-def _conn(A, B, reg) -> np.ndarray:
+def _conn(A, B, reg=None) -> np.ndarray:
+    """log(1 + reporting countries A links to, other than A's and B's own countries)."""
     n = A.conn_n.to_numpy(float) if "conn_n" in A else np.zeros(len(A))
-    if reg is None or "conn_single" not in A:
+    if "conn_partners" not in A:
         return np.log1p(n)
-    ia, ib = A["iata"].to_numpy(), B["iata"].to_numpy()
-    own = np.array([bool(sa) and (min(x, y), max(x, y)) in reg and cb in sa.split(",")
-                    for x, y, cb, sa in zip(ia, ib, B.iso_country.to_numpy(), A.conn_single.to_numpy())], dtype=bool)
+    own = np.array([(ca in ps.split(",")) + (cb != ca and cb in ps.split(",")) if ps else 0
+                    for ps, ca, cb in zip(A.conn_partners.to_numpy(), A.iso_country.to_numpy(), B.iso_country.to_numpy())], dtype=float)
     return np.log1p(np.maximum(n - own, 0))
 
 
 def pair_features(A: pd.DataFrame, B: pd.DataFrame, reg: set | None = None) -> pd.DataFrame:
-    """A, B: airport rows aligned by position. Symmetric features (lo/hi order). reg: the set of
-    regular observed pairs (a < b), to leave a pair's own route out of the connectivity counts."""
+    """A, B: airport rows aligned by position. Symmetric features (lo/hi order). reg: unused, kept
+    for callers (connectivity leaves the pair's own countries out, so its own route never counts)."""
     pa, pb = np.log1p(A.catch_pop.to_numpy()), np.log1p(B.catch_pop.to_numpy())
     ga = np.log(A.gdp_pc.astype(float).fillna(15000).to_numpy())
     gb = np.log(B.gdp_pc.astype(float).fillna(15000).to_numpy())
@@ -85,7 +116,10 @@ def pair_features(A: pd.DataFrame, B: pd.DataFrame, reg: set | None = None) -> p
     d = haversine_mi(A.lat.to_numpy(), A.lon.to_numpy(), B.lat.to_numpy(), B.lon.to_numpy())
     ld = np.log(np.maximum(d, 50))
     ca, cb = _conn(A, B, reg), _conn(B, A, reg)
+    ra = np.log1p(A.reach.to_numpy(float)) if "reach" in A else np.zeros(len(A))
+    rb = np.log1p(B.reach.to_numpy(float)) if "reach" in B else np.zeros(len(B))
     return pd.DataFrame({
+        "lreach_lo": np.minimum(ra, rb), "lreach_hi": np.maximum(ra, rb),
         "lconn_lo": np.minimum(ca, cb), "lconn_hi": np.maximum(ca, cb),
         "lpop_lo": np.minimum(pa, pb), "lpop_hi": np.maximum(pa, pb),
         "lgdp_lo": np.minimum(ga, gb), "lgdp_hi": np.maximum(ga, gb),
@@ -153,7 +187,7 @@ from sklearn.metrics import roc_auc_score  # noqa: E402
 from .sources.eurostat import REPORTERS  # noqa: E402
 
 # Countries whose sources list every route from their airports, so a missing pair means no route.
-COVERED = {"US", "GB", "BR"} | {("GR" if c == "el" else c.upper()) for c in REPORTERS if c != "cz"}
+COVERED = {"US", "GB", "BR", "IN"} | {("GR" if c == "el" else c.upper()) for c in REPORTERS if c != "cz"}
 # Australia's source counts international routes only, so its airports join when BITRE is loaded:
 # their domestic pairs stay out of the "no route" examples (see all_pairs).
 
@@ -163,7 +197,7 @@ def all_pairs(apt: pd.DataFrame, obs: pd.DataFrame) -> pd.DataFrame:
     labelled 1 when a regular route (MIN_PAX+) was observed in 2024."""
     active = set(obs.a) | set(obs.b)
     sched = apt[apt["size"] >= 3] if "size" in apt else apt
-    covered = COVERED | ({"AU"} if obs.source.eq("Australia BITRE").any() else set())
+    covered = covered_set(obs)
     cov = [i for i in apt.index if apt.at[i, "iso_country"] in covered and i in active]
     part = list(sched.index)
     a = np.repeat(cov, len(part)); b = np.tile(part, len(cov))
@@ -172,8 +206,9 @@ def all_pairs(apt: pd.DataFrame, obs: pd.DataFrame) -> pd.DataFrame:
     lo, hi = np.where(a < b, a, b), np.where(a < b, b, a)
     P = pd.DataFrame({"a": lo, "b": hi}).drop_duplicates().reset_index(drop=True)
     ctry = apt.iso_country
-    # Australian domestic pairs are not in BITRE (international only): not evidence of no route
-    P = P[~(ctry.reindex(P.a).eq("AU").to_numpy() & ctry.reindex(P.b).eq("AU").to_numpy())].reset_index(drop=True)
+    # Australian and Taiwanese domestic pairs are not in their sources (international only)
+    ia, ib = ctry.reindex(P.a).to_numpy(), ctry.reindex(P.b).to_numpy()
+    P = P[~(((ia == "AU") & (ib == "AU")) | ((ia == "TW") & (ib == "TW")))].reset_index(drop=True)
     reg = regular_set(obs)
     P["y"] = [int((x, y) in reg) for x, y in zip(P.a, P.b)]
     X = pair_features(apt.loc[P.a].reset_index(), apt.loc[P.b].reset_index(), reg)
@@ -188,18 +223,72 @@ def fit_exists(P: pd.DataFrame):
     return m.fit(P[FEATURES].to_numpy(float), P.y.to_numpy())
 
 
-def holdout_exists(P: pd.DataFrame) -> pd.DataFrame:
+def with_conn(P: pd.DataFrame, apt: pd.DataFrame, obs: pd.DataFrame, covered: set) -> pd.DataFrame:
+    """P with its connectivity features recomputed as if only `covered` countries reported."""
+    a2 = add_connectivity(apt, obs, covered)
+    A, B = a2.loc[P.a].reset_index(), a2.loc[P.b].reset_index()
+    ca, cb = _conn(A, B), _conn(B, A)
+    ra, rb = np.log1p(A.reach.to_numpy(float)), np.log1p(B.reach.to_numpy(float))
+    P = P.copy()
+    P["lconn_lo"], P["lconn_hi"] = np.minimum(ca, cb), np.maximum(ca, cb)
+    P["lreach_lo"], P["lreach_hi"] = np.minimum(ra, rb), np.maximum(ra, rb)
+    return P
+
+
+def holdout_exists(P: pd.DataFrame, apt: pd.DataFrame | None = None, obs: pd.DataFrame | None = None) -> pd.DataFrame:
+    """Hide each region in turn. With apt and obs given, the hidden region also stops counting as a
+    reporting country in everyone's connectivity, as a truly silent region would."""
     cont = continents()
-    rows = []
+    covered = covered_set(obs) if obs is not None else set()
+    rows, ps = [], []
     for name, test in HOLDOUT.items():
         if test is None:
             far = {"AS", "AF", "SA", "OC"}
             mask = P.ca.map(cont).isin(far) | P.cb.map(cont).isin(far)
+            hidden = {c for c in covered if cont.get(c) in far}
         else:
             mask = test(P.ca) | test(P.cb)
-        m = fit_exists(P[~mask])
-        te = P[mask]
+            hidden = {c for c in covered if test(pd.Series([c])).iloc[0]}
+        Q = with_conn(P, apt, obs, covered - hidden) if apt is not None and hidden else P
+        m = fit_exists(Q[~mask])
+        te = Q[mask]
         p = m.predict_proba(te[FEATURES].to_numpy(float))[:, 1]
+        ps.append(p)
         rows.append({"region": name, "pairs": int(len(te)), "routes": int(te.y.sum()),
-                     "predicted_routes": round(float(p.sum())), "auc": float(roc_auc_score(te.y, p))})
-    return pd.DataFrame(rows)
+                     "predicted_routes": round(float(p.sum())), "auc": float(roc_auc_score(te.y, p)),
+                     "shift": count_shift(p, int(te.y.sum()))})
+    out = pd.DataFrame(rows)
+    # the shift measured on the far hold-out, applied to every hidden region: how well would it have
+    # corrected them? (the site applies it to remote pairs with no source on either end)
+    fs = float(out.loc[out.region == FAR_REGION, "shift"].iloc[0])
+    out["predicted_after_far_shift"] = [round(float(shift_p(p, fs).sum())) for p in ps]
+    return out
+
+
+FAR_REGION = "Asia, Africa, Latin America, Oceania"
+
+
+def shift_p(p: np.ndarray, d: float) -> np.ndarray:
+    """Move probabilities by d on the log-odds scale."""
+    p = np.clip(p, 1e-9, 1 - 1e-9)
+    return 1 / (1 + np.exp(-(np.log(p / (1 - p)) + d)))
+
+
+def count_shift(p: np.ndarray, routes: int) -> float:
+    """Log-odds shift that makes the predicted route count equal the real count (bisection)."""
+    lo, hi = -5.0, 5.0
+    for _ in range(60):
+        mid = (lo + hi) / 2
+        if shift_p(p, mid).sum() < routes:
+            lo = mid
+        else:
+            hi = mid
+    return round((lo + hi) / 2, 4)
+
+
+def remote_mask(ca: pd.Series, cb: pd.Series, covered: set) -> np.ndarray:
+    """Pairs the route odds were never trained on: neither airport in a country whose source lists
+    every route, and at least one on a far continent (the region the far hold-out measured)."""
+    cont = continents()
+    far = {"AS", "AF", "SA", "OC"}
+    return (~ca.isin(covered) & ~cb.isin(covered) & (ca.map(cont).isin(far) | cb.map(cont).isin(far))).to_numpy()

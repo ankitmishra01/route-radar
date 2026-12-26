@@ -5,7 +5,9 @@ Priority when a pair is reported by several sources:
   2. UK CAA for any pair with a UK airport;
   3. Brazil ANAC for any pair with a Brazilian airport (every airline, every scheduled stage);
   4. Australia BITRE for any pair with an Australian airport (international only), when fetched;
-  5. Eurostat otherwise (the larger figure when both reporting countries list the pair).
+  5. India DGCA for any pair with an Indian airport (international and domestic);
+  6. Taiwan CAA for any pair with a Taiwanese airport (international and cross-strait);
+  7. Eurostat otherwise (the larger figure when both reporting countries list the pair).
 Year: calendar 2024 for every source, so all pairs are comparable.
 """
 from __future__ import annotations
@@ -14,7 +16,7 @@ import duckdb
 import pandas as pd
 
 from .config import PROCESSED
-from .sources import anac, bitre, eurostat, uk_caa
+from .sources import anac, bitre, dgca, eurostat, taiwan_caa, uk_caa
 from .sources.names import airports
 
 YEAR = 2024
@@ -63,9 +65,11 @@ def _build() -> pd.DataFrame:
     au = _optional(bitre.load, "Australia BITRE", keep=["through"])
     through = au[au.through] if len(au) else pd.DataFrame(columns=["a", "b", "pax"])
     au = au[~au.through].drop(columns="through") if len(au) else au
+    ind = _optional(dgca.load, "India DGCA")
+    tw = _optional(taiwan_caa.load, "Taiwan CAA")
     ctry = airports().drop_duplicates("iata_code").set_index("iata_code").iso_country
     parts = []
-    for df in (us_i, us_d, uk, br, au, eu):
+    for df in (us_i, us_d, uk, br, au, ind, tw, eu):
         if len(df):
             parts.append(df.assign(ca=df.a.map(ctry), cb=df.b.map(ctry)))
     allp = pd.concat(parts, ignore_index=True)
@@ -74,10 +78,18 @@ def _build() -> pd.DataFrame:
     has_br = allp.ca.eq("BR") | allp.cb.eq("BR")
     has_au = allp.ca.eq("AU") | allp.cb.eq("AU")
     rest = ~has_us & ~has_uk
+    has_in = allp.ca.eq("IN") | allp.cb.eq("IN")
+    has_tw = allp.ca.eq("TW") | allp.cb.eq("TW")
+    # first source in priority order that covers the pair: BR, AU, IN, TW, then Eurostat
+    r1 = rest & has_br
+    r2 = rest & ~has_br & has_au
+    r3 = rest & ~has_br & ~has_au & has_in
+    r4 = rest & ~has_br & ~has_au & ~has_in & has_tw
+    r5 = rest & ~has_br & ~has_au & ~has_in & ~has_tw
     keep = (has_us & allp.source.str.startswith("US DOT")) | \
-           (rest & has_br & allp.source.eq("Brazil ANAC")) | \
-           (rest & ~has_br & has_au & allp.source.eq("Australia BITRE")) | \
-           (rest & ~has_br & ~has_au & allp.source.eq("Eurostat")) | \
+           (r1 & allp.source.eq("Brazil ANAC")) | (r2 & allp.source.eq("Australia BITRE")) | \
+           (r3 & allp.source.eq("India DGCA")) | (r4 & allp.source.eq("Taiwan CAA")) | \
+           (r5 & allp.source.eq("Eurostat")) | \
            (~has_us & has_uk & allp.source.eq("UK CAA"))
     # same-airport "pairs" are sightseeing round trips (e.g. Grand Canyon tours), not routes
     out = allp[keep & (allp.a != allp.b)].drop_duplicates(["a", "b"])

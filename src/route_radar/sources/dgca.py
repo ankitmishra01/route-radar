@@ -1,0 +1,129 @@
+"""India's Directorate General of Civil Aviation (DGCA): scheduled passengers by city pair.
+International: quarterly Table 4 (foreign city x Indian city, to and from India).
+Domestic: monthly city-pair files. Files sit in DGCA's public S3 bucket (the web pages load them
+with JavaScript). Cities are names, not airports: multi-airport cities go to the main airport
+(London -> LHR, Tokyo -> HND as DGCA lists Narita apart, Goa -> GOI). Basis: by flight, so a
+passenger who stays aboard a flight that stops counts once for the pair where they board and
+leave (as BITRE); international pairs are almost all nonstop markets."""
+from __future__ import annotations
+
+import pandas as pd
+import requests
+
+from ..config import RAW
+from .names import match
+
+DIR = RAW / "dgca"
+S3 = "https://public-prd-dgca.s3.ap-south-1.amazonaws.com/InventoryList/dataReports/aviationDataStatistics/airTransport"
+MONTHS = ["JANUARY", "FEBRUARY", "MARCH", "APRIL", "MAY", "JUNE", "JULY", "AUGUST", "SEPTEMBER", "OCTOBER",
+          "NOVEMBER", "DECEMBER"]
+IN = {"AHMEDABAD": "AMD", "AMRITSAR": "ATQ", "BAGDOGRA": "IXB", "BENGALURU": "BLR", "BHUBANESWAR": "BBI",
+      "CHANDIGARH": "IXC", "CHENNAI": "MAA", "COIMBATORE": "CJB", "DELHI": "DEL", "GAYA": "GAY", "GOA": "GOI",
+      "GUWAHATI": "GAU", "HYDERABAD": "HYD", "INDORE": "IDR", "JAIPUR": "JAI", "KANNUR": "CNN", "KOCHI": "COK",
+      "KOLKATA": "CCU", "KOZHIKODE": "CCJ", "LUCKNOW": "LKO", "MADURAI": "IXM", "MANGALORE": "IXE", "MUMBAI": "BOM",
+      "NAGPUR": "NAG", "PUNE": "PNQ", "SURAT": "STV", "TIRUCHIRAPALLY": "TRZ", "TRIVANDRUM": "TRV",
+      "VARANASI": "VNS", "VIJAYAWADA": "VGA", "VISAKHAPATNAM": "VTZ", "BENGALURU (BANGALORE)": "BLR",
+      "PORT BLAIR": "IXZ", "SRINAGAR": "SXR", "LEH": "IXL", "JAMMU": "IXJ", "PATNA": "PAT", "RANCHI": "IXR",
+      "RAIPUR": "RPR", "BHOPAL": "BHO", "DEHRADUN": "DED", "UDAIPUR": "UDR", "JODHPUR": "JDH", "RAJKOT": "HSR",
+      "VADODARA": "BDQ", "AURANGABAD": "IXU", "TIRUPATI": "TIR", "HUBLI": "HBX", "BELGAUM": "IXG", "IMPHAL": "IMF",
+      "AGARTALA": "IXA", "DIBRUGARH": "DIB", "SILCHAR": "IXS", "AIZAWL": "AJL", "DIMAPUR": "DMU", "AGATTI": "AGX",
+      "SHILLONG": "SHL", "PRAYAGRAJ": "IXD", "GORAKHPUR": "GOP", "DARBHANGA": "DBR", "DEOGHAR": "DGH",
+      "MOPA": "GOX", "NORTH GOA": "GOX", "NAVI MUMBAI": "NMI", "AYODHYA": "AYJ", "KANPUR": "KNU", "JABALPUR": "JLR",
+      "GWALIOR": "GWL", "PORBANDAR": "PBD", "BHUJ": "BHJ", "JAMNAGAR": "JGA", "KOLHAPUR": "KLH", "NASHIK": "ISK",
+      "SHIRDI": "SAG", "MYSORE": "MYQ", "KALABURAGI": "GBI", "BIDAR": "IXX", "SHIVAMOGGA": "RQY", "TUTICORIN": "TCR",
+      "SALEM": "SXV", "RAJAHMUNDRY": "RJA", "KADAPA": "CDP", "KURNOOL": "KJB", "PUDUCHERRY": "PNY", "JHARSUGUDA": "JRG",
+      "KESHOD": "IXK", "DIU": "DIU", "BHAVNAGAR": "BHU", "LILABARI": "IXI", "TEZPUR": "TEZ", "JORHAT": "JRH",
+      "PASIGHAT": "IXT", "TEZU": "TEI", "ITANAGAR": "HGI", "PAKYONG": "PYG", "RUPSI": "RUP", "DHARAMSHALA": "DHM",
+      "KULLU": "KUU", "SHIMLA": "SLV", "PANTNAGAR": "PGH", "PITHORAGARH": "NNS", "BAREILLY": "BEK", "AGRA": "AGR",
+      "HINDON": "HDO", "KISHANGARH": "KQH", "BIKANER": "BKB", "ADAMPUR": "AIP", "BATHINDA": "BUP", "LUDHIANA": "LUH",
+      "PATHANKOT": "IXP", "KUSHINAGAR": "KBK", "KHAJURAHO": "HJR", "BILASPUR": "PAB", "JAGDALPUR": "JGB",
+      "ROURKELA": "RRK", "DURGAPUR": "RDP", "PURNEA": "PXN", "ALLAHABAD": "IXD", "BELGAVI": "IXG", "BELAGAVI": "IXG",
+      "HUBBALLI": "HBX", "VIDYANAGAR": "VDY", "SINDHUDURG": "SDW", "JALGAON": "JLG", "NANDED": "NDC", "LATUR": "LTU",
+      "AMRAVATI": "AKD", "SOLAPUR": "SSE", "MUNDRA": "MDA", "KANDLA": "IXY", "AKOLA": "AKD", "GONDIA": "GDB",
+      "BHUNTAR": "KUU", "GAGGAL": "DHM", "THOISE": "XXX", "JEYPORE": "PYB", "UTKELA": "UKE", "AMBIKAPUR": "VDY",
+      "ZIRO": "ZER", "AYODHYA INTERNATIONAL AIRPORT": "AYJ", "DHARAMSALA": "DHM", "NASIK": "ISK", "AGATTI ISLAND": "AGX", "SIMLA": "SLV", "MALVAN": "SDW", "TUTICORIN (THOOTHUKUDI)": "TCR", "TIRUCHIRAPPALLI": "TRZ", "THIRUVANANTHAPURAM": "TRV"}
+FOREIGN = {"ABUDHABI": "AUH", "ADDIS ABABA": "ADD", "ADEN": "ADE", "AL AIN": "AAN", "ALMATY": "ALA", "AMSTERDAM": "AMS",
+           "BAGHDAD": "BGW", "BAHRAIN": "BAH", "BAKU": "GYD", "BANGKOK": "BKK", "BIRMINGHAM": "BHX", "BISHKEK": "FRU",
+           "CAIRO": "CAI", "CHICAGO": "ORD", "CHITTAGONG": "CGP", "COLOGNE": "CGN", "COLOMBO": "CMB", "COPENHAGEN": "CPH",
+           "DAMMAM": "DMM", "DAR ES SALAM": "DAR", "DENPASAR": "DPS", "DHAKA": "DAC", "DOHA": "DOH",
+           "DON MUEANG, BANGKOK": "DMK", "DUBAI": "DXB", "FRANKFURT": "FRA", "FUJAIRAH": "FJR", "GUANGZHOU": "CAN",
+           "HAA DHAALU ATOLL": "HDK", "HANOI": "HAN", "HELNSKI": "HEL", "HELSINKI": "HEL", "HO CHI MINH CITY": "SGN",
+           "HONG KONG": "HKG", "ISTANBUL": "IST", "JAFFNA": "JAF", "JEDDAH": "JED", "KABUL": "KBL", "KATHMANDU": "KTM",
+           "KIGALI": "KGL", "KUALALUMPUR": "KUL", "KUALA LUMPUR": "KUL", "KUWAIT": "KWI", "LEIPZIG": "LEJ", "LIEGE": "LGG",
+           "LONDON": "LHR", "LUXEMBOURG": "LUX", "LANGKAWI": "LGK", "MALE": "MLE", "MEDINA": "MED", "MELBOURNE": "MEL",
+           "MILAN": "MXP", "MILAN BERGAMO": "BGY", "MONTREAL": "YUL", "MOSCOW": "SVO", "MUNICH": "MUC", "MUSCAT": "MCT",
+           "NAIROBI": "NBO", "NAJF": "NJF", "NARITA": "NRT", "NEW YORK": "JFK", "NEWARK, NEW YORK": "EWR",
+           "NOTTIMGHAM": "EMA", "OSH": "OSS", "PARIS": "CDG", "PARO": "PBH", "PENANG": "PEN", "PHUKET": "HKT",
+           "PORT LOUIS,MAURITIUS": "MRU", "RANGOON": "RGN", "RAS AL-KHAIMAH": "RKT", "RIYADH": "RUH", "ROME": "FCO",
+           "SALALAH": "SLL", "SAN FRANCISCO": "SFO", "SEOUL": "ICN", "SEYCHELLES": "SEZ", "SHARJAH": "SHJ",
+           "SHENZHEN": "SZX", "SINGAPORE": "SIN", "SYDNEY": "SYD", "TAIPAE": "TPE", "TANGERANG": "CGK",
+           "TASHKENT": "TAS", "TBILISI": "TBS", "TEHRAN": "IKA", "TELAVIV": "TLV", "TOKYO": "HND", "TORONTO": "YYZ",
+           "VANCOUVER": "YVR", "VERONA": "VRN", "VIENNA": "VIE", "WARSAW": "WAW", "WASHINGTON, DC": "IAD",
+           "YEKATERINBURG": "SVX", "ZURICH": "ZRH"}
+
+
+def fetch(force: bool = False) -> None:
+    (DIR / "domestic").mkdir(parents=True, exist_ok=True)
+    jobs = [(f"{S3}/international/quaterly/24Q{q}_4.xlsx", DIR / f"24Q{q}_4.xlsx") for q in range(1, 5)]
+    jobs += [(f"{S3}/domestic/monthly/DOM%20CITYPAIR%20DATA,%20{m}%202024.xlsx", DIR / "domestic" / f"DOM CITYPAIR DATA, {m} 2024.xlsx")
+             for m in MONTHS]
+    for url, f in jobs:
+        if f.exists() and not force:
+            continue
+        r = requests.get(url, timeout=120)
+        if r.ok and r.content[:2] == b"PK":
+            f.write_bytes(r.content)
+        else:
+            print(f"dgca: {url} -> {r.status_code}")
+
+
+def _num(x) -> float:
+    return float(x) if isinstance(x, (int, float)) else 0.0
+
+
+def _rows(f) -> list:
+    import openpyxl
+    return list(openpyxl.load_workbook(f, data_only=True, read_only=True).worksheets[0].iter_rows(values_only=True))
+
+
+def _code(name: str, table: dict, iso: str | None) -> str | None:
+    n = " ".join(str(name).split()).upper()
+    return table.get(n) or match(n.title(), iso)
+
+
+def load(year: int | None = 2024) -> pd.DataFrame:
+    if year not in (None, 2024):
+        return pd.DataFrame(columns=["year", "a", "b", "pax"])
+    files = sorted(DIR.glob("24Q?_4.xlsx"))
+    dom = sorted((DIR / "domestic").glob("*.xlsx"))
+    if not files and not dom:
+        raise FileNotFoundError("no DGCA files in data/raw/dgca")
+    recs = []
+    for f in files:  # international: city1 foreign, city2 Indian; section B = carried outside India
+        sec = "A"
+        for r in _rows(f):
+            a = r[0]
+            if isinstance(a, str):
+                s = a.strip().upper()
+                if s.startswith("TABLE"):
+                    sec = "B" if "OUTSIDE" in s else "A"
+                continue
+            if sec == "A" and isinstance(a, (int, float)) and r[1]:
+                recs.append(("intl", r[1], r[2], _num(r[3]) + _num(r[4]), None, "IN"))
+    for f in dom:
+        for r in _rows(f):
+            if isinstance(r[0], (int, float)) and r[1]:
+                recs.append(("dom", r[1], r[2], _num(r[3]) + _num(r[4]), "IN", "IN"))
+    d = pd.DataFrame(recs, columns=["kind", "c1", "c2", "pax", "iso1", "iso2"])
+    d = d.groupby(["kind", "c1", "c2", "iso1", "iso2"], as_index=False, dropna=False).pax.sum()
+    d["ia"] = [_code(c, FOREIGN if k == "intl" else IN, i) for c, k, i in zip(d.c1, d.kind, d.iso1)]
+    d["ib"] = [_code(c, IN, "IN") for c in d.c2]
+    tot = d.groupby("kind").pax.sum()
+    lost = d[d.ia.isna() | d.ib.isna()]
+    x = d.dropna(subset=["ia", "ib"]).copy()
+    x["a"], x["b"] = x[["ia", "ib"]].min(axis=1), x[["ia", "ib"]].max(axis=1)
+    out = x[x.a != x.b].groupby(["a", "b"], as_index=False).pax.sum().assign(year=2024)
+    out.attrs["unmatched_share"] = {k: float(lost[lost.kind == k].pax.sum() / v) for k, v in tot.items()}
+    out.attrs["unmatched_top"] = lost.assign(n=lost.c1 + "-" + lost.c2).groupby("n").pax.sum().nlargest(8).round().to_dict()
+    out.attrs["totals"] = {k: float(v) for k, v in tot.items()}
+    return out

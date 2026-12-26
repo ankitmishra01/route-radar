@@ -98,6 +98,8 @@ export function econPanel(D, ctx) {
         ${opt("none", "No limit (fill the seats you aim for)")}</select>
       <label for="ge-cost">Whose costs</label>
       <select id="ge-cost">${opt(-1, "US airlines' international flying (measured)", true)}${air.map((a, i) => opt(i, `${a.name} (${a.year}): ${Math.round(a.factor * 100)}% of US cost per seat-km`)).join("")}</select>
+      <label for="ge-who">Whose fares</label>
+      <select id="ge-who">${opt(-1, "US airlines' international fares (measured)", true)}${(fe?.E.fare_levels?.airlines || []).map((a, i) => opt(i, `${a.name} (${a.year}): ${Math.round(a.factor * 100)}% of US fare level`)).join("")}</select>
       <label for="ge-fare">Economy (or average) fare, one way, US$${fe ? ". Pre-filled with the estimate; clear it to solve for break-even" : ""}</label>
       <input type="number" id="ge-fare" min="0" step="10" placeholder="break-even">
       <label for="ge-ulr">Extra fuel cost on flights over 16 hours</label>
@@ -108,7 +110,7 @@ export function econPanel(D, ctx) {
     </div>
     <div id="ge-out" aria-live="polite"></div>
     <button type="button" id="ge-reset" class="btn-quiet">Reset</button>
-    <p class="small">Costs: what US airlines report per airborne hour for an aircraft of this size (Form 41 P-5.2, fitted on ${fmtInt(D.meta.cost_curve.n_types)} aircraft types), times the overhead level of American, Delta and United, plus their overheads per seat, per seat-mile and per passenger. On long flights these sums land within a few percent of what the same airlines' international flying actually cost in ${fe?.E.year ?? 2024} (shown in the workings). Other airlines are scaled by their own published total cost per seat-km from their latest annual results, converted at the year's average exchange rate; most of those figures include cargo and short-haul flying, so treat them as approximate. Fares: US airlines' average one-way fare at this trip length (passenger revenue ÷ passengers, Form 41 P-1.2 and T-100, ${fe?.E.year ?? 2024}); economy is that average less the premium cabins, assuming ${Math.round((fe?.E.premium_seat_share.value ?? 0.12) * 100)}% of seats are premium (United, 2025). Other airlines and markets price differently, so the range shows the spread across American, Delta and United in three regions. The 16-hour fuel extra is an assumption: on ultra-long flights the plane burns fuel to carry its own fuel.</p>
+    <p class="small">Costs: what US airlines report per airborne hour for an aircraft of this size (Form 41 P-5.2, fitted on ${fmtInt(D.meta.cost_curve.n_types)} aircraft types), times the overhead level of American, Delta and United, plus their overheads per seat, per seat-mile and per passenger. On long flights these sums land within a few percent of what the same airlines' international flying actually cost in ${fe?.E.year ?? 2024} (shown in the workings). Other airlines are scaled by their own published total cost per seat-km from their latest annual results, converted at the year's average exchange rate; most of those figures include cargo and short-haul flying, so treat them as approximate. Fares: US airlines' average one-way fare at this trip length (passenger revenue ÷ passengers, Form 41 P-1.2 and T-100, ${fe?.E.year ?? 2024}); economy is that average less the premium cabins, assuming ${Math.round((fe?.E.premium_seat_share.value ?? 0.12) * 100)}% of seats are premium (United, 2025). Other airlines price differently: "Whose fares" scales the estimate by an airline's own published revenue per passenger-km, moved to the same trip length. Those figures mix in each airline's short flights and extras, so treat them as approximate. The range shows the spread across American, Delta and United in three regions. The 16-hour fuel extra is an assumption: on ultra-long flights the plane burns fuel to carry its own fuel.</p>
   </section>`;
 }
 
@@ -121,7 +123,9 @@ export function bindEcon(root) {
   const { D, ctx, list, fe } = S;
   const airlines = fe?.E.airlines || [];
   let typed = false;
-  const estFare = (a) => (fe ? Math.round((a.cabins && Object.keys(a.cabins).length > 1 ? fe.econ : fe.avg) / 10) * 10 : "");
+  const fl = fe?.E.fare_levels?.airlines || [];
+  const fk = () => { const i = +el("ge-who").value; return i >= 0 ? fl[i] : null; };
+  const estFare = (a) => (fe ? Math.round((a.cabins && Object.keys(a.cabins).length > 1 ? fe.econ : fe.avg) * (fk()?.factor ?? 1) / 10) * 10 : "");
   const draw = () => {
     const a = list[+el("ge-ac").value];
     if (!typed) el("ge-fare").value = estFare(a);
@@ -155,6 +159,7 @@ export function bindEcon(root) {
       ...(who ? [["Cost level used", `${Math.round(who.factor * 100)}%`, `${who.name}: ${who.cents_ask}¢ per seat-km (${who.scope}) ÷ US airlines' ${fe.E.us_intl_cents_ask.toFixed(2)}¢. Source: ${who.source}`]] : []),
       [multi ? "Break-even economy fare" : "Break-even average fare", money(r.beY), multi ? `cost ÷ (seats filled × fare-weighted seats ${r.W.toFixed(0)})` : "cost ÷ passengers"],
       ...(multi ? [["Break-even fares by cabin", "", Object.entries(r.cabins).map(([c, n]) => `${CABIN[c]} ${money(r.beY * r.weight(c))}`).join(", ")]] : []),
+      ...(fk() ? [["Fare level used", `${Math.round(fk().factor * 100)}%`, `${fk().name}: ${fk().cents_rpk}¢ per passenger-km over an average ${fmtInt(fk().trip_km)} km trip (${fk().scope}), moved to US airlines' ${fmtInt(fe.E.fare_levels.us_trip_km)} km average trip (yield falls with trip length) = ${fk().adj_cents.toFixed(2)}¢, ÷ US airlines' ${fe.E.fare_levels.us.cents_rpk.toFixed(2)}¢ (2025). Source: ${fk().source}`]] : []),
       ...(fe ? [["Estimated fare at this length", money(fe.avg), `US airlines' average one-way fare at ${fmtInt(ctx.dist)} mi, all cabins (${money(fe.lo)} to ${money(fe.hi)} across airlines and regions); economy about ${money(fe.econ)}`]] : []),
       ["Fares used", "", fare == null ? "break-even (type a fare to test your own)" : `${fares}${isEst ? " (estimated)" : ""}`],
       ["Average fare per passenger", money(r.avgFare), "revenue ÷ passengers"],
@@ -170,7 +175,7 @@ export function bindEcon(root) {
   };
   const reset = () => {
     el("ge-ac").value = String(list.indexOf(S.def));
-    el("ge-wk").value = "7"; el("ge-lf").value = "80"; el("ge-ulr").value = "10"; el("ge-cost").value = "-1";
+    el("ge-wk").value = "7"; el("ge-lf").value = "80"; el("ge-ulr").value = "10"; el("ge-cost").value = "-1"; el("ge-who").value = "-1";
     typed = false;
     el("ge-dem").selectedIndex = 0;
     const R = ratioDefaults(D);
@@ -178,7 +183,8 @@ export function bindEcon(root) {
     draw();
   };
   el("ge-fare").addEventListener("input", () => { typed = true; });
-  root.querySelectorAll("#ge-ac, #ge-wk, #ge-lf, #ge-dem, #ge-cost, #ge-fare, #ge-ulr, .ge-ratios input").forEach((n) => n.addEventListener("input", draw));
+  el("ge-who").addEventListener("input", () => { typed = false; });
+  root.querySelectorAll("#ge-ac, #ge-wk, #ge-lf, #ge-dem, #ge-cost, #ge-who, #ge-fare, #ge-ulr, .ge-ratios input").forEach((n) => n.addEventListener("input", draw));
   el("ge-reset").addEventListener("click", reset);
   draw();
 }

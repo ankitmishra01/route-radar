@@ -11,6 +11,8 @@ the publisher asks for them.
 | UK Civil Aviation Authority, airport data Table 12.1 | every pair with a UK airport | passengers between the UK airport and the foreign airport of the flight | Contains CAA data, reproduced under the CAA's terms; attribution required |
 | Brazil ANAC, Dados Estatísticos do Transporte Aéreo | every scheduled stage to, from and within Brazil, all airlines | passengers (paid + free) per flight stage | Brazilian open data (dados abertos), attribution to ANAC |
 | Australia BITRE, International airline activity, city pairs (Table 5) | international pairs with an Australian airport | passengers by port of boarding and leaving the aircraft | Commonwealth of Australia, CC BY 4.0, attribution to BITRE |
+| India DGCA, international city pairs (Table 4, quarterly) and domestic city pairs (monthly) | every scheduled pair with an Indian airport | by flight: city names mapped to the main airport (London → LHR, Tokyo → HND, Goa → GOI) | Government of India open data, attribution to DGCA |
+| Taiwan CAA, Table 53 traffic by route and airline | international and cross-strait pairs with a Taiwanese airport | flight stage (the table's note: last stop before / first stop after the Taiwan airport) | Taiwan government open data (Open Government Data License), attribution to the CAA |
 | Eurostat avia_par_* | pairs reported by EU/EFTA airports | passengers carried between reporting airport and partner | Eurostat, reuse with acknowledgement |
 
 **BITRE caveats.**
@@ -32,6 +34,8 @@ the publisher asks for them.
 - **Measured international fare and cost per seat-mile:** P-1.2 passenger revenue and operating cost ÷ T-100 International passenger-miles and seat-miles, for American, Delta and United (`intl_economics.py`).
   - The cost counted is operating cost less non-ticket revenue (cargo, mail, bag fees), so that ticket fares must cover it.
 - **Other airlines' cost per seat-km:** each airline's own latest annual results, converted at the US Federal Reserve's financial-year average exchange rate. Source and page are in `airline_costs.py`. Most of these figures include cargo and short-haul flying.
+- **Other airlines' fare levels:** each airline's passenger revenue ÷ revenue passenger-km from its latest annual results, at the year's average exchange rate. Each figure is moved to US airlines' average international trip length (4,908 km) before comparing, using yield ∝ trip^−0.29 from the fitted fare curve. The benchmark is United + American international, 2025 (10.96¢). Sources and pages are in `airline_costs.py`. Qatar Airways publishes no traffic figures, so it is not included.
+- **Remote pairs:** the route-probability model was never trained on pairs with no reporting source at either end. For those pairs (one end on a far continent) its odds are shifted on the log-odds scale. The shift is the one that made the predicted route count match the real count when Asia, Africa, Latin America and Oceania were hidden together. Verify reports how well the same shift corrects every other hidden region.
 - **Cabin fare multiples:**
   - **Business 3.8×:** Qantas FY26 investor presentation p.19 (premium cabins earn 3.8× the revenue per seat-km of other cabins). This sits within IATA's published 3–6× (IATA Chart of the Week, 10 Nov 2017).
   - **First 5× and premium economy 1.6×:** assumptions.

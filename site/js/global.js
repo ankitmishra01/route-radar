@@ -38,13 +38,16 @@ export function features(model, A, B, pairs) {
   const fmax = (x, y) => (Number.isNaN(x) ? y : Number.isNaN(y) ? x : Math.max(x, y));
   const pa = lp(A.pop), pb = lp(B.pop), ga = lg(A.gdp), gb = lg(B.gdp), wa = lw(A.wd), wb = lw(B.wd);
   const d = distMi(A, B);
-  // countries each airport has a regular route to, leaving this pair's own route out
-  const key = A.iata < B.iata ? `${A.iata}-${B.iata}` : `${B.iata}-${A.iata}`;
-  const o = pairs?.get(key);
-  const regular = o && o.pax >= model.min_pax;
-  const conn = (X, Y) => Math.log1p(Math.max((X.conn ?? 0) - (regular && X.single && X.single.split(",").includes(Y.cc) ? 1 : 0), 0));
+  // reporting countries each airport links to, other than the pair's own two countries
+  const conn = (X, Y) => {
+    const ps = X.partners ? X.partners.split(",") : [];
+    const own = (ps.includes(X.cc) ? 1 : 0) + (Y.cc !== X.cc && ps.includes(Y.cc) ? 1 : 0);
+    return Math.log1p(Math.max((X.conn ?? 0) - own, 0));
+  };
   const ca = conn(A, B), cb = conn(B, A);
+  const ra = Math.log1p(A.reach ?? 0), rb = Math.log1p(B.reach ?? 0);
   const f = {
+    lreach_lo: Math.min(ra, rb), lreach_hi: Math.max(ra, rb),
     lconn_lo: Math.min(ca, cb), lconn_hi: Math.max(ca, cb),
     lpop_lo: Math.min(pa, pb), lpop_hi: Math.max(pa, pb), lgdp_lo: Math.min(ga, gb), lgdp_hi: Math.max(ga, gb),
     lwd_lo: fmin(wa, wb), lwd_hi: fmax(wa, wb), large_n: A.large + B.large,
@@ -82,7 +85,11 @@ export function estimate(G, a, b) {
   const bandKey = far.has(A.cont) || far.has(B.cont) ? "far" : "near";
   const band = G.acc.bands[bandKey];
   const covered = G.model.covered.includes(A.cc) || G.model.covered.includes(B.cc);
-  return { A, B, key, ...p, observed: G.pairs.get(key) || null, band, bandKey, covered,
+  // No source on either end, at least one on a far continent: the route odds were never trained
+  // on such pairs and, tested on hidden regions, ran low; shift them by the far hold-out's measure.
+  const remote = !covered && (far.has(A.cont) || far.has(B.cont)) && G.model.remote_shift;
+  if (remote) { const l = Math.log(p.exists / (1 - p.exists)) + G.model.remote_shift; p.exists = 1 / (1 + Math.exp(-l)); }
+  return { A, B, key, ...p, remote: !!remote, observed: G.pairs.get(key) || null, band, bandKey, covered,
     lo: p.pax * band.p10, hi: p.pax * band.p90 };
 }
 
@@ -100,7 +107,7 @@ export function oneStop(G, a, b, maxMi, hoursFor, n = 4) {
     if (d1 > maxMi || d2 > maxMi || d1 + d2 > direct * 1.4) continue;
     const legs = [[a, C.iata, d1], [C.iata, b, d2]].map(([x, y, d]) => {
       const o = G.pairs.get(key(x, y));
-      return { from: x, to: y, dist: d, observed: o ? o.pax : null, p: o ? 1 : predict(G.model, G.apt.get(x), G.apt.get(y), G.pairs).exists };
+      return { from: x, to: y, dist: d, observed: o ? o.pax : null, p: o ? 1 : estimate(G, x, y).exists };
     });
     out.push({ hub: C, legs, dist: d1 + d2, score: legs[0].p * legs[1].p, hours: hoursFor(d1) + hoursFor(d2) });
   }

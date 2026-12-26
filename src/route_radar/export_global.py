@@ -20,7 +20,9 @@ def _trees(m, link: str) -> dict:
     trees = []
     for (pred,) in m._predictors:
         n = pred.nodes
-        trees.append([[int(r["feature_idx"]), float(r["num_threshold"]), int(r["missing_go_to_left"]),
+        # sklearn uses an infinite threshold for "missing vs everything else" splits; JSON has no Infinity,
+        # and the largest finite double sends every real value left just the same
+        trees.append([[int(r["feature_idx"]), min(float(r["num_threshold"]), 1.7976931348623157e308), int(r["missing_go_to_left"]),
                        int(r["left"]), int(r["right"]), float(r["value"]), int(r["is_leaf"])] for r in n])
     base = float(np.ravel(m._baseline_prediction)[0])
     return {"link": link, "baseline": base, "trees": trees}
@@ -34,7 +36,7 @@ ULH_MIN, ULH_MAX = 7500, 10580  # longest planned route (Sunrise, Sydney-London 
 SUNRISE_SEATS = 238
 
 
-def ultra_long(apt, mp, me, obs, bands) -> dict:
+def ultra_long(apt, mp, me, obs, bands, shift: float = 0.0, covered: set | None = None) -> dict:
     """Every pair of large airports from 7,500 mi to Sunrise's reach, with both model outputs and
     the passengers a daily 238-seat flight needs at 80% full."""
     big = apt[apt.large == 1]
@@ -47,6 +49,8 @@ def ultra_long(apt, mp, me, obs, bands) -> dict:
     X = g.pair_features(apt.loc[lo_].reset_index(), apt.loc[hi_].reset_index(), g.regular_set(obs))
     pax = g.predict(mp, X)
     ex = me.predict_proba(X[g.FEATURES].to_numpy(float))[:, 1]
+    rm = g.remote_mask(apt.iso_country.reindex(lo_).reset_index(drop=True), apt.iso_country.reindex(hi_).reset_index(drop=True), covered or g.COVERED)
+    ex = np.where(rm, g.shift_p(ex, shift), ex)
     cont = g.continents()
     o = obs.set_index(["a", "b"]).pax
     need = SUNRISE_SEATS * 2 * 365 * 0.8
@@ -78,6 +82,12 @@ def econ_meta(meta: dict) -> dict:
     f["airlines"] = ac.factors(us_cask)
     f["cabin"] = ac.CABIN_MULTIPLES
     f["premium_seat_share"] = ac.US_PREMIUM_SEAT_SHARE
+    # fare levels: taper = how fast yield falls with trip length, from the fare curve 1,000 -> 6,000 mi
+    lo, hi = ie.fare_at(f, 1000), ie.fare_at(f, 6000)
+    taper = 1 - float(np.log(hi / lo) / np.log(6))
+    us_trip_km = float(j.rpm.sum() / j.pax.sum() * 1.609344)
+    f["fare_levels"] = {"taper": round(taper, 4), "us_trip_km": round(us_trip_km), "us": ac.US_INTL_YIELD_2025,
+                        "airlines": ac.fare_factors(us_trip_km, taper)}
     return f
 
 
@@ -92,7 +102,7 @@ def run() -> dict:
 
     res: list = []
     h_pax = g.holdout(df, res)
-    h_ex = g.holdout_exists(P)
+    h_ex = g.holdout_exists(P, apt, obs)
     R = pd.concat(res)
     far_name = [k for k, v in g.HOLDOUT.items() if v is None][0]
     def band(r):
@@ -102,23 +112,25 @@ def run() -> dict:
     bands = {"far": band(R[R.region == far_name].ratio.to_numpy()),
              "near": band(R[R.region != far_name].ratio.to_numpy())}
 
+    covered = g.covered_set(obs)
+    remote_shift = float(h_ex.loc[h_ex.region == g.FAR_REGION, "shift"].iloc[0])
     mp, me = g.fit(df), g.fit_exists(P)
     model = {"features": g.FEATURES, "min_pax": g.MIN_PAX, "pax": _trees(mp, "exp"), "exists": _trees(me, "logit"),
-             "covered": sorted(g.COVERED), "gdp_default": 15000}
+             "covered": sorted(covered), "gdp_default": 15000, "remote_shift": remote_shift}
     (OUT / "model.json").write_text(json.dumps(model, separators=(",", ":")))
 
     cont = g.continents()
     # full precision on model inputs: a rounded value can land on the other side of a tree split
     rows = [[i, r["name"], r["municipality"], r["iso_country"], float(r["lat"]), float(r["lon"]), _r(r["catch_pop"]),
              _r(r["gdp_pc"], 6), _r(r["wd_pax"]), int(r["large"]), cont.get(r["iso_country"], ""),
-             int(r["conn_n"]), r["conn_single"]] for i, r in apt.iterrows()]
+             int(r["conn_n"]), r["conn_partners"], int(r["reach"])] for i, r in apt.iterrows()]
     (OUT / "airports.json").write_text(json.dumps(
-        {"cols": ["iata", "name", "city", "cc", "lat", "lon", "pop", "gdp", "wd", "large", "cont", "conn", "single"], "rows": rows},
+        {"cols": ["iata", "name", "city", "cc", "lat", "lon", "pop", "gdp", "wd", "large", "cont", "conn", "partners", "reach"], "rows": rows},
         separators=(",", ":"), ensure_ascii=False))
 
     o = obs[obs.pax >= 1000]
     short = {"US DOT T-100 Domestic": "T100", "US DOT T-100 International": "T100I", "UK CAA": "CAA", "Eurostat": "ESTAT",
-             "Brazil ANAC": "ANAC", "Australia BITRE": "BITRE"}
+             "Brazil ANAC": "ANAC", "Australia BITRE": "BITRE", "India DGCA": "DGCA", "Taiwan CAA": "TWCAA"}
     (OUT / "observed.json").write_text(json.dumps(
         {"year": observed.YEAR, "cols": ["a", "b", "pax", "src"],
          "rows": [[a, b, int(p), short[s]] for a, b, p, s in zip(o.a, o.b, o.pax, o.source)],
@@ -138,7 +150,7 @@ def run() -> dict:
         {"visitors_period": f"12 months to {vis['last'].max()[:7]}", "canadians_quarters": nts.attrs["quarters"],
          "airports": ca}, separators=(",", ":")))
 
-    ulh = ultra_long(apt, mp, me, obs, bands)
+    ulh = ultra_long(apt, mp, me, obs, bands, remote_shift, covered)
     (OUT / "ulh.json").write_text(json.dumps(ulh, separators=(",", ":"), allow_nan=False))
 
     # reference predictions from sklearn itself, so the browser's tree evaluator can be checked

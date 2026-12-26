@@ -26,11 +26,10 @@ def test_missing_size_stays_missing_and_gdp_defaults():
     assert f.same_country == 1
 
 
-def test_connectivity_leaves_the_pairs_own_route_out():
-    # AAA reaches YY only through BBB: for the AAA-BBB pair that route is left out of AAA's count
-    A = _apt(iata="AAA", conn_n=3, conn_single="GB,YY")
-    B = _apt(iata="BBB", lat=-30.0, iso_country="YY", conn_n=1, conn_single="XX")
-    with_route = g.pair_features(A, B, {("AAA", "BBB")}).iloc[0]
-    without = g.pair_features(A, B, set()).iloc[0]
-    assert with_route.lconn_hi == np.log1p(2) and with_route.lconn_lo == np.log1p(0)
-    assert without.lconn_hi == np.log1p(3) and without.lconn_lo == np.log1p(1)
+def test_connectivity_leaves_the_pairs_own_countries_out():
+    # AAA (XX) links to reporting GB, XX and YY; BBB (YY) to XX only. For the AAA-BBB pair, AAA counts
+    # GB alone (XX is its own country, YY is the partner's) and BBB counts nothing (XX is AAA's).
+    A = _apt(iata="AAA", conn_n=3, conn_partners="GB,XX,YY")
+    B = _apt(iata="BBB", lat=-30.0, iso_country="YY", conn_n=1, conn_partners="XX")
+    f = g.pair_features(A, B).iloc[0]
+    assert f.lconn_hi == np.log1p(1) and f.lconn_lo == np.log1p(0)

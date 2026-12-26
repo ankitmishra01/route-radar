@@ -517,7 +517,7 @@ export function checkRoute(D, A, B) {
 }
 
 const UNLIKE = 0.02; // below this share of comparable pairs with a nonstop, the passenger figure is a sketch
-const SRC_NAME = { T100: "US DOT T-100", T100I: "US DOT T-100 International", CAA: "UK Civil Aviation Authority", ESTAT: "Eurostat", ANAC: "Brazil's civil aviation agency (ANAC)", BITRE: "Australia's BITRE" };
+const SRC_NAME = { T100: "US DOT T-100", T100I: "US DOT T-100 International", CAA: "UK Civil Aviation Authority", ESTAT: "Eurostat", ANAC: "Brazil's civil aviation agency (ANAC)", BITRE: "Australia's BITRE", DGCA: "India's DGCA", TWCAA: "Taiwan's Civil Aeronautics Administration" };
 
 /** Any pair outside the US models: observed traffic where a source has it, otherwise the global
  * estimate with its tested range, plus what a minimal nonstop would need and Canada's travel counts. */
@@ -551,8 +551,9 @@ async function checkGlobal(D, A, B, dist) {
     html = header(A, B, dist, badge(verdict[0], verdict[1]));
     html += figures([[fmtInt(round(e.pax)), "passengers a year if a regular nonstop ran"],
       [`${fmtInt(round(e.lo))}–${fmtInt(round(e.hi))}`, "likely range"], [odds, "comparable pairs with a nonstop"]]);
-    html += `<p class="confidence">Estimated: no published count of nonstop passengers exists for this pair. Learned from ${fmtInt(G.acc.training_routes)} routes flown in ${G.obsYear} in the US, UK, Europe, Brazil and Australia (population near each airport, income, airport size, distance, and how many countries each airport already reaches). On regions the model never saw, 8 in 10 real routes fell inside the likely range. Passengers are both directions, including people connecting onward.</p>`;
+    html += `<p class="confidence">Estimated: no published count of nonstop passengers exists for this pair. Learned from ${fmtInt(G.acc.training_routes)} routes flown in ${G.obsYear} in the US, UK, Europe, Brazil, Australia, India and Taiwan (population near each airport, income, airport size, distance, how many reporting countries each airport already reaches, and how many are within its reach). On regions the model never saw, 8 in 10 real routes fell inside the likely range. Passengers are both directions, including people connecting onward.</p>`;
     const notes = [];
+    if (e.remote) notes.push(`Neither airport's country publishes route statistics, so the "comparable pairs" figure is corrected upward by how far the model fell short when whole regions were hidden from it (Asia, Africa, Latin America and Oceania together). For the most isolated places it may still be low.`);
     if (unlike) notes.push(`Fewer than ${UNLIKE * 100} in 100 pairs like this one (similar size, income and distance) have a regular nonstop, so few real routes resemble it. The passenger figure is what such a route would carry if it behaved like flown routes; treat it as an upper-bound sketch, not a forecast.`);
     if (small && need) {
       const vs = e.pax >= need ? "above" : "below";
@@ -582,7 +583,7 @@ async function checkGlobal(D, A, B, dist) {
   html += canadaTravelBlock(D, G, A, B);
   if (A.co === "CA" || B.co === "CA") html += canadaSectorBlock(D, A, B);
   html += aircraftBlock(D, dist, A, B);
-  html += `<p class="small">Sources: ${G.obsYear} traffic from US DOT T-100, UK CAA airport data (Table 12.1), Brazil ANAC open data${G.sources?.includes("BITRE") ? ", Australia BITRE" : ""} and Eurostat (avia_par); population within 100 km from GeoNames; GDP per person from the World Bank${[e.A, e.B].some((x) => x.cc === "TW") ? " (Taiwan from the Maddison Project, scaled to World Bank dollars)" : ""}; airport sizes from Wikidata where published.</p>`;
+  html += `<p class="small">Sources: ${G.obsYear} traffic from US DOT T-100, UK CAA airport data (Table 12.1), Brazil ANAC open data${G.sources?.includes("BITRE") ? ", Australia BITRE" : ""}, India DGCA, Taiwan CAA and Eurostat (avia_par); population within 100 km from GeoNames; GDP per person from the World Bank${[e.A, e.B].some((x) => x.cc === "TW") ? " (Taiwan from the Maddison Project, scaled to World Bank dollars)" : ""}; airport sizes from Wikidata where published.</p>`;
   return html;
 }
 

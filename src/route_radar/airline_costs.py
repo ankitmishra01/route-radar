@@ -57,3 +57,38 @@ US_PREMIUM_SEAT_SHARE = {"value": 0.12, "source": "United Airlines Q4/FY2025 rel
 def factors(us_intl_cents_per_ask: float) -> list[dict]:
     return [{"name": n, "year": y, "cents_ask": c, "factor": round(c / us_intl_cents_per_ask, 3), "scope": s, "source": src}
             for n, y, c, s, src in AIRLINES]
+
+
+# Published passenger yield (passenger revenue / revenue passenger-km), latest full year, converted
+# at the year's average rate; average trip from RPK / passengers. Gathered 2026-12-26.
+YIELDS = [
+    # name, year, US cents per RPK, average trip km, scope, source
+    ("Singapore Airlines", "FY2025/26", 8.93, 4470, "SIA mainline, Scoot excluded",
+     "SIA Annual Report FY2025/26 p.63-64; NR-0226 Annex A p.3"),
+    ("Emirates", "2025-26", 10.38, 5247, "airline, incl. ancillaries", "Emirates Group Annual Report 2025-26 p.68, p.128"),
+    ("Cathay Pacific", "2025", 7.75, 4152, "Cathay Pacific, HK Express excluded", "Cathay Pacific 2025 annual results p.2, p.6, p.11"),
+    ("Turkish Airlines", "2025", 8.71, 2455, "all scheduled passengers (stated yield)", "Turkish Airlines 4Q25 earnings presentation slides 8, 12"),
+    ("British Airways", "2025", 12.12, 3224, "airline", "British Airways 2025 annual report p.9, p.133"),
+    ("Qantas Group", "FY26", 9.30, 2384, "group ticketed revenue, incl. domestic and Jetstar",
+     "Qantas Annual Report FY26 p.4, p.27"),
+    ("Air France-KLM network", "2025", 11.02, 3223, "passenger network traffic revenue", "Air France-KLM FY2025 results release p.12, p.28"),
+    ("Lufthansa Group, Americas", "2025", 10.27, 7507, "Americas traffic region", "Lufthansa Group Annual Report 2025, table T029"),
+    ("ANA international", "FY2025", 11.37, 5687, "international passenger", "ANA Holdings notice of 81st AGM p.43"),
+    ("LATAM Airlines Group", "2025", 8.75, 1649, "system, incl. domestic", "LATAM 4Q25 earnings release p.9, p.11"),
+    ("Air Canada", "2025", 9.79, 2992, "system", "Air Canada 2025 Annual Report p.26, p.34"),
+]
+# Same-year benchmark: United + American international passenger revenue / RPK, 2025 (8-K releases)
+US_INTL_YIELD_2025 = {"cents_rpk": round((21952 + 14442) / (197737 + 134447) * 100 * 1, 3),
+                      "source": "United and American 2025 quarterly 8-K passenger revenue tables (international)"}
+
+
+def fare_factors(us_trip_km: float, taper: float) -> list[dict]:
+    """Each airline's yield, moved to the US airlines' average international trip length (yield
+    falls with trip length: yield ~ trip^-taper, taper from the fitted fare curve), relative to US."""
+    us = US_INTL_YIELD_2025["cents_rpk"]
+    out = []
+    for n, y, c, trip, scope, src in YIELDS:
+        adj = c * (trip / us_trip_km) ** taper
+        out.append({"name": n, "year": y, "cents_rpk": c, "trip_km": trip, "adj_cents": round(adj, 3),
+                    "factor": round(adj / us, 3), "scope": scope, "source": src})
+    return out
