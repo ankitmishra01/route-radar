@@ -20,7 +20,7 @@ from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import average_precision_score, roc_auc_score
 from sklearn.preprocessing import StandardScaler
 
-from .config import ABSENT_MAX_DEPS, BRANDS, PROCESSED, REG_MIN_MONTHS, REG_MONTHLY_DEPS, Window, canon_src
+from .config import ABSENT_MAX_DEPS, AIRPORT_RULES, BRANDS, PERIMETER, TURBOPROPS, PROCESSED, REG_MIN_MONTHS, REG_MONTHLY_DEPS, Window, canon_src
 from .db import DETERMINISTIC
 
 # Canadian airline groups: regional and leisure arms credited to the brand that sells the seats.
@@ -229,6 +229,16 @@ def candidates(win: pd.DataFrame, dom: pd.DataFrame, sc: pd.DataFrame, seg: pd.D
         out.append(c)
     c = pd.concat(out, ignore_index=True)
     c = c[c.dist.notna() & (c.us_tb > 0) & (c.ca_tb > 0)]  # both ends have some Canada–US service
+    # LGA/DCA perimeter rules: such a nonstop is not allowed, so it is not a candidate
+    banned = np.zeros(len(c), dtype=bool)
+    for apt, (miles, ok) in PERIMETER.items():
+        banned |= (c.us == apt).to_numpy() & (c.dist > miles).to_numpy() & ~c.ca.isin(ok).to_numpy()
+    # turboprop-only airports (YTZ): beyond any turboprop's range (10% reserve) a nonstop cannot be flown
+    tp_range = max(t["range"] for t in TURBOPROPS) * 0.9
+    for apt, rule in AIRPORT_RULES.items():
+        if rule.get("turboprop_only"):
+            banned |= ((c.us == apt) | (c.ca == apt)).to_numpy() & (c.dist > tp_range).to_numpy()
+    c = c[~banned]
     later = win[win.regular].assign(window=lambda d: d.window - HORIZON)[["us", "ca", "window"]].assign(label=1)
     c = c.merge(later, on=["us", "ca", "window"], how="left")
     c["label"] = np.where(c.window + HORIZON <= LAST, c.label.fillna(0), np.nan)

@@ -9,6 +9,10 @@ const city = (D, code) => {
 const chg = (now, before) => (before > 0 ? now / before - 1 : null);
 const fmtChg = (x) => (x == null ? "new" : `${x >= 0 ? "+" : "−"}${fmtPct(Math.abs(x))}`);
 
+// how the model did against the rule of thumb in one test, in words
+const versus = (f) => f.p_at_20_model > f.p_at_20_baseline ? "the model ahead"
+  : f.p_at_20_model < f.p_at_20_baseline ? "the rule of thumb ahead" : "a tie";
+
 export function initCanada(D, onPick) {
   const T = D.tb;
   if (!T) return;
@@ -70,8 +74,8 @@ export function initCanada(D, onPick) {
       </div>
     </div>
     <details class="cb-more"><summary>How the Canada–US picks were tested, and what this section can't tell you</summary>
-      <p class="small">Each test froze the data, ranked every unserved Canada–US airport pair and checked which ones any airline was flying regularly two years later. Latest test (data to ${esc(last.test_window.split("– ")[1])}): top 20 picks launched ${fmtPct(last.p_at_20_model)}, against ${fmtPct(last.p_at_20_baseline)} for the rule of thumb (the busiest airports at both ends) and ${fmtPct(last.p_at_20_random, 1)} at random, from ${last.n_launched} launches among ${fmtInt(last.n_test)} pairs. Earlier test (data to ${esc(first.test_window.split("– ")[1])}): ${fmtPct(first.p_at_20_model)} against ${fmtPct(first.p_at_20_baseline)}, a tie. That model could only learn from 2020–21, when travel across the border was restricted. With this few launches, both rates are rough.</p>
-      <p class="small">No fares, costs or margins: Canadian airlines publish no route costs and the US ticket sample covers US airlines only. Statistics Canada stopped publishing city-pair trips after 2018, so those counts show demand before COVID, not today. Flights within Canada are not covered: there is no public route-level data for them.</p>
+      <p class="small">Each test froze the data, ranked every unserved Canada–US airport pair and checked which ones any airline was flying regularly two years later. Latest test (data to ${esc(last.test_window.split("– ")[1])}): top 20 picks launched ${fmtPct(last.p_at_20_model)}, against ${fmtPct(last.p_at_20_baseline)} for the rule of thumb (the busiest airports at both ends) and ${fmtPct(last.p_at_20_random, 1)} at random, from ${last.n_launched} launches among ${fmtInt(last.n_test)} pairs. Earlier test (data to ${esc(first.test_window.split("– ")[1])}): ${fmtPct(first.p_at_20_model)} against ${fmtPct(first.p_at_20_baseline)}: ${versus(first)}. That model could only learn from 2020–21, when travel across the border was restricted. With this few launches, both rates are rough.</p>
+      <p class="small">No fares, costs or margins: Canadian airlines publish no route costs and the US ticket sample covers US airlines only. Statistics Canada stopped publishing city-pair trips after 2018, so those counts show demand before COVID, not today. Flights within Canada, and from Canada to other countries, get only a partial check in the Route Checker (each airport's traffic and the range check): there is no public route-level data for them.</p>
     </details>`;
 
   host.querySelectorAll("tr[data-a]").forEach((tr) => tr.addEventListener("click", () => onPick(tr.dataset.a, tr.dataset.b)));

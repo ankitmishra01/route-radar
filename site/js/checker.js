@@ -128,7 +128,7 @@ function checkDomestic(D, A, B, dist) {
     html += `</tbody></table><p class="small">Fit = how closely the airline's position matches routes airlines really launched. Fare = its estimated average one-way fare at this distance. Must fill = share of seats it must sell at that fare to cover costs. A better-margin airline can rank below the best fit: margin is one input, the launch record is another.</p>`;
   }
   if (outOfRange.length) html += `<p class="small">Out of range for ${outOfRange.map((b) => esc(D.meta.brand_profile[b].name)).join(", ")} on today's network.</p>`;
-  html += aircraftBlock(D, dist);
+  html += aircraftBlock(D, dist, A, B);
   html += `<p class="small">Estimates from public BTS data (${esc(D.meta.windows.live)}). Revenue and costs are calibrated to each airline's reported domestic results. Not airline guidance.</p>`;
   return html;
 }
@@ -247,8 +247,47 @@ function checkInternational(D, A, B, dist) {
   if (gateways.length) {
     html += `<h3>US airports with nonstops to ${esc(countryName)}</h3><table class="carrier-table"><tbody>${gateways.map(([g, pax]) => `<tr><td>${esc(g)} · ${esc(D.apt.get(g)?.c || "")}</td><td class="n">${fmtInt(pax)} passengers</td></tr>`).join("")}</tbody></table>`;
   }
-  html += aircraftBlock(D, dist);
+  html += aircraftBlock(D, dist, A, B);
   html += `<p class="small">Source: BTS T-100 International Segment, all airlines, ${esc(D.meta.windows.live)}. Seat needs assume 80% of seats filled on ${sized ? `the shortest-range airliner that can fly it (${esc(sized.type)}, ${seats} seats)` : `a ${seats}-seat aircraft`}.</p>`;
+  return html;
+}
+
+/** A Canadian end and no US end: within Canada, or Canada to another country. Canada publishes
+ *  no route-level data for these, so this shows each airport's traffic (Statistics Canada) and the range check. */
+function checkCanadaPartial(D, A, B, dist) {
+  const C = D.caApts || { rows: {} }, yr = C.year;
+  const domestic = A.co === "CA" && B.co === "CA";
+  let html = header(A, B, dist, badge("info", "Partial check: no route data"));
+  html += `<p class="confidence">Canada publishes no route-level traffic, fares or costs for flights ${domestic ? "within Canada" : "between Canada and countries other than the US"}, so Route Radar cannot estimate demand or profit for this pair. It shows how busy each airport is (Statistics Canada) and whether an aircraft can fly it.</p>`;
+  const cell = (rec, k) => {
+    const v = rec?.[k];
+    if (!v) return `<td class="n muted">not published</td>`;
+    return `<td class="n">${fmtInt(v[0])}${v[1] !== yr ? ` <small>(${v[1]})</small>` : ""}</td>`;
+  };
+  const caEnds = [A, B].filter((x) => x.co === "CA");
+  html += `<h3>Passengers a year at ${caEnds.length > 1 ? "each airport" : esc(caEnds[0].i)}, ${yr}</h3>
+    <table class="carrier-table"><thead><tr><th>Airport</th><th class="n">Within Canada</th><th class="n">To and from the US</th><th class="n">Other countries</th></tr></thead><tbody>${
+    caEnds.map((x) => { const r = C.rows[x.i]; return `<tr><td>${esc(x.i)} · ${esc(x.c || x.n)}</td>${cell(r, "domestic")}${cell(r, "transborder")}${cell(r, "international")}</tr>`; }).join("")}</tbody></table>`;
+  const notes = [];
+  if (!domestic) {
+    const ca = caEnds[0], fx = A.co === "CA" ? B : A;
+    const intl = C.rows[ca.i]?.international;
+    if (intl && intl[0] === 0) {
+      // the airports in the same area that do have flights to other countries
+      const near = Object.entries(C.rows).filter(([i, r]) => r.international?.[0] > 0 && D.apt.get(i) && haversine(D.apt.get(i), ca) < 80)
+        .sort((x, y) => y[1].international[0] - x[1].international[0]).slice(0, 2);
+      notes.push(`${ca.i} had no passengers to or from countries other than the US in ${intl[1]}.${near.length ? ` Nearby, ${near.map(([i, r]) => `${i} had ${fmtInt(r.international[0])}`).join(" and ")}.` : ""}`);
+    }
+    const usPax = d3.sum(D.intl.filter((r) => r[1] === fx.i), (r) => r[4]);
+    const usApts = new Set(D.intl.filter((r) => r[1] === fx.i).map((r) => r[0])).size;
+    notes.push(usPax ? `${fx.i} is linked to ${fmtInt(usApts)} US airport${usApts === 1 ? "" : "s"} by nonstop flights carrying ${fmtInt(usPax)} passengers a year (US DOT): a sign of how much North American travel it draws.`
+      : `${fx.i} has no nonstop flights to the US in the US DOT data.`);
+    const tb = D.tb?.routes?.rows?.filter((r) => r[1] === ca.i) || [];
+    if (tb.length) notes.push(`${ca.i} has regular US flights to ${fmtInt(tb.length)} US airport${tb.length === 1 ? "" : "s"}.`);
+  }
+  if (notes.length) html += `<ul class="facts">${notes.map((n) => `<li>${esc(n)}</li>`).join("")}</ul>`;
+  html += aircraftBlock(D, dist, A, B);
+  html += `<p class="small">Source: Statistics Canada table 23-10-0253-01 (passengers enplaned and deplaned by airport and sector)${caEnds.some((x) => !C.rows[x.i]) ? "; airports missing from it are shown as not published" : ""}. StatCan withholds some values for confidentiality; a year in brackets marks an older published value.</p>`;
   return html;
 }
 
@@ -256,7 +295,7 @@ function checkOutside(D, A, B, dist) {
   const planes = D.meta.aircraft.filter((a) => a.range * 0.9 >= dist);
   let html = header(A, B, dist, badge("info", "Outside Route Radar's coverage"));
   html += `<p class="confidence">Route Radar uses US government flight data, which only covers flights that start or end in the US. Here is the range check only.</p>`;
-  html += aircraftBlock(D, dist);
+  html += aircraftBlock(D, dist, A, B);
   if (!planes.length) html += `<p>${fmtMi(dist)} is beyond the range of every airliner in service.</p>`;
   return html;
 }
@@ -268,8 +307,32 @@ function place(a) {
   return US_CODES.has(a.co) ? city : `${city}, ${countryOf(a)}`;
 }
 function header(A, B, dist, badgeHtml = "") {
+  const notes = ruleNotes(A, B, dist);
   return `<div class="v-head"><div class="route-name">${esc(A.i)} – ${esc(B.i)}</div>
-    <div class="route-sub">${esc(place(A))} to ${esc(place(B))}, ${fmtMi(dist)} great-circle</div>${badgeHtml ? `<div>${badgeHtml}</div>` : ""}</div>`;
+    <div class="route-sub">${esc(place(A))} to ${esc(place(B))}, ${fmtMi(dist)} great-circle</div>${badgeHtml ? `<div>${badgeHtml}</div>` : ""}</div>${
+    notes.length ? `<div class="callout rule-note">${notes.map((n) => `<p>${esc(n)}</p>`).join("")}</div>` : ""}`;
+}
+
+// Airport rules the range check must respect (meta.airport_rules): turboprop-only airports; LGA/DCA perimeters abroad.
+let RULES = {}, TURBOPROPS = [], DREF = null;
+function ruleNotes(A, B, dist) {
+  const out = [];
+  for (const [x, y] of [[A, B], [B, A]]) {
+    const r = RULES[x.i];
+    if (!r) continue;
+    if (r.turboprop_only) {
+      const reach = TURBOPROPS.filter((p) => p.range * 0.9 >= dist);
+      out.push(reach.length
+        ? `${r.why}. Only a turboprop such as the ${reach[0].type} (${reach[0].seats} seats) could serve this route.`
+        : `${r.why}, and no turboprop has the range for ${fmtMi(dist)}. This route could only be flown from ${r.alt} instead.`);
+    }
+  }
+  // LGA/DCA perimeter rules: the US model applies them itself; flag them here for routes abroad
+  if (!(US_CODES.has(A.co) && US_CODES.has(B.co))) {
+    const banned = perimeterBreak(DREF, A.i, B.i, dist);
+    if (banned) out.push(`${banned}: a ${fmtMi(dist)} nonstop is not allowed from it.`);
+  }
+  return out;
 }
 // three headline numbers under the verdict
 function figures(items) {
@@ -409,7 +472,11 @@ function intlSeatBlock(D, dist, sized, seats, need3x) {
     <dt>Passengers needed a year</dt><dd>${fmtInt(need3x)} at that fare</dd></dl>
     <p class="small">Cost = about ${c.hrs.toFixed(1)} airborne hours a flight × the cost per hour airlines report for a ${fmtInt(seats)}-seat aircraft (Form 41), plus the average overheads of American, Delta and United. Fitted on domestic flying, so read long-haul results as an order of magnitude.</p>`;
 }
-function aircraftBlock(D, dist) {
+function aircraftBlock(D, dist, A, B) {
+  if (A && B && [A, B].some((x) => RULES[x.i]?.turboprop_only)) {
+    const tp = TURBOPROPS.filter((a) => a.range * 0.9 >= dist);
+    return tp.length ? `<p class="small">Turboprops that can fly ${fmtMi(dist)} with a 10% fuel reserve: ${tp.map((p) => `${esc(p.type)} (${fmtInt(p.seats)} seats)`).join(", ")}.</p>` : "";
+  }
   const planes = D.meta.aircraft.filter((a) => a.range * 0.9 >= dist);
   if (!planes.length) return "";
   const nb = planes.filter((p) => p.kind === "narrowbody" || p.kind === "regional");
@@ -437,11 +504,15 @@ function seasonBars(idx) {
 
 export function checkRoute(D, A, B) {
   countryOf = (a) => D.countryName[a.co] || a.co;
+  RULES = D.meta.airport_rules || {};
+  TURBOPROPS = D.meta.turboprops || [];
+  DREF = D;
   const dist = haversine(A, B);
   const domestic = D.served.has(A.i) && D.served.has(B.i);
   if (domestic) return checkDomestic(D, A, B, dist);
   if (US_CODES.has(A.co) !== US_CODES.has(B.co)) return checkInternational(D, A, B, dist);
   if (US_CODES.has(A.co) && US_CODES.has(B.co)) return checkDomestic(D, A, B, dist);
+  if (A.co === "CA" || B.co === "CA") return checkCanadaPartial(D, A, B, dist);
   return checkOutside(D, A, B, dist);
 }
 

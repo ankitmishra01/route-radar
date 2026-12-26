@@ -383,3 +383,7 @@ button.btn-quiet:hover { background: var(--water); }
 .track-head { margin: 0 0 12px; color: var(--ink-2); max-width: 90ch; }
 .track-head b { color: var(--ink); font-family: var(--font-cond); font-size: 20px; }
 .track-book .small { margin-top: 10px; color: var(--ink-2); }
+.pick.withdrawn { text-decoration: line-through; opacity: .55; }
+.rule-note p { margin: 0; }
+.rule-note p + p { margin-top: 6px; }
+.verdict ul.facts { padding-left: 18px; margin: 10px 0; } .verdict ul.facts li { margin: 4px 0; }

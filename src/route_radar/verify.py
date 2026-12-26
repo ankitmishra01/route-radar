@@ -359,7 +359,7 @@ def run() -> int:
         "; ".join(f"{f['test_window']}: top 20 {f['p_at_20_model']:.0%} vs rule of thumb {f['p_at_20_baseline']:.0%} vs random "
                   f"{f['p_at_20_random']:.1%}, AP {f['ap_model']:.3f} vs {f['ap_baseline']:.3f}, {f['n_launched']} launches"
                   for f in fl) + ". Few launches per test, so these rates are noisy; the earlier test learned only from 2020–21, "
-        "when travel across the border was restricted, and is shown on the site as a tie.")
+        "when travel across the border was restricted; the site states that test's result as it is.")
 
     # (14) track record: published pick lists are frozen; the scores on the site come from them
     import subprocess
@@ -369,8 +369,14 @@ def run() -> int:
     for f in books:
         rel = str(f.relative_to(SITE_DATA.parents[1]))
         tracked = subprocess.run(["git", "ls-files", "--error-unmatch", rel], cwd=SITE_DATA.parents[1], capture_output=True).returncode == 0
-        if tracked and subprocess.run(["git", "diff", "--quiet", "HEAD", "--", rel], cwd=SITE_DATA.parents[1]).returncode != 0:
-            changed.append(f.name)
+        if tracked:  # the picks, date and rule are frozen; only dated withdrawals may be added
+            old = json.loads(subprocess.run(["git", "show", f"HEAD:{rel}"], cwd=SITE_DATA.parents[1],
+                                            capture_output=True, text=True).stdout)
+            new = json.loads(f.read_text())
+            frozen = ("us", "canada", "published", "data_through", "rule")
+            if any(old.get(k) != new.get(k) for k in frozen) or \
+                    any(w not in new.get("withdrawn", []) for w in old.get("withdrawn", [])):
+                changed.append(f.name)
     idx = json.loads((led_dir / "index.json").read_text()) if (led_dir / "index.json").exists() else {"books": []}
     same = all(len(b["us"]) == len(json.loads((led_dir / b["file"]).read_text())["us"]) and
                [(p["a"], p["b"]) for p in b["us"]] == [(p["a"], p["b"]) for p in json.loads((led_dir / b["file"]).read_text())["us"]]
@@ -378,6 +384,23 @@ def run() -> int:
     rec("14", "Track record: frozen pick lists unchanged in git, site scores read from them",
         "PASS" if books and not changed and same and len(idx["books"]) == len(books) else "CHECK",
         f"{len(books)} list(s); changed after publishing: {changed or 'none'}; index matches files: {same}")
+
+    # (11, 17) Statistics Canada airport traffic: matched by name to the right codes, drops listed
+    ca = json.loads((SITE_DATA / "canada_airports.json").read_text())
+    expect = {"YYZ": "Pearson", "YVR": "Vancouver International", "YUL": "Trudeau", "YYC": "Calgary",
+              "YEG": "Edmonton", "YOW": "Ottawa", "YWG": "Winnipeg", "YHZ": "Halifax", "YTZ": "Billy Bishop", "YQB": "Jean Lesage"}
+    wrong = [k for k, v in expect.items() if v not in (ca["rows"].get(k, {}).get("name") or "")]
+    rec("11", "Statistics Canada airports matched to the right codes (10 largest checked by name)",
+        "PASS" if not wrong else "CHECK", f"{len(ca['rows'])} airports matched, data {ca['year']}; wrong: {wrong or 'none'}")
+    from .canada_airports import match as _ca_match
+    site_apts = json.loads((SITE_DATA / "airports.json").read_text())
+    _, ca_un = _ca_match(site_apts)
+    offered = {a["n"].lower() for a in site_apts if a["co"] == "CA"} | {(a["c"] or "").lower() for a in site_apts if a["co"] == "CA"}
+    reachable = [g for g, s in ca_un if s >= 50000 and g.rsplit(", ", 1)[0].split("/")[0].lower() in offered]
+    big = [f"{g} ({s:,.0f})" for g, s in ca_un if s >= 50000]
+    rec("17", "Statistics Canada airports with no code match (over 50,000 passengers a year)", "CHECK" if reachable else "INFO",
+        "; ".join(big) + ". Each is missing from the airport list the checker offers (OurAirports large and medium "
+        "airports plus every airport with US flights), so no pair can reach it" if big else "none")
 
     rec("-", "Not verifiable from the data", "INFO",
         "aircraft ranges (published approximate figures), reason wording, method narrative")

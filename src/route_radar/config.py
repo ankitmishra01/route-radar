@@ -130,3 +130,15 @@ def breaks_perimeter(a: str, b: str, dist: float) -> bool:
         if other is not None and dist > limit and other not in ok:
             return True
     return False
+
+
+# Turboprops: only listed where an airport allows nothing else (Toronto City, YTZ).
+TURBOPROPS = [
+    {"type": "De Havilland Dash 8-400", "range": 1270, "seats": 78, "kind": "turboprop"},  # 1,100 nmi
+    {"type": "ATR 72-600", "range": 950, "seats": 70, "kind": "turboprop"},  # 825 nmi
+]
+# Airport rules the range check must respect (LGA/DCA perimeter rules live in config.PERIMETER).
+AIRPORT_RULES = {
+    "YTZ": {"turboprop_only": True, "why": "Toronto City Airport (YTZ) allows no jets under the 1983 Tripartite Agreement",
+            "alt": "YYZ"},
+}

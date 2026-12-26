@@ -153,7 +153,7 @@ A GitHub Action refreshes the data monthly and only publishes if every check pas
 - Fares lag traffic: BTS publishes the ticket sample about a year late (latest: {db1b_latest}).
 - Hawaiian (merged into Alaska) stops reporting after Dec 2025 and Spirit after May 2026; both are left out of live picks.
 - Subsidy contracts flown by commuter airlines outside the 13 airlines here (Cape Air, Contour, Southern, Alaska bush carriers) are not modelled.
-- International checks use observed traffic, aircraft range and a rough cost per seat; there is no public international fare data. Canada–US has traffic and a launch model but no margins (Canadian airlines publish no route costs); flights within Canada are not covered.
+- International checks use observed traffic, aircraft range and a rough cost per seat; there is no public international fare data. Canada–US has traffic and a launch model but no margins (Canadian airlines publish no route costs); flights within Canada and from Canada to other countries get only a partial check (each airport's traffic from Statistics Canada table 23-10-0253, plus the range check).
 - Estimates for research and teaching, not airline guidance.
 
 ## License

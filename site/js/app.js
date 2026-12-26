@@ -21,9 +21,10 @@ async function loadData() {
   // country names for every ISO code (the BTS names cover only countries with US flights)
   const dn = new Intl.DisplayNames(["en"], { type: "region" });
   D.countryName = new Proxy({}, { get: (_, code) => { try { return dn.of(String(code)); } catch { return String(code); } } });
-  D.ready = Promise.all([d3.json("data/pairs.json"), d3.json("data/intl.json"), d3.json("data/transborder.json")])
-    .then(([pairs, intl, tb]) => {
-      Object.assign(D, { pairs, intl, tb });
+  D.ready = Promise.all([d3.json("data/pairs.json"), d3.json("data/intl.json"), d3.json("data/transborder.json"),
+    d3.json("data/canada_airports.json")])
+    .then(([pairs, intl, tb, caApts]) => {
+      Object.assign(D, { pairs, intl, tb, caApts });
       const ci = Object.fromEntries(pairs.cols.map((c, i) => [c, i]));
       D.pairIndex = new Map(pairs.rows.map((r) => [`${r[ci.a]}-${r[ci.b]}`,
         { od: r[ci.od], mkt: r[ci.mkt], ns: r[ci.ns], fare: r[ci.fare], gc: r[ci.gc], grav: r[ci.grav], nb: r[ci.nb], ps: r[ci.ps] }]));
@@ -133,17 +134,21 @@ async function initTrack(D) {
   const names = Object.fromEntries(D.meta.airlines.map((a) => [a.brand, a.name]));
   const chip = (label, title, hit) => `<span class="pick${hit ? " hit" : ""}" title="${esc(title)}">${esc(label)}</span>`;
   el.innerHTML = L.books.map((b) => {
-    const n = b.us.length + b.canada.length, hits = b.hits_us + b.hits_canada;
+    const n = b.us.length + b.canada.length - (b.n_withdrawn || 0), hits = b.hits_us + b.hits_canada;
+    const wd = b.canada.filter((p) => p.withdrawn);
     const wait = b.months_of_new_data === 0
       ? `No newer data yet: the US DOT publishes each month about three months later, so the first check comes with the ${esc(nextLabel(b.data_through))} data.`
       : `${fmtInt(b.months_of_new_data)} month${b.months_of_new_data === 1 ? "" : "s"} of newer data checked, through ${esc(L.latest_data_label)}.`;
     const us = b.us.map((p) => chip(`${p.a}–${p.b}`, `${names[p.brand] || p.brand}, ${fmtPct(p.prob, 0)} launch score${p.launched ? `; launched ${ymLabel(p.launched)}` : p.launched_any ? "; started by another airline" : ""}`, p.launched)).join("");
-    const ca = b.canada.map((p) => chip(`${p.us}–${p.ca}`, `${fmtPct(p.p, 0)} launch score${p.launched ? `; launched ${ymLabel(p.launched)}` : ""}`, p.launched)).join("");
+    const ca = b.canada.map((p) => p.withdrawn
+      ? `<span class="pick withdrawn" title="${esc(`Withdrawn ${p.withdrawn.date}: ${p.withdrawn.why}`)}">${esc(`${p.us}–${p.ca}`)}</span>`
+      : chip(`${p.us}–${p.ca}`, `${fmtPct(p.p, 0)} launch score${p.launched ? `; launched ${ymLabel(p.launched)}` : ""}`, p.launched)).join("");
     return `<div class="track-book">
       <p class="track-head"><b>${fmtInt(hits)} of ${fmtInt(n)}</b> picks launched so far. Published ${esc(fmtDate(b.published))}, using data through ${esc(b.data_through_label)}. ${wait}</p>
       <div class="hit-row"><div class="hit-name"><b>US</b><span>each airline's top 2</span></div><span class="hit-picks">${us}</span></div>
       <div class="hit-row"><div class="hit-name"><b>Canada–US</b><span>top 20 pairs</span></div><span class="hit-picks">${ca}</span></div>
       <p class="small">A pick counts as launched when an airline schedules ${esc(b.rule)} (for US picks, it must be the airline named). Each list is saved in the public repository on the day it is published, so any later edit would show in its history.</p>
+      ${wd.length ? `<p class="small">Withdrawn (struck through, not counted): ${wd.map((p) => esc(`${p.us}–${p.ca}`)).join(" and ")}, on ${esc(fmtDate(wd[0].withdrawn.date))}. ${esc(wd[0].withdrawn.why)}</p>` : ""}
     </div>`;
   }).join("");
 }
@@ -328,7 +333,8 @@ function initMethod(D) {
     <li>Airport-specific fees, crew bases, gate and slot costs, and whether a spare plane exists. Federal distance limits at LaGuardia and Reagan National are applied.</li>
     <li>Ticket data comes out about a year late, so today's routes are priced with fares from a year earlier, then matched to what each airline reported.</li>
     <li>International checks use traffic and aircraft range only: there is no public fare data for them. Canada–US gets its own launch model and traffic tables, but no margins: Canadian airlines publish no route costs.</li>
-    <li>Flights within Canada are not covered: Canada publishes no route-level traffic, fare or cost data. Statistics Canada's Canada–US city-pair trip counts stop at 2018.</li>
+    <li>Flights within Canada, and from Canada to countries other than the US, get only a partial check: each airport's traffic (Statistics Canada table 23-10-0253) and the range check. Canada publishes no route-level traffic, fare or cost data for them. Statistics Canada's Canada–US city-pair trip counts stop at 2018.</li>
+    <li>Airport rules are applied: LaGuardia's and Reagan National's distance limits, and Toronto City (YTZ), where only turboprops may fly.</li>
     <li>Connecting revenue assumes those passengers would be lost with the route. Some would rebook with the same airline, so the real figure is lower.</li>
     <li>New routes are costed at ${D.meta.min_weekly_rt} or more round trips a week, so small markets pay for their empty seats.</li>
   </ul>

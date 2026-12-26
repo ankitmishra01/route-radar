@@ -232,5 +232,19 @@
    "ca": "YTZ",
    "p": 0.1171
   }
+ ],
+ "withdrawn": [
+  {
+   "us": "LAS",
+   "ca": "YTZ",
+   "date": "2026-12-26",
+   "why": "Toronto City (YTZ) allows only turboprops, and no turboprop can fly this far. The model did not know that rule when the list was published; fixed the same day."
+  },
+  {
+   "us": "DFW",
+   "ca": "YTZ",
+   "date": "2026-12-26",
+   "why": "Toronto City (YTZ) allows only turboprops, and no turboprop can fly this far. The model did not know that rule when the list was published; fixed the same day."
+  }
  ]
 }

@@ -275,6 +275,37 @@ def statcan_transborder(force: bool = False) -> None:
     _log(f"Statistics Canada 23-10-0256: {len(out_df):,} city-pair years, {out_df.year.min()}–{out_df.year.max()}")
 
 
+STATCAN_AIRPORTS = "https://www150.statcan.gc.ca/n1/tbl/csv/23100253-eng.zip"
+
+
+def statcan_airports(force: bool = False) -> None:
+    """Statistics Canada table 23-10-0253-01: passengers enplaned and deplaned at each Canadian
+    airport by sector (domestic, transborder = US, other international), annual. The only
+    current public traffic figure for flights within Canada or to countries other than the US."""
+    out = PROCESSED / "statcan_airports.parquet"
+    if out.exists() and not force:
+        return
+    (RAW / "statcan").mkdir(parents=True, exist_ok=True)
+    z = RAW / "statcan" / "23100253.zip"
+    if not z.exists() or force:
+        _log("Statistics Canada 23-10-0253: downloading")
+        r = requests.get(STATCAN_AIRPORTS, timeout=120)
+        r.raise_for_status()
+        z.write_bytes(r.content)
+    import zipfile
+    with zipfile.ZipFile(z) as zf, zf.open("23100253.csv") as f:
+        df = pd.read_csv(f, encoding="utf-8-sig")
+    keep = {"Domestic sector": "domestic", "Transborder sector": "transborder",
+            "Other International sector": "international", "Passenger flights": "flights",
+            "Total, passengers enplaned and deplaned": "total"}
+    df = df[df["Air passenger traffic"].isin(keep) & df.GEO.str.contains(",")]  # airport rows are "Name, Province"
+    w = df.pivot_table(index=["REF_DATE", "GEO"], columns="Air passenger traffic", values="VALUE", aggfunc="first")
+    w = w.rename(columns=keep).reset_index().rename(columns={"REF_DATE": "year", "GEO": "geo"})
+    w.columns.name = None
+    w.to_parquet(out, index=False)
+    _log(f"Statistics Canada 23-10-0253: {w.geo.nunique():,} airports, {w.year.min()}–{w.year.max()}")
+
+
 def p12(force: bool = False) -> None:
     _form41("FMI", "p12", P12_FIELDS, range(2020, 2027), force)
 
@@ -425,5 +456,6 @@ def run_all(force: bool = False) -> None:
     cpi_airfare(force)
     t100_intl(force)
     statcan_transborder(force)
+    statcan_airports(force)
     db1b(force)
     write_manifest()

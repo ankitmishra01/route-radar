@@ -7,8 +7,8 @@ import json
 import numpy as np
 import pandas as pd
 
-from . import db, ledger
-from .config import (BRANDS, CUT_LF_GAP, CUT_PROB_Q, LIVE_YEAR, MIN_WEEKLY_RT, PROCESSED, SITE_DATA, TEST_YEAR,
+from . import canada_airports, db, ledger
+from .config import (AIRPORT_RULES, TURBOPROPS, BRANDS, CUT_LF_GAP, CUT_PROB_Q, LIVE_YEAR, MIN_WEEKLY_RT, PROCESSED, SITE_DATA, TEST_YEAR,
                      DB1B_QUARTERS, PERIMETER, SLOT_AIRPORTS, Window, canon_src)
 
 # Approximate maximum published ranges (statute miles, typical 2-class
@@ -321,6 +321,8 @@ def run() -> None:
         "ended_brands": meta["ended_brands"],
         "airlines": index,
         "aircraft": AIRCRAFT,
+        "turboprops": TURBOPROPS,
+        "airport_rules": AIRPORT_RULES,
         "min_weekly_rt": MIN_WEEKLY_RT,
         # each airline's top 10 backtest launch picks and whether they happened (Does it work? section)
         "bt_top10": {b: [[r.a, r.b, int(r.label)] for r in g.sort_values("rank").head(10).itertuples()]
@@ -356,12 +358,16 @@ def run() -> None:
         "scores": {f"{r.us}-{r.ca}": [_r(r.p, 4), r.reasons.split(";") if r.reasons else [], _r(r.hist_pax), _r(r.statcan_2018)]
                    for r in tb_launch.itertuples()},
     }
+    # Statistics Canada traffic by airport, for Canadian pairs with no US end
+    ca_rows, ca_unmatched = canada_airports.match(apt_rows)
+    ca_year = int(pd.read_parquet(PROCESSED / "statcan_airports.parquet").year.max())
     sizes = {
         "transborder.json": _write("transborder.json", transborder),
         "meta.json": _write("meta.json", out_meta),
         "airports.json": _write("airports.json", apt_rows),
         "pairs.json": _write("pairs.json", pair_obj),
         "intl.json": _write("intl.json", intl_rows),
+        "canada_airports.json": _write("canada_airports.json", {"year": ca_year, "rows": ca_rows}),
         "national.json": _write("national.json", national),
         "network.json": _write("network.json", network),
     }

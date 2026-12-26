@@ -2,7 +2,8 @@
 
 Every time the data reaches a new month, the top picks are written to
 site/data/ledger/<data-through YYYY-MM>.json and never rewritten (an existing file is left
-alone; verify checks it matches git). Each export then scores every frozen pick against
+alone; verify checks it matches git). A pick found to be impossible after publishing is
+marked "withdrawn" in the file, with the date and reason, and is not counted; it is never deleted. Each export then scores every frozen pick against
 the months that came after it, with the same "regular" rule as the backtest: at least
 REG_MONTHLY_DEPS departures a month for at least REG_MIN_MONTHS months.
 """
@@ -67,13 +68,18 @@ def run(con: duckdb.DuckDBPyConnection, site_data: Path, national: dict, tb: dic
             by_brand = _launched(con, "monthly", "a", "b", a, b, t, p["brand"])
             by_any = by_brand or _launched(con, "monthly", "a", "b", a, b, t)
             us.append({**p, "launched": by_brand, "launched_any": by_any})
-        ca = [{**p, "launched": _launched(con, "transborder_monthly", "us", "ca", p["us"], p["ca"], t)}
+        # picks withdrawn after publishing stay in the file, marked, and are not counted
+        wd = {(w["us"], w["ca"]): w for w in s.get("withdrawn", [])}
+        ca = [{**p, "launched": _launched(con, "transborder_monthly", "us", "ca", p["us"], p["ca"], t),
+               **({"withdrawn": wd[(p["us"], p["ca"])]} if (p["us"], p["ca"]) in wd else {})}
               for p in s["canada"]]
         months_after = (latest // 100 - t // 100) * 12 + latest % 100 - t % 100
         books.append({"file": f.name, "data_through": t, "data_through_label": s["data_through_label"],
                       "published": s["published"], "rule": s["rule"], "months_of_new_data": months_after,
                       "us": us, "canada": ca,
-                      "hits_us": sum(1 for p in us if p["launched"]), "hits_canada": sum(1 for p in ca if p["launched"])})
+                      "hits_us": sum(1 for p in us if p["launched"]),
+                      "hits_canada": sum(1 for p in ca if p["launched"] and "withdrawn" not in p),
+                      "n_withdrawn": sum(1 for p in ca if "withdrawn" in p)})
     index = {"latest_data": latest, "latest_data_label": _ym_label(latest), "books": books[::-1]}
     (site_data / "ledger" / "index.json").write_text(json.dumps(index, separators=(",", ":")))
     return index
