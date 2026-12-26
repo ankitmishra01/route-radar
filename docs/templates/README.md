@@ -32,7 +32,7 @@ The models were tested twice, each time trained only on what was known at the te
 |---|---|---|---|---|---|---|
 {ap_rows}
 
-{ap_note}Route Radar keeps logistic regression even where trees score higher, because every pick can be explained in plain English and the same coefficients run in the browser. The site's **Does it work?** section shows a calibration chart for each fold. Builds are deterministic: the same data gives the same numbers to the last decimal.
+{ap_note}Route Radar keeps logistic regression even where trees score higher, because every pick can be explained in plain English and the same coefficients run in the browser. The site's **Does it work?** section shows a calibration chart for each fold. Builds are deterministic on a given machine: the same data gives the same numbers to the last digit. On a different platform (the monthly refresh runs on Linux), solver rounding moves estimates by about 0.01% and can swap the order of near-tied routes; the routes listed and every route's action stay the same.
 
 **Are the dollar figures right?** The {sz_n} routes airlines launched after the {test_window} window were sized with that window's data and compared with what they carried in {outcome_window}. The median estimate was {sz_med} actual passengers. Single routes vary a lot: {sz_within} of estimates were within 1.5× of the truth. Routes estimated to make money did so {sz_pp} of the time, against {sz_pn} for routes estimated to lose, so the site shows a **chance of making money** that carries this spread, not just a point margin.
 
