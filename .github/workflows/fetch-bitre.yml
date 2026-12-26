@@ -1,0 +1,42 @@
+name: Fetch BITRE (Australia)
+
+# bitre.gov.au refuses connections from some networks. This pulls Australia's international
+# airline activity files from GitHub's servers and keeps them as a build artifact, which the
+# pipeline downloads with `gh run download`.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "41 9 16 * *"  # monthly, before the refresh on the 18th
+
+permissions:
+  contents: read
+
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Find and download the city-pairs files
+        run: |
+          set -u
+          mkdir -p bitre
+          UA="Mozilla/5.0 (X11; Linux x86_64)"
+          for page in \
+            https://www.bitre.gov.au/publications/ongoing/international_airline_activity-time_series \
+            https://www.bitre.gov.au/resource/aviation/international-airline-activity-time-series-data; do
+            curl -sSL --http1.1 --retry 4 --retry-delay 5 --max-time 90 -A "$UA" "$page" -o page.html || continue
+            grep -oiE 'href="[^"]+\.(xlsx|xls|zip|csv)"' page.html | sed -E 's/^href="//; s/"$//' >> links.txt || true
+          done
+          sort -u links.txt | tee links_u.txt
+          while read -r l; do
+            case "$l" in http*) u="$l";; /*) u="https://www.bitre.gov.au$l";; *) continue;; esac
+            f="bitre/$(basename "${u%%\?*}")"
+            curl -sSL --http1.1 --retry 4 --retry-delay 5 --max-time 300 -A "$UA" "$u" -o "$f" && ls -la "$f"
+          done < links_u.txt
+          cp links_u.txt bitre/
+          ls -la bitre
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bitre
+          path: bitre
+          retention-days: 40
