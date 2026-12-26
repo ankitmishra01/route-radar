@@ -8,7 +8,7 @@ import numpy as np
 import pandas as pd
 
 from . import db
-from .config import canon_src, BRANDS, LIVE_YEAR, PROCESSED, SITE_DATA, Window
+from .config import MIN_WEEKLY_RT, canon_src, BRANDS, LIVE_YEAR, PROCESSED, SITE_DATA, Window
 
 # Approximate maximum published ranges (statute miles, typical 2-class
 # configuration). Real-world range with full payload is lower; the checker
@@ -113,6 +113,8 @@ def run() -> None:
                 "comp": _r(r.n_comp_all), "pax": _r(r.est_pax), "seats": _r(r.est_seats),
                 "fare": _r(r.est_fare), "rev": _r(r.est_revenue), "cost": _r(r.est_cost),
                 "margin": _r(r.est_margin), "mpct": _r(r.est_margin_pct, 3),
+                "weekly": _r(r.est_weekly_rt, 1), "lf": _r(r.est_lf, 3), "cps": _r(r.est_cost_per_seat, 2),
+                "be_lf": _r(r.breakeven_lf, 3), "be_fare": _r(r.breakeven_fare),
                 "season": r.season, "peak": r.peak_months, "resume": bool(r.prev_served),
             })
         cr = cut[cut.brand == b].sort_values("prob", ascending=False)
@@ -175,7 +177,7 @@ def run() -> None:
           WHERE CLASS = 'F' AND CAST(SEATS AS DOUBLE) > 0
             AND (ORIGIN_COUNTRY = 'US') <> (DEST_COUNTRY = 'US')
             AND CAST(YEAR AS INT) * 100 + CAST(MONTH AS INT) BETWEEN {w.ym_lo} AND {w.ym_hi})
-        SELECT us, fx, any_value(cc) AS cc, any_value(country) AS country, any_value(city) AS city,
+        SELECT us, fx, min(cc) AS cc, min(country) AS country, min(city) AS city,
                sum(pax) AS pax, sum(seats) AS seats, sum(deps) / 2 AS deps, avg(dist) AS dist,
                string_agg(DISTINCT car_name, '; ') AS carriers
         FROM t GROUP BY us, fx HAVING sum(deps) >= 20
@@ -196,7 +198,7 @@ def run() -> None:
                          "lat": _r(r.lat, 3), "lon": _r(r.lon, 3), "s": None, "x": 1})
 
     # ---------- pair stats for the in-browser Route Checker ----------
-    served = econ[["brand", "a", "b", "deps", "pax", "lf", "margin_pct", "season_verdict"]]
+    served = econ[["brand", "a", "b", "deps", "pax", "lf", "margin_pct", "season_verdict", "fare", "seats", "cost"]]
     sp = set(zip(served.a, served.b))
     keep = pairs[(pairs.od_pax >= 1000) | pairs.apply(lambda r: (r.a, r.b) in sp, axis=1)]
     keep = keep[keep.a.isin(active) & keep.b.isin(active)]
@@ -212,7 +214,9 @@ def run() -> None:
     srv: dict[str, list] = {}
     for _, r in served.iterrows():
         srv.setdefault(f"{r.a}-{r.b}", []).append([r.brand, _r(r.deps), _r(r.pax), _r(r.lf, 3),
-                                                  _r(r.margin_pct, 3), r.season_verdict])
+                                                  _r(r.margin_pct, 3), r.season_verdict, _r(r.fare),
+                                                  _r(r.cost / r.seats if r.seats else None, 2),
+                                                  _r(r.seats / (2 * r.deps) if r.deps else None)])
     pair_obj = {
         "cols": ["a", "b", "od", "mkt", "ns", "fare", "gc", "grav", "nb", "ps"],
         "rows": [[r.a, r.b, _r(r.od_pax), _r(r.mkt_od_pax), _r(r.nonstop_share, 3), _r(r.od_fare),
@@ -240,6 +244,7 @@ def run() -> None:
         "ended_brands": meta["ended_brands"],
         "airlines": index,
         "aircraft": AIRCRAFT,
+        "min_weekly_rt": MIN_WEEKLY_RT,
     }
     sizes = {
         "meta.json": _write("meta.json", out_meta),

@@ -19,7 +19,7 @@ import duckdb
 from scipy import sparse
 from sklearn.linear_model import PoissonRegressor
 
-from .config import canon_src, BRANDS, DB1B_QUARTERS, DB1B_SAMPLE_FACTOR, PROCESSED
+from .config import canon_sql, canon_src, BRANDS, DB1B_QUARTERS, DB1B_SAMPLE_FACTOR, PROCESSED
 
 
 def _files(year: int) -> list[str]:
@@ -37,11 +37,11 @@ def od_pairs(year: int) -> pd.DataFrame:
                  least(o_mkt, d_mkt) AS ma, greatest(o_mkt, d_mkt) AS mb,
                  TkCarrier AS tk, coupons, pax, fare_rev, nonstop_miles
           FROM {canon_src(str(_files(year)), 'Origin', 'Dest')})
-        SELECT a, b, any_value(ma) AS ma, any_value(mb) AS mb,
+        SELECT a, b, min(ma) AS ma, min(mb) AS mb,
                sum(pax) * {k} AS od_pax,
                sum(CASE WHEN coupons = 1 THEN pax ELSE 0 END) / sum(pax) AS nonstop_share,
                sum(fare_rev) / sum(pax) AS od_fare,
-               any_value(nonstop_miles) AS gc_miles
+               min(nonstop_miles) AS gc_miles
         FROM m GROUP BY a, b
         """
     ).df()
@@ -56,6 +56,9 @@ def od_pairs(year: int) -> pd.DataFrame:
     ).df()
     mkt = od.groupby(["ma", "mb"]).od_pax.sum().rename("mkt_od_pax").reset_index()
     od = od.merge(mkt, on=["ma", "mb"], how="left")
+    # fixed row order: downstream floating-point sums and seeded draws must not depend on it
+    od = od.sort_values(["a", "b"]).reset_index(drop=True)
+    by_brand = by_brand.sort_values(["a", "b", "brand"]).reset_index(drop=True)
     return od, by_brand
 
 
@@ -74,7 +77,8 @@ def leg_fares(year: int, leg_dist: pd.DataFrame) -> pd.DataFrame:
           WHERE TkCarrier IN {brands}),
         legs AS (
           SELECT mid, brand, pax, fare_rev,
-                 least(apts[i], apts[i + 1]) AS a, greatest(apts[i], apts[i + 1]) AS b
+                 least({canon_sql('apts[i]')}, {canon_sql('apts[i + 1]')}) AS a,
+                 greatest({canon_sql('apts[i]')}, {canon_sql('apts[i + 1]')}) AS b
           FROM (SELECT *, unnest(range(1, len(apts))) AS i FROM m)),
         legs_d AS (
           SELECT l.*, coalesce(ld.dist, 500) AS dist FROM legs l LEFT JOIN ld USING (a, b)),
@@ -85,7 +89,7 @@ def leg_fares(year: int, leg_dist: pd.DataFrame) -> pd.DataFrame:
                sum(fare_rev * dist / tot) * {k} AS leg_rev
         FROM itin GROUP BY ALL
         """
-    ).df()
+    ).df().sort_values(["brand", "a", "b"]).reset_index(drop=True)
 
 
 def gravity(od: pd.DataFrame) -> pd.DataFrame:

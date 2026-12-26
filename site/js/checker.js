@@ -38,8 +38,8 @@ export function fillDatalist(D) {
 function checkDomestic(D, A, B, dist) {
   const key = pairKey(A.i, B.i);
   const p = D.pairIndex.get(key);
-  const served = (D.pairs.served[key] || []).map(([brand, deps, pax, lf, mpct, season]) =>
-    ({ brand, deps, pax, lf, mpct, season }));
+  const served = (D.pairs.served[key] || []).map(([brand, deps, pax, lf, mpct, season, fare, cps, gauge]) =>
+    ({ brand, deps, pax, lf, mpct, season, fare, cps, gauge }));
   const servedSet = new Set(served.map((s) => s.brand));
   const T = D.meta.thresholds;
   const options = [];
@@ -65,17 +65,27 @@ function checkDomestic(D, A, B, dist) {
   const r = best ? topReasons(best.contrib, LAUNCH_PHRASES, 4) : { pros: [], cons: [] };
   if (best && best.margin < 0) r.cons.unshift(`estimated to lose ${fmtMoney(-best.margin)} a year at ${best.prof.name} cost levels`);
   if (best && best.margin > 0) r.pros.unshift(`estimated operating profit of ${fmtMoney(best.margin)} a year`);
-  if (!p || !p.od) r.cons.unshift("almost no one buys tickets between these airports today");
+  if (!p || !p.od) {
+    r.pros = r.pros.filter((x) => x !== LAUNCH_PHRASES.nonstop_share[1]);
+    r.cons.unshift("almost no one buys tickets between these airports today");
+  }
+  if (best && best.weekly <= D.meta.min_weekly_rt + 1e-9 && best.lf < 0.5) {
+    const perFlight = best.pax / (2 * 52 * best.weekly);
+    r.cons.unshift(`even ${D.meta.min_weekly_rt} round trips a week would carry about ${perFlightText(perFlight)} on a ${fmtInt(best.gauge)}-seat jet`);
+  }
 
   let html = header(A, B, dist);
   if (served.length) {
     html += `${badge("info", `Already flown by ${served.map((s) => D.meta.brand_profile[s.brand]?.name || s.brand).join(", ")}`)}`;
     html += `<p class="confidence">Below: how the route does today, and whether one more airline should join.</p>`;
-    html += `<h3>Flown today</h3><table class="carrier-table"><thead><tr><th>Airline</th><th class="n">Round trips / yr</th><th class="n">Seats filled</th><th class="n">Est. margin</th></tr></thead><tbody>`;
+    html += `<h3>Flown today</h3><table class="carrier-table"><thead><tr><th>Airline</th><th class="n">Round trips / wk</th><th class="n">Seats filled</th><th class="n">Break-even</th><th class="n">Est. margin</th></tr></thead><tbody>`;
     for (const s of served) {
-      html += `<tr><td>${esc(D.meta.brand_profile[s.brand]?.name || s.brand)}</td><td class="n">${fmtInt(s.deps)}</td><td class="n">${fmtPct(s.lf)}</td><td class="n ${s.mpct >= 0 ? "pos" : "negv"}">${fmtPct(s.mpct)}</td></tr>`;
+      const be = s.cps && s.fare ? s.cps / s.fare : null;
+      html += `<tr><td>${esc(D.meta.brand_profile[s.brand]?.name || s.brand)}</td><td class="n">${(s.deps / 52).toFixed(1)}</td><td class="n">${fmtPct(s.lf)}</td><td class="n">${be == null ? "–" : fmtPct(be)}</td><td class="n ${s.mpct >= 0 ? "pos" : "negv"}">${fmtPct(s.mpct)}</td></tr>`;
     }
-    html += `</tbody></table>`;
+    html += `</tbody></table><p class="small">Break-even = share of seats that must sell at the airline's average fare on this route to cover its costs.</p>`;
+    html += `<dl class="kv">` + served.filter((s) => s.fare && s.cps).map((s) =>
+      `<dt>${esc(D.meta.brand_profile[s.brand]?.name || s.brand)}, per seat one way</dt><dd>fare ${fmtMoney(s.fare)} · cost ${fmtMoney(s.cps)} · ${fmtInt(s.gauge)}-seat average aircraft</dd>`).join("") + `</dl>`;
     for (const s of served) if (s.season) html += `<p class="small">Timing for ${esc(D.meta.brand_profile[s.brand]?.name || s.brand)}: ${esc(s.season)}.</p>`;
     html += `<h3>Should another airline join?</h3>`;
   }
@@ -83,13 +93,7 @@ function checkDomestic(D, A, B, dist) {
   if (best) {
     html += `<p class="confidence">Best fit: <b>${esc(best.prof.name)}</b>. This route scores higher than ${pct}% of the ${fmtInt(T.n_candidates)} routes US airlines could launch today. Confidence: high (full US ticket and cost data).</p>`;
     html += list("Why it could work", r.pros, "pros") + list("Why it might not", r.cons, "cons");
-    html += `<h3>If ${esc(best.prof.name)} flew it</h3><dl class="kv">
-      <dt>Passengers a year</dt><dd>${fmtInt(best.pax)}</dd>
-      <dt>Round trips a day (150-seat jet)</dt><dd>${best.daily < 0.5 ? "fewer than 1" : best.daily.toFixed(1)}</dd>
-      <dt>Average revenue per passenger</dt><dd>${fmtMoney(best.fare)}</dd>
-      <dt>Revenue a year</dt><dd>${fmtMoney(best.rev)}</dd>
-      <dt>Operating cost a year</dt><dd>${fmtMoney(best.cost)}</dd>
-      <dt>Operating margin</dt><dd class="${best.margin >= 0 ? "pos" : "negv"}">${fmtMoney(best.margin)} (${fmtPct(best.mpct)})</dd></dl>`;
+    html += economicsBlock(D, best, p);
   } else {
     html += `<p class="confidence">No US airline's current fleet flies this far within its network.</p>`;
   }
@@ -102,12 +106,12 @@ function checkDomestic(D, A, B, dist) {
     <dt>Average one-way fare</dt><dd>${p?.fare ? fmtMoney(p.fare) : "–"}</dd>
     <dt>Airlines flying it nonstop</dt><dd>${fmtInt(p?.nb || 0)}</dd></dl>`;
   if (options.length > 1) {
-    html += `<h3>Every airline, ranked</h3><table class="carrier-table"><thead><tr><th>Airline</th><th class="n">Fit</th><th class="n">Est. margin</th></tr></thead><tbody>`;
+    html += `<h3>Every airline, ranked</h3><table class="carrier-table"><thead><tr><th>Airline</th><th class="n">Fit</th><th class="n">Fare</th><th class="n">Must fill</th><th class="n">Est. margin</th></tr></thead><tbody>`;
     const maxp = options[0].prob;
     for (const o of options.slice(0, 8)) {
-      html += `<tr><td>${esc(o.prof.name)}</td><td class="n" style="width:40%"><span class="bar-mini" style="width:${(100 * o.prob) / maxp}%"></span></td><td class="n ${o.margin >= 0 ? "pos" : "negv"}">${fmtMoney(o.margin)}</td></tr>`;
+      html += `<tr><td>${esc(o.prof.name)}</td><td class="n" style="width:22%"><span class="bar-mini" style="width:${(100 * o.prob) / maxp}%"></span></td><td class="n">${fmtMoney(o.fare)}</td><td class="n">${o.beLf > 1 ? "&gt;100%" : fmtPct(o.beLf)}</td><td class="n ${o.margin >= 0 ? "pos" : "negv"}">${fmtMoney(o.margin)}</td></tr>`;
     }
-    html += `</tbody></table>`;
+    html += `</tbody></table><p class="small">Fit = how closely the airline's position matches routes airlines really launched. Fare = its estimated average one-way fare at this distance. Must fill = share of seats it must sell at that fare to cover costs. A better-margin airline can rank below the best fit: margin is one input, the launch record is another.</p>`;
   }
   if (outOfRange.length) html += `<p class="small">Out of range for ${outOfRange.map((b) => esc(D.meta.brand_profile[b].name)).join(", ")} on today's network.</p>`;
   html += aircraftBlock(D, dist);
@@ -159,8 +163,9 @@ function checkInternational(D, A, B, dist) {
   if (planes.length && !wide) pros.push(`short enough for a single-aisle jet such as the ${(planes.find((p) => p.kind === "narrowbody") || planes.find(narrow))?.type || planes[0].type}`);
 
   let html = header(A, B, dist) + `<div>${badge(kind, label)}</div>`;
-  html += `<p class="confidence">Confidence: lower. Public data covers flights to and from the US but not international ticket sales or fares, so there are no revenue or margin estimates here.</p>`;
+  html += `<p class="confidence">Confidence: lower. Public data covers flights to and from the US but not international ticket sales or fares, so costs below are a rough guide and there is no revenue or margin estimate.</p>`;
   html += list("Why it could work", pros, "pros") + list("Why it might not", cons, "cons");
+  if (planes.length && !exact.length) html += intlSeatBlock(D, dist, sized, seats, need3x);
   if (exact.length) {
     const e = exact[0];
     html += `<h3>Flown today</h3><dl class="kv"><dt>Airlines</dt><dd>${esc(e[8])}</dd><dt>Passengers a year</dt><dd>${fmtInt(e[4])}</dd><dt>Seats filled</dt><dd>${fmtPct(e[4] / e[5])}</dd><dt>Round trips a year</dt><dd>${fmtInt(e[6])}</dd></dl>`;
@@ -186,6 +191,7 @@ function checkOutside(D, A, B, dist) {
 let countryOf = (a) => a.co;
 function place(a) {
   const city = a.c || a.n;
+  if (a.co === "US") return a.r && a.r.startsWith("US-") ? `${city}, ${a.r.slice(3)}` : city;
   return US_CODES.has(a.co) ? city : `${city}, ${countryOf(a)}`;
 }
 function header(A, B, dist) {
@@ -196,12 +202,69 @@ function list(title, items, cls) {
   if (!items.length) return "";
   return `<h3>${esc(title)}</h3><ul class="${cls}">${items.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>`;
 }
+
+/** Schedule, per-seat economics and pricing for one airline flying a new route. */
+function perFlightText(n) {
+  if (n < 0.95) return `1 passenger every ${Math.round(1 / n)} flights`;
+  const k = Math.round(n);
+  return `${fmtInt(k)} passenger${k === 1 ? "" : "s"} a flight`;
+}
+function economicsBlock(D, o, p) {
+  const name = esc(o.prof.name);
+  const minWk = D.meta.min_weekly_rt;
+  const floor = o.weekly <= minWk + 1e-9;
+  const sched = o.weekly >= 7 ? `${(o.weekly / 7).toFixed(1)} round trips a day` : `${o.weekly.toFixed(1)} round trips a week`;
+  const needFare = o.cost / Math.max(o.pax, 1);           // fare that covers costs with expected demand
+  const cover = o.pax / o.bePax;
+  const usual = o.prof.med_lf;
+  let h = `<h3>If ${name} flew it</h3><dl class="kv">
+    <dt>Schedule</dt><dd>${sched}${floor ? ` (the minimum Route Radar costs; demand is about ${perFlightText(o.pax / (2 * 52 * o.weekly))})` : ""}</dd>
+    <dt>Aircraft</dt><dd>${fmtInt(o.gauge)} seats (average for ${name})</dd>
+    <dt>Seats a year</dt><dd>${fmtInt(o.seats)}</dd>
+    <dt>Passengers a year</dt><dd>${fmtInt(o.pax)}</dd>
+    <dt>Seats filled</dt><dd>${fmtPct(o.lf)} <span class="small">(${name} usually fills ${fmtPct(usual)})</span></dd>
+    <dt>Revenue a year</dt><dd>${fmtMoney(o.rev)}</dd>
+    <dt>Operating cost a year</dt><dd>${fmtMoney(o.cost)}</dd>
+    <dt>Operating margin</dt><dd class="${o.margin >= 0 ? "pos" : "negv"}">${fmtMoney(o.margin)} (${o.mpct < -1 ? `costs are ${fmtInt(o.cost / o.rev)}× revenue` : fmtPct(o.mpct)})</dd></dl>`;
+  h += `<h3>Per seat, one way</h3><dl class="kv">
+    <dt>Cost to fly one seat</dt><dd>${fmtMoney(o.cps)}</dd>
+    <dt>Expected average fare</dt><dd>${fmtMoney(o.fare)}${p?.fare ? ` <span class="small">(travellers pay ${fmtMoney(p.fare)} on average today; ${fmtPct(p.ns || 0)} fly nonstop)</span>` : ""}</dd>
+    <dt>Break-even seats sold at that fare</dt><dd>${o.beLf > 1 ? "more than every seat" : fmtPct(o.beLf)}</dd>
+    <dt>Break-even fare at ${fmtPct(usual)} full</dt><dd>${fmtMoney(o.beFare)}</dd>
+    <dt>Fare that covers costs with expected demand</dt><dd>${fmtMoney(needFare)}</dd>
+    <dt>Passengers needed a year on this schedule</dt><dd>${fmtInt(o.bePax)} <span class="small">(demand covers ${cover >= 10 ? "over 1,000%" : fmtPct(cover)})</span></dd></dl>`;
+  let verdict;
+  if (o.margin > 0) verdict = `Works on paper: at ${fmtMoney(o.fare)} a seat, ${name} needs ${fmtPct(o.beLf)} of seats sold and should fill about ${fmtPct(o.lf)}.`;
+  else if (o.beFare <= o.fare * 1.15 && cover >= 0.8) verdict = `Close: a fare about ${fmtMoney(needFare - o.fare)} higher, or ${fmtInt(Math.max(o.bePax - o.pax, 0))} more passengers a year, would cover costs.`;
+  else if (cover < 0.25) verdict = `Pricing cannot fix this: expected demand covers ${fmtPct(cover)} of the passengers needed, so the average fare would have to be ${fmtMoney(needFare)} instead of ${fmtMoney(o.fare)}.`;
+  else verdict = `Needs a fare of about ${fmtMoney(needFare)} (vs ${fmtMoney(o.fare)} expected) or ${fmtInt(o.bePax - o.pax)} more passengers a year to break even.`;
+  return h + `<p class="callout">${verdict}</p><p class="small">Cost per seat = the cost per seat-mile ${name} reported, scaled for flight length (short flights cost more per mile). Fares = the average fare ${name} charges at this distance, from the ticket sample.</p>`;
+}
+
+/** Rough per-seat cost of an international route: the big three US network airlines'
+ * calibrated cost per seat-mile, scaled for distance. Their reported costs are domestic,
+ * so this is a guide to the order of magnitude, not a quote. */
+function intlSeatBlock(D, dist, sized, seats, need3x) {
+  const big = ["AA", "DL", "UA"].map((b) => D.meta.brand_profile[b]).filter(Boolean);
+  if (!big.length) return "";
+  const k = d3.mean(big, (p) => p.k_cost), stage = d3.mean(big, (p) => p.stage);
+  const cps = dist * k * Math.pow(dist / stage, D.meta.stage_elasticity);
+  const lf = 0.8, weekly = 3;
+  const seatsYr = weekly * 52 * 2 * seats;
+  return `<h3>Per seat, one way (rough guide)</h3><dl class="kv">
+    <dt>Cost to fly one seat</dt><dd>${fmtMoney(cps)}</dd>
+    <dt>Break-even fare at ${fmtPct(lf)} full</dt><dd>${fmtMoney(cps / lf)} one way, about ${fmtMoney((2 * cps) / lf)} return</dd>
+    <dt>Cost of ${weekly} round trips a week</dt><dd>${fmtMoney(seatsYr * cps)} a year (${fmtInt(seatsYr)} seats${sized ? ` on the ${esc(sized.type)}` : ""})</dd>
+    <dt>Passengers needed a year</dt><dd>${fmtInt(need3x)} at that fare</dd></dl>
+    <p class="small">Cost per seat = the average cost per seat-mile American, Delta and United reported for their domestic flying, scaled for distance (longer flights cost less per mile). Long-haul widebody costs differ, so read this as an order of magnitude.</p>`;
+}
 function aircraftBlock(D, dist) {
   const planes = D.meta.aircraft.filter((a) => a.range * 0.9 >= dist);
   if (!planes.length) return "";
   const nb = planes.filter((p) => p.kind === "narrowbody" || p.kind === "regional");
-  const pick = (nb.length ? nb.slice(-2) : []).concat(planes.filter((p) => p.kind !== "narrowbody" && p.kind !== "regional").slice(0, 2));
-  return `<p class="small">Aircraft that can fly ${fmtMi(dist)} with a 10% reserve include: ${pick.map((p) => esc(p.type)).join(", ")}.</p>`;
+  const list = (ps) => ps.map((p) => `${esc(p.type)} (${fmtInt(p.seats)} seats)`).join(", ");
+  if (nb.length) return `<p class="small">Single-aisle jets that can fly ${fmtMi(dist)} with a 10% fuel reserve: ${list(nb)}. A widebody would only make sense on a very large market.</p>`;
+  return `<p class="small">No single-aisle jet can fly ${fmtMi(dist)} with a 10% fuel reserve. Widebodies that can: ${list(planes)}.</p>`;
 }
 function percentile(q, p) {
   let i = 0;

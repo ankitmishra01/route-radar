@@ -11,7 +11,7 @@ import numpy as np
 import pandas as pd
 
 from . import db, demand, economics, features, network
-from .config import BRANDS, HORIZON, LIVE_YEAR, PROCESSED, TEST_YEAR, TRAIN_YEARS, Window
+from .config import MIN_WEEKLY_RT, BRANDS, HORIZON, LIVE_YEAR, PROCESSED, TEST_YEAR, TRAIN_YEARS, Window
 from .model import (EXIT_INTUITION, EXIT_PHRASES, LAUNCH_INTUITION, LAUNCH_PHRASES, RouteModel,
                     gbm_benchmark, metrics, precision_at_k, reasons)
 
@@ -185,17 +185,28 @@ def build() -> None:
     # n_comp is defined for flown routes as rivals excluding self; for candidates all brands are rivals
     cur["n_comp"] = cur.n_comp_all
     cur["est_pax"] = _apply_pax_model(pm, cur)
-    cur["est_lf"] = cur.brand.map(med_lf)
-    cur["est_seats"] = cur.est_pax / cur.est_lf
+    # A route is flown on a real schedule with the airline's typical aircraft: the
+    # schedule demand fills at the airline's usual load factor, but never fewer than
+    # MIN_WEEKLY_RT round trips a week (thin markets pay for the empty seats).
+    reg_gauge = gauge = (win[LIVE_YEAR][win[LIVE_YEAR].regular].groupby("brand")
+                         .apply(lambda g: g.seats.sum() / (2 * g.deps.sum())))
+    g_b = cur.brand.map(gauge)
+    lf_b = cur.brand.map(med_lf)
+    cur["est_weekly_rt"] = np.maximum(cur.est_pax / (2 * 52 * g_b * lf_b), MIN_WEEKLY_RT)
+    cur["est_seats"] = cur.est_weekly_rt * 52 * 2 * g_b
+    cur["est_lf"] = cur.est_pax / cur.est_seats
     c_e = cur.brand.map(lambda b: curves.get(b, (np.log(150), 0.3)))
     curve_fare = np.exp([c + e * np.log(max(d, 50)) for (c, e), d in zip(c_e, cur.dist)])
     cur["est_fare"] = curve_fare * cur.brand.map(cal_live.k_rev).fillna(1)
+    cur["est_cost_per_seat"] = (cur.dist * cur.brand.map(cal_live.k_cost)
+                                * (cur.dist / cur.brand.map(stage)) ** economics.STAGE_ELASTICITY)
     cur["est_revenue"] = cur.est_pax * cur.est_fare
-    cur["est_cost"] = (cur.est_seats * cur.dist * cur.brand.map(cal_live.k_cost)
-                       * (cur.dist / cur.brand.map(stage)) ** economics.STAGE_ELASTICITY)
+    cur["est_cost"] = cur.est_seats * cur.est_cost_per_seat
     cur["est_margin"] = cur.est_revenue - cur.est_cost
     cur["est_margin_pct"] = cur.est_margin / cur.est_revenue
-    cur["est_daily_rt"] = cur.est_seats / 365 / 2 / 150  # at ~150 seats per departure
+    cur["breakeven_lf"] = cur.est_cost_per_seat / cur.est_fare
+    cur["breakeven_fare"] = cur.est_cost_per_seat / lf_b
+    cur["est_daily_rt"] = cur.est_weekly_rt / 7
     # Publish the most likely launches among routes estimated to make money: the
     # backtest scores the raw likelihood ranking, the list adds the profit screen.
     top_launch = (cur[cur.est_margin > 0].sort_values("prob", ascending=False)
@@ -235,7 +246,7 @@ def build() -> None:
             "growth": float(np.clip(growth.get(b, 0), -0.5, 1.0)), "med_lf": float(med_lf.get(b, 0.8)),
             "stage": float(stage.get(b)), "k_rev": float(cal_live.loc[b, "k_rev"]),
             "k_cost": float(cal_live.loc[b, "k_cost"]), "casm": float(cal_live.loc[b, "casm"]),
-            "fare_c": float(c), "fare_e": float(e),
+            "fare_c": float(c), "fare_e": float(e), "gauge": float(reg_gauge.get(b)),
         }
     prev_served = pd.concat([win[LIVE_YEAR - 1][win[LIVE_YEAR - 1].regular],
                              win[LIVE_YEAR - 2][win[LIVE_YEAR - 2].regular]])[["brand", "a", "b"]].drop_duplicates()

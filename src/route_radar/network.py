@@ -33,7 +33,7 @@ def regional_map() -> pd.DataFrame:
           WHERE coupons = 1 AND TkCarrier IN {brands} AND OpCarrierGroup NOT IN {brands}
           GROUP BY ALL)
         SELECT op, a, b, brand, pax FROM ns
-        QUALIFY row_number() OVER (PARTITION BY op, a, b ORDER BY pax DESC) = 1
+        QUALIFY row_number() OVER (PARTITION BY op, a, b ORDER BY pax DESC, brand) = 1  -- brand breaks ties: same result every build
         """
     ).df()
     # fallback 1: brand that dominates the op carrier at each airport
@@ -49,7 +49,7 @@ def regional_map() -> pd.DataFrame:
           WHERE coupons = 1 AND TkCarrier IN {brands} AND OpCarrierGroup NOT IN {brands})
         , agg AS (SELECT op, apt, brand, sum(pax) AS pax FROM ns GROUP BY op, apt, brand)
         SELECT * FROM agg
-        QUALIFY row_number() OVER (PARTITION BY op, apt ORDER BY pax DESC) = 1
+        QUALIFY row_number() OVER (PARTITION BY op, apt ORDER BY pax DESC, brand) = 1
         """
     ).df()
     return pair, apt
@@ -97,7 +97,7 @@ def monthly_routes() -> pd.DataFrame:
         GROUP BY ALL
         """
     ).df()
-    return df
+    return df.sort_values(["brand", "a", "b", "ym"]).reset_index(drop=True)  # fixed order across builds
 
 
 def window_routes(monthly: pd.DataFrame, w: Window) -> pd.DataFrame:

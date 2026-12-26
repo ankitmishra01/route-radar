@@ -162,6 +162,8 @@ function initMethod(D) {
     <li>No airport slot, gate or aircraft-availability limits.</li>
     <li>Revenue for connecting passengers is credited only to the flight leg they ride; the network value of feeding a hub is not counted.</li>
     <li>International checks use observed traffic and aircraft range only.</li>
+    <li>Federal subsidies are not counted. Routes to small communities under the Essential Air Service program (for example Adak, Alaska, and Waterloo, Iowa) receive a DOT payment that is not in ticket revenue, so they look worse here than they are.</li>
+    <li>New routes are costed on at least ${D.meta.min_weekly_rt} round trips a week on the airline's average-size aircraft, so thin markets carry the cost of their empty seats.</li>
   </ul>
   <h3>Database</h3>
   <p>Every table behind this site (monthly traffic, route economics, candidates, recommendations, backtest) is in one DuckDB file you can open from Python, R or SQL. See the repository README.</p>`;

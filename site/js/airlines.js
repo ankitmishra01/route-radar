@@ -177,10 +177,15 @@ function renderDetail(a, b, r, l, c) {
   let left = `<div><h3>${esc(a)}–${esc(b)}: ${esc(A?.c || "")} to ${esc(B?.c || "")}</h3>`;
   if (l) {
     left += `<p>${esc(name)} does not fly this today. If it did, Route Radar estimates <b>${fmtInt(l.pax)}</b> passengers a year, <b>${fmtMoney(l.rev)}</b> revenue and <b>${fmtMoney(l.margin)}</b> operating margin (${fmtPct(l.mpct)}).</p>
+      <p>Per seat, one way: average fare <b>${fmtMoney(l.fare)}</b>, cost <b>${fmtMoney(l.cps)}</b>, so ${fmtPct(l.be_lf)} of seats must sell to break even; expected ${fmtPct(l.lf)} on ${l.weekly >= 7 ? (l.weekly / 7).toFixed(1) + " round trips a day" : l.weekly.toFixed(1) + " round trips a week"}. Break-even fare at the airline's usual load factor: ${fmtMoney(l.be_fare)}.</p>
       <p>Why: ${esc(l.reasons.join("; "))}.</p><p>${esc(l.season ? "Timing: " + l.season + "." : "")} ${l.peak ? `Demand peaks ${esc(l.peak)}.` : ""}</p>
       <p class="small">Today ${fmtInt(l.od / 365)} people a day travel between these airports; ${fmtInt(l.comp)} airlines fly it nonstop.</p>`;
   } else if (r) {
     left += `<p>${fmtInt(r.pax)} passengers a year, ${fmtPct(r.lf)} of seats filled. Estimated revenue <b>${fmtMoney(r.rev)}</b>, cost <b>${fmtMoney(r.cost)}</b>, margin <b class="${r.margin >= 0 ? "pos" : "negv"}">${fmtMoney(r.margin)}</b> (${fmtPct(r.mpct)}).</p>`;
+    if (r.pax && r.lf && r.rev && r.cost) {
+      const seats = r.pax / r.lf, fare = r.rev / r.pax, cps = r.cost / seats;
+      left += `<p>Per seat, one way: average fare <b>${fmtMoney(fare)}</b>, cost <b>${fmtMoney(cps)}</b>. Break-even needs ${fmtPct(cps / fare)} of seats sold; it fills ${fmtPct(r.lf)}. ${r.margin < 0 ? `To break even at today's load it needs about ${fmtMoney(cps / r.lf - fare)} more per passenger, or ${fmtInt(Math.max(seats * cps / fare - r.pax, 0))} more passengers a year.` : ""}</p>`;
+    }
     if (c) left += `<p>Cut risk: ${esc(c.reasons.join("; "))}. Passengers ${fmtSignedPct(c.yoy)} on last year.</p>`;
     left += `<p>Timing: ${esc(r.season || "")}.</p><p class="small">Fares ${r.src === "tickets" ? "from the ticket sample on this route" : "estimated from the airline's fare curve (thin ticket sample)"}. ${r.reg > 0.5 ? "Flown mostly by a regional partner." : ""}</p>`;
   }

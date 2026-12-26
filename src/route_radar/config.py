@@ -73,6 +73,9 @@ REG_MONTHLY_DEPS = 8
 REG_MIN_MONTHS = 3
 ABSENT_MAX_DEPS = 10  # total departures in a window at or below this = "not served"
 
+# Lowest schedule a new route is costed on: 2 round trips a week, about the floor of the
+# 'regular route' definition (8+ round trips in a month).
+MIN_WEEKLY_RT = 2
 DB1B_SAMPLE_FACTOR = 10  # DB1B is a 10% ticket sample
 
 

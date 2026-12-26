@@ -9,7 +9,8 @@ export function fmtMoney(x) {
   const a = Math.abs(x);
   if (a >= 1e9) return `${s}$${(a / 1e9).toFixed(2)}B`;
   if (a >= 1e6) return `${s}$${(a / 1e6).toFixed(a >= 1e8 ? 0 : 1)}M`;
-  if (a >= 1e3) return `${s}$${(a / 1e3).toFixed(0)}K`;
+  if (a >= 1e4) return `${s}$${(a / 1e3).toFixed(0)}K`;
+  if (a >= 1e3) return `${s}$${Math.round(a).toLocaleString("en-US")}`;  // fares stay exact
   return `${s}$${a.toFixed(0)}`;
 }
 export const fmtPct = (x, d = 0) => (x == null || !isFinite(x) ? "–" : `${(x * 100).toFixed(d)}%`);
@@ -134,11 +135,22 @@ export function sizeRoute(D, b, f, dist) {
   let z = pm.intercept + (pm.brand[b] || 0);
   for (const k of pm.features) z += pm.coef[k] * f[k];
   const pax = Math.exp(z);
-  const seats = pax / prof.med_lf;
+  // Mirrors pipeline.py: the airline's typical aircraft on a real schedule, never fewer
+  // than MIN_WEEKLY_RT round trips a week, so thin markets pay for their empty seats.
+  const gauge = prof.gauge;
+  const weekly = Math.max(pax / (2 * 52 * gauge * prof.med_lf), D.meta.min_weekly_rt);
+  const seats = weekly * 52 * 2 * gauge;
   const fare = Math.exp(prof.fare_c + prof.fare_e * Math.log(Math.max(dist, 50))) * prof.k_rev;
+  const cps = dist * prof.k_cost * Math.pow(dist / prof.stage, D.meta.stage_elasticity);
   const rev = pax * fare;
-  const cost = seats * dist * prof.k_cost * Math.pow(dist / prof.stage, D.meta.stage_elasticity);
-  return { pax, seats, fare, rev, cost, margin: rev - cost, mpct: (rev - cost) / rev, daily: seats / 365 / 2 / 150 };
+  const cost = seats * cps;
+  return {
+    pax, seats, fare, rev, cost, margin: rev - cost, mpct: (rev - cost) / rev,
+    weekly, gauge, lf: pax / seats, cps,
+    beLf: cps / fare,                 // share of seats that must sell at this fare
+    beFare: cps / prof.med_lf,        // fare needed at the airline's usual load factor
+    bePax: (seats * cps) / fare,      // passengers a year needed on this schedule
+  };
 }
 
 // +1: a high value should help a launch; -1: should hurt; 0: either way reads fine.

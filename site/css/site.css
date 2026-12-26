@@ -216,3 +216,8 @@ button.ghost:hover { background: var(--water); }
   .top nav { display: none; }
   .bt-row { grid-template-columns: 120px 1fr 48px; }
 }
+
+.verdict .callout, .callout {
+  margin: 12px 0 6px; padding: 10px 12px; border-left: 3px solid var(--ink, #13294b);
+  background: rgba(19, 41, 75, 0.05); font-size: 0.95rem; line-height: 1.45;
+}

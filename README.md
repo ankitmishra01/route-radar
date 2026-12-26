@@ -6,7 +6,7 @@
 2. **What should we cut?** Routes it flies today, ranked by risk of being dropped, with each route's estimated revenue, cost and margin.
 3. **When should we fly it?** Month-by-month margins and load factors show which months lose money, so a route can be trimmed seasonally instead of cut.
 
-It also has a **Route Checker**: pick any two airports and get a verdict (viable, marginal or not viable) with reasons, estimated economics, the best-placed airline and the best season. It works for international pairs too (e.g. New York–Mauritius), with lower confidence.
+It also has a **Route Checker**: pick any two airports and get a verdict (viable, marginal or not viable) with reasons, the best-placed airline, the schedule it would fly, revenue, cost and margin, per-seat cost, the share of seats it must sell to break even, the fare that would cover costs, and the best season. It works for international pairs too (e.g. New York–Mauritius), with lower confidence.
 
 Built end to end with [Claude Code](https://claude.com/claude-code).
 
@@ -25,9 +25,9 @@ The model was trained on one period and tested on what airlines actually did lat
 | | Route Radar | Simple baseline | Random |
 |---|---|---|---|
 | Launch picks that launched | **23.6%** | 10.0% (biggest unserved markets) | 0.9% |
-| Cut picks that were cut | **50.9%** | 35.5% (emptiest routes) | 10.5% |
+| Cut picks that were cut | **50.5%** | 35.5% (emptiest routes) | 10.5% |
 
-Across all 62,580 launch candidates (592 real launches), average precision is 0.089 vs 0.041 for the baseline and 0.010 at random (AUC 0.86). For cuts: 0.477 vs 0.274 vs 0.075 (AUC 0.90). Gradient-boosted trees score slightly higher (0.101 and 0.491), but Route Radar keeps logistic regression: every pick can be explained in plain English, and the same coefficients run in the browser.
+Across all 62,580 launch candidates (592 real launches), average precision is 0.089 vs 0.041 for the baseline and 0.010 at random (AUC 0.86). For cuts: 0.477 vs 0.274 vs 0.075 (AUC 0.90). Gradient-boosted trees score a little higher on launches (0.098) and no better on cuts (0.476). Route Radar keeps logistic regression: every pick can be explained in plain English, and the same coefficients run in the browser. Builds are deterministic: the same data gives the same numbers to the last decimal.
 
 ## How it works
 
@@ -102,7 +102,9 @@ cd site && python3 -m http.server 8791
 - Connecting passengers' revenue is credited to the leg they fly; the network value of feeding a hub is not counted, so short hub-feed routes look weaker than they are to the airline.
 - Fares lag traffic: BTS publishes the ticket sample about a year late (latest: Jun 2025).
 - Hawaiian (merged into Alaska) stops reporting after Dec 2025 and Spirit after May 2026; both are left out of live picks.
-- International checks use observed traffic and aircraft range only; there is no public international ticket data.
+- Federal subsidies are not counted: Essential Air Service routes (e.g. Adak, AK, where Alaska Airlines holds a $3.3M-a-year DOT contract) look worse than they are.
+- New routes are costed on at least 2 round trips a week on the airline's average aircraft size, so thin markets pay for their empty seats.
+- International checks use observed traffic, aircraft range and a rough cost per seat (US network airlines' domestic costs scaled for distance); there is no public international fare data.
 - Estimates for research and teaching, not airline guidance.
 
 ## License
