@@ -4,6 +4,7 @@ import { bindWhatIf, checkRoute, exploreFrom, exploreHtml, exploreTip, fillDatal
 import { initAirlines } from "./airlines.js";
 import { initNational } from "./national.js";
 import { initCanada } from "./canada.js";
+import { initUltra } from "./ultra.js";
 import { esc, fmtInt, fmtMoney, fmtPct, hideTip, showTip, getJSON } from "./util.js";
 
 const brandCache = new Map();
@@ -60,7 +61,7 @@ async function initChecker(D) {
     map.gLines.selectAll("*").remove();
     map.dimNetwork(true);
     panel.classList.add("entering");
-    let html = checkRoute(D, A, B);
+    let html = await checkRoute(D, A, B);
     if (example) html = `<p class="example-note">Example: one of the model's top picks for a route no airline flies today. Pick any two airports to check your own.</p>` + html;
     else history.replaceState(null, "", `#check=${A.i}-${B.i}`);
     exploreBtn.hidden = false;
@@ -333,7 +334,8 @@ function initMethod(D) {
     <li>Airport-specific fees, crew bases, gate and slot costs, and whether a spare plane exists. Federal distance limits at LaGuardia and Reagan National are applied.</li>
     <li>Ticket data comes out about a year late, so today's routes are priced with fares from a year earlier, then matched to what each airline reported.</li>
     <li>International checks use traffic and aircraft range only: there is no public fare data for them. Canada–US gets its own launch model and traffic tables, but no margins: Canadian airlines publish no route costs.</li>
-    <li>Flights within Canada, and from Canada to countries other than the US, get only a partial check: each airport's traffic (Statistics Canada table 23-10-0253) and the range check. Canada publishes no route-level traffic, fare or cost data for them. Statistics Canada's Canada–US city-pair trip counts stop at 2018.</li>
+    <li><b>Anywhere else in the world:</b> pairs with no US airport show 2024 passenger counts where the UK Civil Aviation Authority or Eurostat publishes them. Otherwise they get an estimate of yearly passengers if a regular nonstop ran, learned from ${fmtInt(D.meta.global.training_routes)} real routes flown in ${D.meta.global.year} in the US, UK and Europe, with a likely range. Tested on whole regions the model never saw (${esc(D.meta.global.regions.join("; "))}), 8 in 10 real routes fell inside that range. No fares or profit are estimated outside the US. Estimates for pairs far from any region with route data (Africa, Asia, Latin America) rest on comparisons with routes elsewhere.</li>
+    <li>Canada publishes no traffic by route except to the US. Pairs with a Canadian airport add Statistics Canada's visitor counts by airport and country (table 24-10-0055) and Canadians' trips abroad (24-10-0081), plus each airport's traffic (23-10-0253). Statistics Canada's Canada–US city-pair trip counts stop at 2018.</li>
     <li>Airport rules are applied: LaGuardia's and Reagan National's distance limits, and Toronto City (YTZ), where only turboprops may fly.</li>
     <li>Connecting revenue assumes those passengers would be lost with the route. Some would rebook with the same airline, so the real figure is lower.</li>
     <li>New routes are costed at ${D.meta.min_weekly_rt} or more round trips a week, so small markets pay for their empty seats.</li>
@@ -370,6 +372,7 @@ function initMethod(D) {
     initTrack(D);
     initMethod(D);
     D.ready.then(() => initCanada(D, pickRoute));
+    D.ready.then(() => initUltra(D, pickRoute));
     // the airline browser downloads a ~0.2 MB airline file: start it only when the section is near
     const airSec = document.getElementById("airlines");
     const startAirlines = () => D.ready.then(() => initAirlines(D, loadBrand));

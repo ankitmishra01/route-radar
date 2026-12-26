@@ -1,9 +1,11 @@
 // Route Checker: pick two airports, get a verdict with reasons.
 import {
   esc, poss, fmtInt, fmtMi, fmtMoney, fmtPct, haversine, hideTip, LAUNCH_PHRASES, launchFeatures, pairKey,
-  pairSeason, scoreLaunch, showTip, sizeRoute, topReasons, MONTHS, routeCost, breakEvenLf, brandOdRev, perimeterBreak,
+  pairSeason, scoreLaunch, showTip, sizeRoute, topReasons, MONTHS, routeCost, breakEvenLf, brandOdRev, perimeterBreak, usable,
 } from "./util.js";
 import { downloadWorkbook, newBase } from "./workbook.js";
+import { estimate, loadGlobal, oneStop } from "./global.js";
+import { bindEcon, compute, econPanel } from "./econ.js";
 
 const US_CODES = new Set(["US", "PR", "VI", "GU", "AS", "MP"]);
 const ICON = {
@@ -142,7 +144,7 @@ function checkInternational(D, A, B, dist) {
   const countryPax = rows.reduce((s, r) => s + r[4], 0);
   const exact = rows.filter((r) => r[0] === us.i && r[1] === fx.i);
   const fromUs = rows.filter((r) => r[0] === us.i);
-  const planes = D.meta.aircraft.filter((a) => a.range * 0.9 >= dist);
+  const planes = D.meta.aircraft.filter((a) => usable(a) >= dist);
   // size the need on the smallest-range airliner that can fly it (its typical seat count)
   const narrow = (p) => p.kind === "narrowbody" || p.kind === "regional";
   const wide = planes.length > 0 && !planes.some(narrow);
@@ -254,11 +256,10 @@ function checkInternational(D, A, B, dist) {
 
 /** A Canadian end and no US end: within Canada, or Canada to another country. Canada publishes
  *  no route-level data for these, so this shows each airport's traffic (Statistics Canada) and the range check. */
-function checkCanadaPartial(D, A, B, dist) {
+function canadaSectorBlock(D, A, B) {
   const C = D.caApts || { rows: {} }, yr = C.year;
   const domestic = A.co === "CA" && B.co === "CA";
-  let html = header(A, B, dist, badge("info", "Partial check: no route data"));
-  html += `<p class="confidence">Canada publishes no route-level traffic, fares or costs for flights ${domestic ? "within Canada" : "between Canada and countries other than the US"}, so Route Radar cannot estimate demand or profit for this pair. It shows how busy each airport is (Statistics Canada) and whether an aircraft can fly it.</p>`;
+  let html = "";
   const cell = (rec, k) => {
     const v = rec?.[k];
     if (!v) return `<td class="n muted">not published</td>`;
@@ -286,13 +287,12 @@ function checkCanadaPartial(D, A, B, dist) {
     if (tb.length) notes.push(`${ca.i} has regular US flights to ${fmtInt(tb.length)} US airport${tb.length === 1 ? "" : "s"}.`);
   }
   if (notes.length) html += `<ul class="facts">${notes.map((n) => `<li>${esc(n)}</li>`).join("")}</ul>`;
-  html += aircraftBlock(D, dist, A, B);
-  html += `<p class="small">Source: Statistics Canada table 23-10-0253-01 (passengers enplaned and deplaned by airport and sector)${caEnds.some((x) => !C.rows[x.i]) ? "; airports missing from it are shown as not published" : ""}. StatCan withholds some values for confidentiality; a year in brackets marks an older published value.</p>`;
+  html += `<p class="small">Canada publishes no traffic by route${domestic ? " within Canada" : " to countries other than the US"}. Source: Statistics Canada table 23-10-0253-01 (passengers enplaned and deplaned by airport and sector)${caEnds.some((x) => !C.rows[x.i]) ? "; airports missing from it are shown as not published" : ""}. StatCan withholds some values for confidentiality; a year in brackets marks an older published value.</p>`;
   return html;
 }
 
 function checkOutside(D, A, B, dist) {
-  const planes = D.meta.aircraft.filter((a) => a.range * 0.9 >= dist);
+  const planes = D.meta.aircraft.filter((a) => usable(a) >= dist);
   let html = header(A, B, dist, badge("info", "Outside Route Radar's coverage"));
   html += `<p class="confidence">Route Radar uses US government flight data, which only covers flights that start or end in the US. Here is the range check only.</p>`;
   html += aircraftBlock(D, dist, A, B);
@@ -321,7 +321,7 @@ function ruleNotes(A, B, dist) {
     const r = RULES[x.i];
     if (!r) continue;
     if (r.turboprop_only) {
-      const reach = TURBOPROPS.filter((p) => p.range * 0.9 >= dist);
+      const reach = TURBOPROPS.filter((p) => usable(p) >= dist);
       out.push(reach.length
         ? `${r.why}. Only a turboprop such as the ${reach[0].type} (${reach[0].seats} seats) could serve this route.`
         : `${r.why}, and no turboprop has the range for ${fmtMi(dist)}. This route could only be flown from ${r.alt} instead.`);
@@ -388,7 +388,7 @@ function economicsBlock(D, o, p, ctx = {}) {
 let wi = null;
 function whatIfPanel(D, o, ctx) {
   wi = { D, o, ...ctx };
-  const planes = D.meta.aircraft.filter((a) => a.range * 0.9 >= o.dist);
+  const planes = D.meta.aircraft.filter((a) => usable(a) >= o.dist);
   const fare = Math.round(o.fare);
   const wkMax = Math.max(21, Math.ceil(o.weekly));
   return `<section class="whatif" aria-labelledby="wi-h"><h3 id="wi-h">Try your own numbers</h3>
@@ -411,6 +411,7 @@ function whatIfPanel(D, o, ctx) {
 }
 
 export function bindWhatIf(root) {
+  bindEcon(root);
   const el = (id) => root.querySelector(`#${id}`);
   if (!wi || !el("wi-fare")) return;
   const { D, o } = wi;
@@ -474,10 +475,10 @@ function intlSeatBlock(D, dist, sized, seats, need3x) {
 }
 function aircraftBlock(D, dist, A, B) {
   if (A && B && [A, B].some((x) => RULES[x.i]?.turboprop_only)) {
-    const tp = TURBOPROPS.filter((a) => a.range * 0.9 >= dist);
+    const tp = TURBOPROPS.filter((a) => usable(a) >= dist);
     return tp.length ? `<p class="small">Turboprops that can fly ${fmtMi(dist)} with a 10% fuel reserve: ${tp.map((p) => `${esc(p.type)} (${fmtInt(p.seats)} seats)`).join(", ")}.</p>` : "";
   }
-  const planes = D.meta.aircraft.filter((a) => a.range * 0.9 >= dist);
+  const planes = D.meta.aircraft.filter((a) => usable(a) >= dist);
   if (!planes.length) return "";
   const nb = planes.filter((p) => p.kind === "narrowbody" || p.kind === "regional");
   const list = (ps) => ps.map((p) => `${esc(p.type)} (${fmtInt(p.seats)} seats)`).join(", ");
@@ -512,8 +513,114 @@ export function checkRoute(D, A, B) {
   if (domestic) return checkDomestic(D, A, B, dist);
   if (US_CODES.has(A.co) !== US_CODES.has(B.co)) return checkInternational(D, A, B, dist);
   if (US_CODES.has(A.co) && US_CODES.has(B.co)) return checkDomestic(D, A, B, dist);
-  if (A.co === "CA" || B.co === "CA") return checkCanadaPartial(D, A, B, dist);
-  return checkOutside(D, A, B, dist);
+  return checkGlobal(D, A, B, dist);
+}
+
+const UNLIKE = 0.02; // below this share of comparable pairs with a nonstop, the passenger figure is a sketch
+const SRC_NAME = { T100: "US DOT T-100", T100I: "US DOT T-100 International", CAA: "UK Civil Aviation Authority", ESTAT: "Eurostat" };
+
+/** Any pair outside the US models: observed traffic where a source has it, otherwise the global
+ * estimate with its tested range, plus what a minimal nonstop would need and Canada's travel counts. */
+async function checkGlobal(D, A, B, dist) {
+  let G;
+  try { G = await loadGlobal(); } catch { return checkOutside(D, A, B, dist); }
+  const e = estimate(G, A.i, B.i);
+  if (!e) return checkOutside(D, A, B, dist);
+  const round = (v) => (v >= 100000 ? Math.round(v / 10000) * 10000 : v >= 10000 ? Math.round(v / 1000) * 1000 : Math.round(v / 100) * 100);
+  const planes = D.meta.aircraft.filter((a) => usable(a) >= dist).sort((x, y) => x.seats - y.seats);
+  const turbo = [A, B].some((x) => RULES[x.i]?.turboprop_only);
+  const small = turbo ? TURBOPROPS.filter((a) => usable(a) >= dist).sort((x, y) => x.seats - y.seats)[0] : planes[0];
+  const need = small ? 3 * 2 * 52 * small.seats * 0.8 : null;
+  let html;
+  if (e.observed) {
+    const o = e.observed;
+    html = header(A, B, dist, badge("good", `Flown in ${G.obsYear}`));
+    html += figures([[fmtInt(o.pax), `passengers in ${G.obsYear}, both directions`], [SRC_NAME[o.src] || o.src, "source"]]);
+    html += `<p class="confidence">Observed, not estimated: ${esc(SRC_NAME[o.src] || o.src)} counts every passenger on this airport pair. ${o.pax < G.model.min_pax ? "Under 10,000 a year usually means occasional or charter flights rather than a regular route." : ""}</p>`;
+    html += `<p class="small">For comparison, the global model would put a regular nonstop here at about ${fmtInt(round(e.pax))} passengers a year.</p>`;
+  } else {
+    const per100 = e.exists * 100;
+    const odds = per100 >= 10 ? `about ${Math.round(per100)} in 100` : per100 >= 1 ? `about ${per100.toFixed(0)} in 100` : "fewer than 1 in 100";
+    // The passenger figure assumes a nonstop runs, learned only from flown routes. For pairs unlike
+    // any flown route (few comparable pairs have one) it is not reliable, so the verdict says so.
+    const unlike = e.exists < UNLIKE;
+    const verdict = !small ? ["bad", "Beyond airliner range"]
+      : unlike ? ["warn", "Unlike routes flown today"]
+      : need && e.lo >= need ? ["good", "Big enough for a regular nonstop"]
+      : need && e.pax >= need ? ["warn", "Could fill a minimal nonstop"] : ["bad", "Probably too small for a nonstop"];
+    html = header(A, B, dist, badge(verdict[0], verdict[1]));
+    html += figures([[fmtInt(round(e.pax)), "passengers a year if a regular nonstop ran"],
+      [`${fmtInt(round(e.lo))}–${fmtInt(round(e.hi))}`, "likely range"], [odds, "comparable pairs with a nonstop"]]);
+    html += `<p class="confidence">Estimated: no published count exists for this pair. Learned from ${fmtInt(G.acc.training_routes)} routes flown in ${G.obsYear} in the US, UK and Europe (population near each airport, income, airport size, distance). On regions the model never saw, 8 in 10 real routes fell inside the likely range. Passengers are both directions, including people connecting onward.</p>`;
+    const notes = [];
+    if (unlike) notes.push(`Fewer than ${UNLIKE * 100} in 100 pairs like this one (similar size, income and distance) have a regular nonstop, so few real routes resemble it. The passenger figure is what such a route would carry if it behaved like flown routes; treat it as an upper-bound sketch, not a forecast.`);
+    if (small && need) {
+      const vs = e.pax >= need ? "above" : "below";
+      notes.push(`The smallest plane that can fly ${fmtMi(dist)} within its usable range is the ${small.type} (${fmtInt(small.seats)} seats). A minimal year-round schedule, 3 round trips a week with 80% of seats filled, needs about ${fmtInt(round(need))} passengers a year. The estimate is ${vs} that${e.lo >= need ? ", even at the low end of the range" : e.hi < need ? ", even at the high end of the range" : ""}.`);
+    }
+    if (notes.length) html += `<ul class="facts">${notes.map((n) => `<li>${esc(n)}</li>`).join("")}</ul>`;
+  }
+  const hoursFor = (d) => D.meta.airtime.c + D.meta.airtime.k * d;
+  if (!planes.length) {
+    const far = D.meta.aircraft.reduce((m, a) => (usable(a) > usable(m) ? a : m));
+    html += `<div class="callout rule-note"><p>No airliner can fly ${esc(A.i)}–${esc(B.i)} nonstop. The longest reach of any aircraft is the ${esc(far.type)}: ${fmtMi(usable(far))}${far.usable ? ", its planned longest route" : " after a 10% reserve"}. This pair is ${fmtMi(dist - usable(far))} beyond that. A nonstop would need a plane that does not exist yet, or a lighter load than any airline has planned.</p></div>`;
+  }
+  if (!e.observed) {
+    const reach = Math.max(...D.meta.aircraft.map(usable));
+    const opts = oneStop(G, A.i, B.i, reach, hoursFor);
+    if (opts.length) {
+      const leg = (l) => `${esc(l.from)}–${esc(l.to)} ${fmtMi(l.dist)} (${l.observed != null ? `flown: ${fmtInt(l.observed)} passengers in ${G.obsYear}` : `${l.p >= 0.1 ? Math.round(l.p * 100) : l.p >= 0.01 ? (l.p * 100).toFixed(0) : "under 1"} in 100 comparable pairs have a nonstop`})`;
+      html += `<h3>Ways to make the trip with one stop</h3><ul class="facts">${opts.map((o) => `<li><b>Via ${esc(o.hub.iata)}</b> (${esc(o.hub.city || o.hub.name)}): ${leg(o.legs[0])}, then ${leg(o.legs[1])}. About ${o.hours.toFixed(0)} hours in the air, ${fmtPct(o.dist / dist - 1)} longer than the straight line.</li>`).join("")}</ul>
+        <p class="small">Hubs where both legs are within an airliner's reach and the detour is under 40%, best-evidenced first. "Flown" means a source counts passengers on that leg; other legs show how often comparable pairs have a nonstop. Real schedules may differ: no global timetable is used.</p>`;
+    }
+  }
+  if (dist >= 8000) html += ultraBlock(D, dist, planes, hoursFor, G, A, B);
+  html += econPanel(D, { dist, planes: D.meta.aircraft,
+    demand: { observed: e.observed?.pax ?? null, central: e.observed ? null : round(e.pax), lo: e.observed ? null : round(e.lo), hi: e.observed ? null : round(e.hi) } });
+  html += canadaTravelBlock(D, G, A, B);
+  if (A.co === "CA" || B.co === "CA") html += canadaSectorBlock(D, A, B);
+  html += aircraftBlock(D, dist, A, B);
+  html += `<p class="small">Sources: ${G.obsYear} traffic from US DOT T-100, UK CAA airport data (Table 12.1) and Eurostat (avia_par); population within 100 km from GeoNames; GDP per person from the World Bank${[e.A, e.B].some((x) => x.cc === "TW") ? " (Taiwan from the Maddison Project, scaled to World Bank dollars)" : ""}; airport sizes from Wikidata where published.</p>`;
+  return html;
+}
+
+/** Why an ultra-long nonstop can pay: the numbers behind it, from the same cost sums as the panel. */
+function ultraBlock(D, dist, planes, hoursFor, G, A, B) {
+  const sun = D.meta.aircraft.find((a) => a.cabins?.F);
+  const std = D.meta.aircraft.find((a) => a.type === "Airbus A350-1000");
+  if (!sun || !std) return "";
+  const x = { dist, weekly: 7, lf: 0.8, demand: null, ulrExtra: 0.1 };
+  const rs = compute(D, { ...x, seats: sun.seats, cabins: sun.cabins, hull: sun.hull_seats });
+  const rd = compute(D, { ...x, seats: std.seats });
+  const prem = sun.seats - (sun.cabins.Y || 0);
+  const canSun = usable(sun) >= dist, canStd = usable(std) >= dist;
+  const hrs = hoursFor(dist);
+  const reach = Math.max(...D.meta.aircraft.map(usable));
+  const best = oneStop(G, A.i, B.i, reach, hoursFor, 1)[0];
+  const saved = best ? best.hours + 2 - hrs : null;
+  return `<h3>How an ultra-long nonstop can pay</h3><ul class="facts">
+    <li><b>Fewer seats, more fuel.</b> A standard ${esc(std.type)} (${std.seats} seats) ${canStd ? "can" : "cannot"} fly ${fmtMi(dist)}. Qantas' Sunrise version gives up ${std.seats - sun.seats} seats for an extra fuel tank: ${sun.seats} seats, ${canSun ? "enough range for this pair" : "and still not enough range for this pair"}.</li>
+    <li><b>So each seat costs more.</b> On the same sums as the panel below, a seat costs about ${fmtMoney(Math.round(rs.costFl / rs.seats))} one way on the Sunrise jet against ${fmtMoney(Math.round(rd.costFl / rd.seats))} if a ${std.seats}-seat plane could fly it (${fmtPct(rs.costFl / rs.seats / (rd.costFl / rd.seats) - 1)} more).</li>
+    <li><b>Premium cabins carry it.</b> ${prem} of ${sun.seats} seats (${fmtPct(prem / sun.seats)}) are First, Business or Premium Economy. If those sell at the illustrative multiples of economy in the panel, economy breaks even at about ${fmtMoney(Math.round(rs.beY))} one way with 80% of seats filled; the average fare per passenger is ${fmtMoney(Math.round(rs.avgFare))}.</li>
+    ${saved != null && saved > 0 ? `<li><b>Time is what is sold.</b> About ${hrs.toFixed(0)} hours nonstop against about ${(best.hours + 2).toFixed(0)} with the best one-stop routing found (via ${esc(best.hub.iata)}, counting 2 hours to connect): roughly ${saved.toFixed(0)} hours saved, which business travellers pay for.</li>` : ""}
+    <li><b>The test for any future route</b>: enough travellers willing to pay those premium fares, every day. Change the fares, seats filled and fuel extra in the panel to see where it stops paying.</li></ul>`;
+}
+
+/** Travellers between a Canadian airport and the other airport's country (Statistics Canada). */
+function canadaTravelBlock(D, G, A, B) {
+  const ca = A.co === "CA" ? A : B.co === "CA" ? B : null;
+  if (!ca || (A.co === "CA" && B.co === "CA")) return "";
+  const fx = ca === A ? B : A;
+  const rec = G.ca.airports[ca.i]?.[fx.co];
+  if (!rec) return "";
+  const [vis, cdn] = rec;
+  const country = D.countryName[fx.co] || fx.co;
+  if (!vis && !cdn) return `<p class="small">Statistics Canada recorded no ${esc(country)} residents arriving by air at ${esc(ca.i)} in the ${esc(G.ca.visitors_period)}.</p>`;
+  const total = vis + (cdn || 0);
+  return `<h3>Travel between ${esc(ca.i)} and ${esc(country)}</h3>
+    <ul class="facts"><li>${fmtInt(vis)} residents of ${esc(country)} arrived in Canada by air at ${esc(ca.i)} in the ${esc(G.ca.visitors_period)}, direct or via the US (Statistics Canada 24-10-0055).</li>
+    ${cdn != null ? `<li>About ${fmtInt(Math.round(cdn / 100) * 100)} trips to ${esc(country)} by Canadians who use ${esc(ca.i)}: Canada's ${esc(country)} trips over the last four published quarters (24-10-0081), shared out by ${esc(ca.i)}'s share of ${esc(country)}'s visitors. This share is an assumption, not a count.</li>` : ""}
+    <li>Together about ${fmtInt(Math.round(total * 2 / 1000) * 1000)} one-way passenger trips a year between ${esc(ca.i)} and all of ${esc(country)} (each visit counted out and back), on every routing, not just ${esc(fx.i)}.</li></ul>`;
 }
 
 /** Best new routes from one airport: the model run live for every destination with

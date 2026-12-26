@@ -276,7 +276,7 @@ button.ghost:hover { background: var(--water); }
 }
 
 /* what-if: the checked route's numbers, re-run on the reader's assumptions */
-.whatif { margin-top: 18px; padding: 12px 14px 10px; border: 1px dashed var(--course); border-radius: var(--radius-m); background: var(--paper); }
+.whatif { margin-top: 18px; padding: 12px 14px 10px; border: 1px solid var(--rule); border-radius: var(--radius-m); background: var(--paper); }
 .whatif h3 { margin-top: 0; }
 .wi-grid { display: grid; grid-template-columns: 1fr; gap: 2px 0; margin-bottom: 10px; }
 .wi-grid label { display: flex; justify-content: space-between; font-size: 14px; color: var(--ink-2); margin-top: 6px; }
@@ -353,7 +353,8 @@ button.btn-quiet:hover { background: var(--water); }
 .prose table td + td, .prose table th + th { text-align: right; padding-left: 14px; }
 
 /* Canada–US */
-.canada { padding: 56px clamp(16px, 3vw, 40px); border-top: 1px solid var(--rule); }
+.canada, .ultra { padding: 56px clamp(16px, 3vw, 40px); border-top: 1px solid var(--rule); }
+.ultra #ultra-body > p { max-width: 72ch; }
 .cb-top { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 24px; margin: 4px 0 28px; }
 .cb-stat { display: flex; flex-direction: column; gap: 6px; border-left: 3px solid var(--course); padding-left: 14px; color: var(--ink-2); font-size: 14px; line-height: 1.4; }
 .cb-stat .big { font: 700 38px/1 var(--font-cond); color: var(--ink); }
@@ -387,3 +388,21 @@ button.btn-quiet:hover { background: var(--water); }
 .rule-note p { margin: 0; }
 .rule-note p + p { margin-top: 6px; }
 .verdict ul.facts { padding-left: 18px; margin: 10px 0; } .verdict ul.facts li { margin: 4px 0; }
+
+/* ultra-long-haul list and the economics workings */
+.ul tbody tr { cursor: pointer; }
+.ul tbody tr:hover, .ul tbody tr:focus { background: rgba(37, 125, 224, .06); outline: none; }
+.ul tbody tr:focus-visible { outline: 2px solid #257de0; outline-offset: -2px; }
+.ul-toggle { display: inline-flex; gap: .5rem; align-items: center; margin: .5rem 0 1rem; }
+.table-scroll { overflow-x: auto; }
+.workings td.small { color: #4d5f78; }
+.ge-ratios { border: 0; padding: 0; margin: .5rem 0 0; grid-column: 1 / -1; }
+.ge-ratios legend { font-size: .9em; margin-bottom: .25rem; }
+.ge-ratios label { display: inline-flex; gap: .35rem; align-items: center; margin-right: 1rem; }
+.ge-ratios input { width: 5em; }
+.wi-grid #ge-fare { width: 9em; }
+.wi-grid > * { min-width: 0; }
+.wi-grid select { width: 100%; max-width: 100%; }
+.ge-ratios input { width: 4.5em; }
+.workings { font-size: 13px; }
+.workings td:first-child { width: 34%; }

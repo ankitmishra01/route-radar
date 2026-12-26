@@ -251,3 +251,9 @@ export function getJSON(url) {
   if (!jsonCache.has(url)) jsonCache.set(url, d3.json(url));
   return jsonCache.get(url);
 }
+
+/** Distance an aircraft can fly in service: published range less a 10% reserve, or, for an
+ * aircraft whose figure is its planned mission (Project Sunrise), that mission. */
+export function usable(a) {
+  return a.usable ?? a.range * 0.9;
+}

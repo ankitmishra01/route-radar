@@ -1,0 +1,100 @@
+// Global layer: any pair of the world's large and medium airports. Two models, trained in
+// Python on every observed 2024 route (US DOT, UK CAA, Eurostat) and shipped as decision trees:
+// "exists" = how often comparable pairs have a regular nonstop; "pax" = yearly passengers a
+// regular nonstop carries on comparable routes. Both evaluated here, bit-for-bit like sklearn.
+
+const R_MI = 3958.8;
+let G = null;
+
+export async function loadGlobal() {
+  if (G) return G;
+  const get = (f) => fetch(`data/global/${f}`).then((r) => { if (!r.ok) throw new Error(f); return r.json(); });
+  const [apts, model, obs, acc, ca] = await Promise.all(
+    ["airports.json", "model.json", "observed.json", "accuracy.json", "canada_travel.json"].map(get));
+  const apt = new Map();
+  for (const r of apts.rows) {
+    const o = Object.fromEntries(apts.cols.map((c, i) => [c, r[i]]));
+    apt.set(o.iata, o);
+  }
+  const pairs = new Map(obs.rows.map(([a, b, pax, src]) => [`${a}-${b}`, { pax, src }]));
+  G = { apt, model, pairs, obsYear: obs.year, acc, ca };
+  return G;
+}
+
+export function distMi(A, B) {
+  const r = Math.PI / 180, p1 = A.lat * r, p2 = B.lat * r, dl = (B.lon - A.lon) * r;
+  const h = Math.sin((p2 - p1) / 2) ** 2 + Math.cos(p1) * Math.cos(p2) * Math.sin(dl / 2) ** 2;
+  return R_MI * 2 * Math.asin(Math.sqrt(h));
+}
+
+/** The same features as global_model.pair_features, in model.features order. */
+export function features(model, A, B) {
+  const lp = (x) => Math.log1p(x ?? 0);
+  const lg = (x) => Math.log(x ?? model.gdp_default);
+  const lw = (x) => (x == null ? NaN : Math.log1p(x));
+  const fmin = (x, y) => (Number.isNaN(x) ? y : Number.isNaN(y) ? x : Math.min(x, y));
+  const fmax = (x, y) => (Number.isNaN(x) ? y : Number.isNaN(y) ? x : Math.max(x, y));
+  const pa = lp(A.pop), pb = lp(B.pop), ga = lg(A.gdp), gb = lg(B.gdp), wa = lw(A.wd), wb = lw(B.wd);
+  const d = distMi(A, B);
+  const f = {
+    lpop_lo: Math.min(pa, pb), lpop_hi: Math.max(pa, pb), lgdp_lo: Math.min(ga, gb), lgdp_hi: Math.max(ga, gb),
+    lwd_lo: fmin(wa, wb), lwd_hi: fmax(wa, wb), large_n: A.large + B.large,
+    ldist: Math.log(Math.max(d, 50)), same_country: A.cc === B.cc ? 1 : 0,
+  };
+  return { x: model.features.map((k) => f[k]), dist: d };
+}
+
+function raw(m, x) {
+  let s = m.baseline;
+  for (const t of m.trees) {
+    let i = 0;
+    while (!t[i][6]) {
+      const [fi, thr, missLeft, l, r] = t[i];
+      const v = x[fi];
+      i = Number.isNaN(v) ? (missLeft ? l : r) : v <= thr ? l : r;
+    }
+    s += t[i][5];
+  }
+  return s;
+}
+
+export function predict(model, A, B) {
+  const { x, dist } = features(model, A, B);
+  return { dist, pax: Math.exp(raw(model.pax, x)), exists: 1 / (1 + Math.exp(-raw(model.exists, x))) };
+}
+
+/** Everything the verdict needs for one pair. */
+export function estimate(G, a, b) {
+  const A = G.apt.get(a), B = G.apt.get(b);
+  if (!A || !B) return null;
+  const key = a < b ? `${a}-${b}` : `${b}-${a}`;
+  const p = predict(G.model, A, B);
+  const far = new Set(["AS", "AF", "SA", "OC"]);
+  const bandKey = far.has(A.cont) || far.has(B.cont) ? "far" : "near";
+  const band = G.acc.bands[bandKey];
+  const covered = G.model.covered.includes(A.cc) || G.model.covered.includes(B.cc);
+  return { A, B, key, ...p, observed: G.pairs.get(key) || null, band, bandKey, covered,
+    lo: p.pax * band.p10, hi: p.pax * band.p90 };
+}
+
+/** One-stop ways to make the trip: hubs where both legs fit an aircraft's range and the detour is
+ * under 40%. A leg counts as flown when a source reports it (1,000+ passengers in the year);
+ * otherwise it carries the model's chance that comparable pairs have a nonstop. */
+export function oneStop(G, a, b, maxMi, hoursFor, n = 4) {
+  const A = G.apt.get(a), B = G.apt.get(b);
+  if (!A || !B) return [];
+  const direct = distMi(A, B), out = [];
+  const key = (x, y) => (x < y ? `${x}-${y}` : `${y}-${x}`);
+  for (const C of G.apt.values()) {
+    if (!C.large || C.iata === a || C.iata === b) continue;
+    const d1 = distMi(A, C), d2 = distMi(C, B);
+    if (d1 > maxMi || d2 > maxMi || d1 + d2 > direct * 1.4) continue;
+    const legs = [[a, C.iata, d1], [C.iata, b, d2]].map(([x, y, d]) => {
+      const o = G.pairs.get(key(x, y));
+      return { from: x, to: y, dist: d, observed: o ? o.pax : null, p: o ? 1 : predict(G.model, G.apt.get(x), G.apt.get(y)).exists };
+    });
+    out.push({ hub: C, legs, dist: d1 + d2, score: legs[0].p * legs[1].p, hours: hoursFor(d1) + hoursFor(d2) });
+  }
+  out.sort((x, y) => y.score - x.score || x.dist - y.dist);
+  return out.slice(0, n);
+}

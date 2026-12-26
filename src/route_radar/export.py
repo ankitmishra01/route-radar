@@ -30,7 +30,16 @@ AIRCRAFT = [
     {"type": "Airbus A350-900", "range": 9300, "seats": 315, "kind": "widebody"},
     {"type": "Airbus A350-1000", "range": 10000, "seats": 350, "kind": "widebody"},
     {"type": "Boeing 777-200LR", "range": 9800, "seats": 300, "kind": "widebody"},
-    {"type": "Airbus A350-900ULR", "range": 11100, "seats": 161, "kind": "ultra-long-haul"},
+    {"type": "Airbus A350-900ULR", "range": 11100, "seats": 161, "kind": "ultra-long-haul",
+     "cabins": {"J": 67, "W": 94}, "hull_seats": 315},
+    # Qantas Project Sunrise (from Oct 2027): 6 First, 52 Business, 40 Premium Economy, 140 Economy;
+    # built (extra fuel tank) for Sydney-London and Sydney-New York, up to 22 hours. Airbus publishes
+    # no range for this variant, so its usable range is its planned longest route, Sydney-London
+    # great-circle (10,576 mi, rounded up to 10,580), with the reserve already inside that plan ("usable" skips the 10% cut).
+    {"type": "Airbus A350-1000ULR (Qantas Project Sunrise)", "range": 10580, "usable": 10580, "seats": 238,
+     "kind": "ultra-long-haul", "cabins": {"F": 6, "J": 52, "W": 40, "Y": 140}, "from": "2027-10",
+     # an aircraft costs what its airframe costs: hourly cost is that of the standard A350-1000
+     "hull_seats": 350},
 ]
 
 
@@ -376,3 +385,6 @@ def run() -> None:
     for k, v in sizes.items():
         print(f"[export] {k}: {v / 1e6:.2f} MB")
     print(f"[export] {len(index)} airline files, {len(pair_obj['rows']):,} pairs, {len(intl_rows):,} intl routes")
+    from . import export_global
+    acc = export_global.run()
+    print(f"[export] global: {acc['training_routes']:,} training routes, {acc['pairs_scored']:,} pairs scored")

@@ -47,7 +47,8 @@ def build() -> pd.DataFrame:
     keep = (has_us & allp.source.str.startswith("US DOT")) | \
            (~has_us & has_uk & allp.source.eq("UK CAA")) | \
            (~has_us & ~has_uk & allp.source.eq("Eurostat"))
-    out = allp[keep].drop_duplicates(["a", "b"])
+    # same-airport "pairs" are sightseeing round trips (e.g. Grand Canyon tours), not routes
+    out = allp[keep & (allp.a != allp.b)].drop_duplicates(["a", "b"])
     dropped = allp[~keep]
     out.attrs["overlap"] = {s: int(n) for s, n in dropped.source.value_counts().items()}
     out.attrs["unknown_country"] = int(out.ca.isna().sum() + out.cb.isna().sum())

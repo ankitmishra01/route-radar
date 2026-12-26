@@ -69,6 +69,9 @@ def main() -> None:
         tb_p20=pct(tb["folds"][-1]["p_at_20_model"], 0), tb_base=pct(tb["folds"][-1]["p_at_20_baseline"], 0),
         pc_lo=pct(m["profit_calibration"]["bands"][0]["made_money"], 0),
         pc_hi=pct(m["profit_calibration"]["bands"][-1]["made_money"], 0),
+        g_routes=f"{m['global']['training_routes']:,}", g_year=str(m["global"]["year"]),
+        g_within=pct(m["global"]["bands"]["far"]["within_band"], 0),
+        g_lo=f"{m['global']['bands']['far']['p10']:.2f}", g_hi=f"{m['global']['bands']['far']['p90']:.2f}",
     )
     tpl = (ROOT / "docs/templates/README.md").read_text()
     out = re.sub(r"\{(\w+)\}", lambda mm: vals[mm.group(1)] if mm.group(1) in vals else mm.group(0), tpl)

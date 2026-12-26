@@ -440,6 +440,10 @@ def refresh_latest() -> None:
         for f in RAW.glob(pat):
             _log(f"refresh: dropping {f.relative_to(RAW)}")
             f.unlink()
+    # monthly StatCan visitor counts move every month
+    for f in (RAW / "statcan" / "frontier_air_12m.parquet", RAW / "statcan" / "24100081.csv"):
+        if f.exists():
+            f.unlink()
     for f in [PROCESSED / "cpi_airfare.parquet", *PROCESSED.glob(f"t100_{y}.parquet"), *PROCESSED.glob(f"intl_{y}.parquet"),
               PROCESSED / "p12.parquet", PROCESSED / "p52.parquet"]:
         if f.exists():
@@ -458,4 +462,19 @@ def run_all(force: bool = False) -> None:
     statcan_transborder(force)
     statcan_airports(force)
     db1b(force)
+    global_sources(force)
     write_manifest()
+
+
+def global_sources(force: bool = False) -> None:
+    """Inputs of the global layer: Eurostat and UK CAA route traffic, StatCan travel tables,
+    GeoNames, World Bank, Maddison, Wikidata, OurAirports countries."""
+    from . import features_global
+    from .sources import eurostat, statcan_travel, uk_caa
+    c = RAW / "ourairports" / "countries.csv"
+    if force or not c.exists():
+        c.write_bytes(requests.get("https://davidmegginson.github.io/ourairports-data/countries.csv", timeout=120).content)
+    for name, fn in (("eurostat", eurostat.fetch), ("uk_caa", uk_caa.fetch), ("statcan_travel", statcan_travel.fetch),
+                     ("features", features_global.fetch)):
+        _log(f"global: {name}")
+        fn(force)

@@ -34,7 +34,7 @@ def fetch(force: bool = False) -> None:
 
 def load() -> pd.DataFrame:
     codes = icao_to_iata()
-    rows, missing = [], {}
+    rows, missing, lost_by_year = [], {}, {}
     for f in sorted(DIR.glob("avia_par_*.tsv.gz")):
         rep = f.stem.split("_")[2].split(".")[0].upper()
         with gzip.open(f, "rt") as fh:
@@ -57,6 +57,8 @@ def load() -> pd.DataFrame:
                 missing[i] = missing.get(i, 0)
         long["a0"], long["b0"] = long.ia.map(codes), long.ib.map(codes)
         lost = long[long.a0.isna() | long.b0.isna()]
+        for y, v in lost.groupby(lost.year.str.strip()).pax.sum().items():
+            lost_by_year[int(y)] = lost_by_year.get(int(y), 0) + v
         for i, v in pd.concat([lost[lost.a0.isna()][["ia", "pax"]].rename(columns={"ia": "i"}),
                                lost[lost.b0.isna()][["ib", "pax"]].rename(columns={"ib": "i"})]).groupby("i").pax.sum().items():
             missing[i] = missing.get(i, 0) + v
@@ -70,4 +72,5 @@ def load() -> pd.DataFrame:
     out = out.groupby(["a", "b", "year", "reporter"], as_index=False).pax.sum()
     out["source"] = "Eurostat"
     out.attrs["unmapped"] = dict(sorted(missing.items(), key=lambda kv: -kv[1]))
+    out.attrs["unmapped_by_year"] = lost_by_year  # passengers on rows with an unmapped end
     return out

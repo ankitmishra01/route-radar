@@ -14,7 +14,7 @@ import pandas as pd
 
 from . import db
 from .features import haversine_miles
-from .config import canon_src, BRANDS, DB1B_QUARTERS, LIVE_YEAR, PROCESSED, SITE_DATA, T100_YEARS
+from .config import ROOT, canon_src, BRANDS, DB1B_QUARTERS, LIVE_YEAR, PROCESSED, SITE_DATA, T100_YEARS
 
 results: list[tuple[str, str, str, str]] = []
 
@@ -401,6 +401,55 @@ def run() -> int:
     rec("17", "Statistics Canada airports with no code match (over 50,000 passengers a year)", "CHECK" if reachable else "INFO",
         "; ".join(big) + ". Each is missing from the airport list the checker offers (OurAirports large and medium "
         "airports plus every airport with US flights), so no pair can reach it" if big else "none")
+
+    # ---- global layer (site/data/global) ----
+    gdir = SITE_DATA / "global"
+    if (gdir / "accuracy.json").exists():
+        import shutil
+        import subprocess
+        from .sources import eurostat, statcan_travel, uk_caa
+        acc = json.loads((gdir / "accuracy.json").read_text())
+        # (7) the browser evaluates the exported trees exactly as sklearn does
+        if shutil.which("node"):
+            r = subprocess.run(["node", str(ROOT / "scripts" / "check_global.mjs")], capture_output=True, text=True)
+            rec("7", "Global model: browser trees match sklearn", "PASS" if r.returncode == 0 else "CHECK", r.stdout.strip() or r.stderr[-300:])
+        else:
+            rec("7", "Global model: browser trees match sklearn", "INFO", "node not installed here; run scripts/check_global.mjs")
+        # (16) the range the site states (8 in 10) is counted on held-out routes, per band
+        b = acc["bands"]
+        ok = all(abs(v["within_band"] - 0.8) < 0.02 and v["n"] >= 500 for v in b.values())
+        rec("16", "Global estimate range: share of held-out routes inside it", "PASS" if ok else "CHECK",
+            "; ".join(f"{k}: {v['within_band']:.0%} of {v['n']:,} routes within {v['p10']:.2f}x–{v['p90']:.2f}x" for k, v in b.items()))
+        regions = {h["region"]: h for h in acc["pax_holdout"]}
+        worst = max(h["median_factor"] for h in regions.values())
+        rec("16", "Global model: every hold-out region tested", "PASS" if len(regions) == 4 and worst < 2.5 else "CHECK",
+            "; ".join(f"{k}: median {h['median_factor']:.2f}x off, {h['within_2x']:.0%} within 2x ({h['routes']:,} routes)" for k, h in regions.items()))
+        ex = acc["exists_holdout"]
+        rec("16", "Global route-probability model: hold-out ranking and counts",
+            "PASS" if all(h["auc"] > 0.9 and 0.33 < h["predicted_routes"] / max(h["routes"], 1) < 3 for h in ex) else "CHECK",
+            "; ".join(f"{h['region']}: AUC {h['auc']:.3f}, {h['predicted_routes']:,} predicted vs {h['routes']:,} real routes" for h in ex))
+        # (17) unmapped / unmatched traffic in each source
+        e = eurostat.load()
+        e_un = e.attrs["unmapped_by_year"].get(2024, 0); e_tot = e[e.year == 2024].pax.sum() + e_un
+        rec("17", "Eurostat airport codes mapped to IATA (2024, the year the model uses)", "PASS" if e_un / e_tot < 0.01 else "CHECK",
+            f"{e_un:,.0f} of {e_tot:,.0f} passengers ({e_un / e_tot:.2%}) on rows with an unmapped airport; earlier years also "
+            "hold closed airports (Berlin Tegel, Athens Ellinikon) and 'other airports' totals such as LF90")
+        u = uk_caa.load()
+        uk_un = sum(u.attrs["unmatched"].values()); uk_tot = u.pax.sum() + uk_un
+        rec("17", "UK CAA airport names matched to codes", "PASS" if uk_un / uk_tot < 0.01 else "CHECK",
+            f"{uk_un:,.0f} of {uk_tot:,.0f} passengers ({uk_un / uk_tot:.2%}) unmatched over 2024–25; largest: "
+            + ", ".join(f"{k} {v:,.0f}" for k, v in list(u.attrs["unmatched"].items())[:3]))
+        # (7) Canada travel: the two arrival types used (direct, via the US) never exceed StatCan's all-arrivals total
+        vis, nts = statcan_travel.load()
+        yyc_in = vis[(vis.apt == "YYC") & (vis.cc == "IN")].visitors.sum()
+        rec("7", "StatCan visitors: Calgary arrivals from India, direct + via US", "PASS" if 20000 < yyc_in < 31253 else "CHECK",
+            f"{yyc_in:,.0f} in the 12 months to {vis['last'].max()[:7]} (StatCan's all-arrivals total, which also counts "
+            "people who first spent time in the US, was 31,253 when checked on 2026-12-26)")
+        # (8) observed pairs: one row per pair, sources resolved
+        o = json.loads((gdir / "observed.json").read_text())
+        keys = [(a, b) for a, b, *_ in o["rows"]]
+        rec("8", "Global observed pairs: one source per pair", "PASS" if len(keys) == len(set(keys)) and all(a < b for a, b in keys) else "CHECK",
+            f"{len(keys):,} pairs with 1,000+ passengers in {o['year']}; US DOT for US pairs, UK CAA for UK pairs, else Eurostat (larger of two reports)")
 
     rec("-", "Not verifiable from the data", "INFO",
         "aircraft ranges (published approximate figures), reason wording, method narrative")

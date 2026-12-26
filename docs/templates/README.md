@@ -1,6 +1,6 @@
 # Route Radar
 
-**Which routes should US airlines launch, cut or re-time?** An open, backtested route planner built only on public US government data.
+**Which airline routes should exist, anywhere in the world, and would they pay?** An open, tested route planner built on public data: deep models for US airlines and Canada–US, and estimates for any pair of airports on Earth.
 
 [![Live site](https://img.shields.io/badge/live%20site-open-b0136f)](https://ankitmishra01.github.io/route-radar/)
 [![Tests](https://github.com/ankitmishra01/route-radar/actions/workflows/ci.yml/badge.svg)](https://github.com/ankitmishra01/route-radar/actions/workflows/ci.yml)
@@ -11,10 +11,11 @@
 
 [![Route Radar: the US network and a worked route verdict](docs/img/hero.png)](https://ankitmishra01.github.io/route-radar/)
 
-**Try it:** [Boston–Austin](https://ankitmishra01.github.io/route-radar/#check=BOS-AUS) (a route three airlines already fight over) · [New Orleans–Louisville](https://ankitmishra01.github.io/route-radar/#check=MSY-SDF) (a route nobody flies that the model likes) · [Hartford–Toronto](https://ankitmishra01.github.io/route-radar/#check=BDL-YYZ) (the top Canada–US pick) · [New York–Mauritius](https://ankitmishra01.github.io/route-radar/#check=JFK-MRU) (an international pair, lower confidence)
+**Try it:** [Sydney–London](https://ankitmishra01.github.io/route-radar/#check=SYD-LHR) (Qantas' 22-hour Project Sunrise: what makes it pay) · [Tokyo–Santiago](https://ankitmishra01.github.io/route-radar/#check=NRT-SCL) (beyond every airliner's reach: the one-stop options) · [Cape Town–Taipei](https://ankitmishra01.github.io/route-radar/#check=CPT-TPE) (an estimate with its tested range) · [Boston–Austin](https://ankitmishra01.github.io/route-radar/#check=BOS-AUS) (a route three airlines already fight over) · [New Orleans–Louisville](https://ankitmishra01.github.io/route-radar/#check=MSY-SDF) (a route nobody flies that the model likes) · [Hartford–Toronto](https://ankitmishra01.github.io/route-radar/#check=BDL-YYZ) (the top Canada–US pick) · [New York–Mauritius](https://ankitmishra01.github.io/route-radar/#check=JFK-MRU) (an international pair, lower confidence)
 
 ## Highlights
 
+- **Any pair of airports, worldwide.** {g_year} passenger counts where the US DOT, the UK Civil Aviation Authority or Eurostat publish them; elsewhere an estimate learned from {g_routes} flown routes, with a likely range that held {g_within} of real routes in regions the model never saw ({g_lo}x–{g_hi}x the estimate). Plus the chance comparable pairs have a nonstop, one-stop alternatives, and a break-even panel (aircraft, flights, seats filled, fares by cabin) that prints every step of its sums. An ultra-long-haul list ranks every pair 7,500–10,580 miles apart.
 - **It is tested against what airlines really did.** Trained only on data from {hl_window}, each airline's top 20 launch picks came true {hl_launch} of the time by {hl_outcome}, against {hl_launch_base} for a simple baseline. Top 20 cut picks: {hl_cut} vs {hl_cut_base}.
 - **The money adds up.** Revenue and cost for every route sum to what each airline reported to the US Department of Transportation (Form 41), to the dollar.
 - **Its uncertainty is measured, not guessed.** Each new route carries a chance of making money read off past launches: from {pc_lo} for the weakest estimates to {pc_hi} for the strongest.

@@ -3,13 +3,13 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Route Radar: where US airlines should fly next</title>
-<meta name="description" content="An open, backtested route planner for US airlines. Check any route, see what each airline should launch or cut, and when to fly it.">
+<title>Route Radar: which airline routes should exist, anywhere</title>
+<meta name="description" content="An open, tested route planner. Check any pair of airports in the world: travellers, aircraft, break-even fares. Deep models for US airlines and Canada–US.">
 <meta name="theme-color" content="#13294b">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="canonical" href="https://ankitmishra01.github.io/route-radar/">
 <meta property="og:type" content="website">
-<meta property="og:title" content="Route Radar: where US airlines should fly next">
+<meta property="og:title" content="Route Radar: which airline routes should exist, anywhere">
 <meta property="og:description" content="Check any US route: demand, fares, cost, margin and a verdict. Backtested on what airlines actually launched and cut, from public DOT data.">
 <meta property="og:url" content="https://ankitmishra01.github.io/route-radar/">
 <meta property="og:image" content="https://ankitmishra01.github.io/route-radar/og.png">
@@ -28,12 +28,13 @@
 <a class="skip" href="#checker">Skip to the route checker</a>
 <header class="rail">
   <a class="brand" href="#">Route Radar</a>
-  <p class="rail-tag">Which US airline routes should exist, and will they pay?</p>
+  <p class="rail-tag">Which airline routes should exist, anywhere in the world, and would they pay?</p>
   <nav aria-label="Sections">
     <a href="#checker">Check a route</a>
     <a href="#airlines">Airlines</a>
     <a href="#national">All airlines</a>
     <a href="#canada">Canada–US</a>
+    <a href="#ultra">Ultra-long-haul</a>
     <a href="#backtest">Does it work?</a>
     <a href="#method">Method and data</a>
   </nav>
@@ -46,20 +47,20 @@
     <svg id="checker-map" class="map" role="img" aria-label="Map of the route being checked"></svg>
     <div class="plotter">
       <h1 id="checker-title">Should anyone fly this route?</h1>
-      <p class="lede">Pick two airports. Route Radar checks demand, fares, competition, cost and range from public US flight and ticket data, then gives a verdict.</p>
+      <p class="lede">Pick any two airports in the world. Route Radar shows the travellers, the aircraft that can fly it, and what it would cost, then gives a verdict.</p>
       <form id="route-form" autocomplete="off">
         <label for="from">From</label>
-        <input id="from" list="airport-list" placeholder="JFK or New York" required>
+        <input id="from" list="airport-list" placeholder="SYD or Sydney" required>
         <label for="to">To</label>
-        <input id="to" list="airport-list" placeholder="MRU or Mauritius" required>
+        <input id="to" list="airport-list" placeholder="LHR or London" required>
         <button type="submit">Check route</button>
       </form>
       <datalist id="airport-list"></datalist>
       <p class="try">Try
-        <button class="chip" data-pair="JFK-MRU">JFK–MRU</button>
-        <button class="chip" data-pair="AUS-RDU">AUS–RDU</button>
+        <button class="chip" data-pair="SYD-LHR">SYD–LHR</button>
+        <button class="chip" data-pair="CPT-TPE">CPT–TPE</button>
+        <button class="chip" data-pair="NRT-SCL">NRT–SCL</button>
         <button class="chip" data-pair="BNA-SAN">BNA–SAN</button>
-        <button class="chip" data-pair="ORD-LAX">ORD–LAX</button>
       </p>
       <button id="explore-btn" class="ghost" hidden>Show the best new routes from <span id="explore-apt"></span></button>
     </div>
@@ -123,6 +124,14 @@
     <p id="canada-sub" class="sub"></p>
   </div>
   <div id="canada-body"></div>
+</section>
+
+<section id="ultra" class="ultra" aria-labelledby="ultra-title">
+  <div class="section-head">
+    <h2 id="ultra-title">Ultra-long-haul: which 20-hour flights could work?</h2>
+    <p id="ultra-sub" class="sub"></p>
+  </div>
+  <div id="ultra-body"><p class="small">Loading…</p></div>
 </section>
 
 <section id="backtest" class="backtest" aria-labelledby="bt-title">

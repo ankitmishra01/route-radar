@@ -1,0 +1,141 @@
+"""Write the global layer for the site (site/data/global/): every large and medium airport with
+its features, both models as plain decision trees the browser evaluates, the held-out accuracy
+that sets every estimate's range, observed 2024 traffic, and Canada's travel counts."""
+from __future__ import annotations
+
+import json
+
+import numpy as np
+import pandas as pd
+
+from . import global_model as g, observed
+from .config import ROOT
+from .sources import statcan_travel
+from .sources.names import airports
+
+OUT = ROOT / "site" / "data" / "global"
+
+
+def _trees(m, link: str) -> dict:
+    trees = []
+    for (pred,) in m._predictors:
+        n = pred.nodes
+        trees.append([[int(r["feature_idx"]), float(r["num_threshold"]), int(r["missing_go_to_left"]),
+                       int(r["left"]), int(r["right"]), float(r["value"]), int(r["is_leaf"])] for r in n])
+    base = float(np.ravel(m._baseline_prediction)[0])
+    return {"link": link, "baseline": base, "trees": trees}
+
+
+def _r(x, k=0):
+    return None if x is None or (isinstance(x, float) and np.isnan(x)) else round(float(x), k)
+
+
+ULH_MIN, ULH_MAX = 7500, 10580  # longest planned route (Sunrise, Sydney-London great-circle 10,576 mi)
+SUNRISE_SEATS = 238
+
+
+def ultra_long(apt, mp, me, obs, bands) -> dict:
+    """Every pair of large airports from 7,500 mi to Sunrise's reach, with both model outputs and
+    the passengers a daily 238-seat flight needs at 80% full."""
+    big = apt[apt.large == 1]
+    ids = big.index.to_numpy()
+    i, j = np.triu_indices(len(ids), 1)
+    d = g.haversine_mi(big.lat.to_numpy()[i], big.lon.to_numpy()[i], big.lat.to_numpy()[j], big.lon.to_numpy()[j])
+    k = (d >= ULH_MIN) & (d <= ULH_MAX)
+    a, b = ids[i[k]], ids[j[k]]
+    lo_, hi_ = np.where(a < b, a, b), np.where(a < b, b, a)
+    X = g.pair_features(apt.loc[lo_].reset_index(), apt.loc[hi_].reset_index())
+    pax = g.predict(mp, X)
+    ex = me.predict_proba(X[g.FEATURES].to_numpy(float))[:, 1]
+    cont = g.continents()
+    o = obs.set_index(["a", "b"]).pax
+    need = SUNRISE_SEATS * 2 * 365 * 0.8
+    rows = []
+    for x, y, dd, p, e in zip(lo_, hi_, X.dist_mi, pax, ex):
+        far = cont.get(apt.at[x, "iso_country"]) in {"AS", "AF", "SA", "OC"} or cont.get(apt.at[y, "iso_country"]) in {"AS", "AF", "SA", "OC"}
+        bd = bands["far" if far else "near"]
+        rows.append([x, y, int(dd), int(round(p, -2)), round(float(e), 4), int(round(p * bd["p10"], -2)),
+                     int(round(p * bd["p90"], -2)), int(o.get((x, y), 0))])
+    # ranked by how often comparable pairs have a nonstop: the passenger figure assumes a nonstop
+    # runs and is not reliable for pairs unlike any route flown today
+    rows.sort(key=lambda r: -r[4])
+    return {"cols": ["a", "b", "dist", "pax", "exists", "lo", "hi", "observed"], "rows": rows[:300],
+            "pairs": len(rows), "need_daily": int(need), "min_mi": ULH_MIN, "max_mi": ULH_MAX, "seats": SUNRISE_SEATS}
+
+
+def run() -> dict:
+    OUT.mkdir(parents=True, exist_ok=True)
+    apt = g.airport_table()
+    sz = airports().drop_duplicates("iata_code").set_index("iata_code")["size"]
+    apt["size"] = sz.reindex(apt.index)
+    obs = observed.build()
+    df = g.training(apt)
+    P = g.all_pairs(apt, obs)
+
+    res: list = []
+    h_pax = g.holdout(df, res)
+    h_ex = g.holdout_exists(P)
+    R = pd.concat(res)
+    far_name = [k for k, v in g.HOLDOUT.items() if v is None][0]
+    def band(r):
+        q = np.quantile(r, [0.1, 0.5, 0.9])
+        return {"p10": round(float(q[0]), 3), "p50": round(float(q[1]), 3), "p90": round(float(q[2]), 3),
+                "within_band": round(float(((r >= q[0]) & (r <= q[2])).mean()), 3), "n": int(len(r))}
+    bands = {"far": band(R[R.region == far_name].ratio.to_numpy()),
+             "near": band(R[R.region != far_name].ratio.to_numpy())}
+
+    mp, me = g.fit(df), g.fit_exists(P)
+    model = {"features": g.FEATURES, "min_pax": g.MIN_PAX, "pax": _trees(mp, "exp"), "exists": _trees(me, "logit"),
+             "covered": sorted(g.COVERED), "gdp_default": 15000}
+    (OUT / "model.json").write_text(json.dumps(model, separators=(",", ":")))
+
+    cont = g.continents()
+    # full precision on model inputs: a rounded value can land on the other side of a tree split
+    rows = [[i, r["name"], r["municipality"], r["iso_country"], float(r["lat"]), float(r["lon"]), _r(r["catch_pop"]),
+             _r(r["gdp_pc"], 6), _r(r["wd_pax"]), int(r["large"]), cont.get(r["iso_country"], "")] for i, r in apt.iterrows()]
+    (OUT / "airports.json").write_text(json.dumps(
+        {"cols": ["iata", "name", "city", "cc", "lat", "lon", "pop", "gdp", "wd", "large", "cont"], "rows": rows},
+        separators=(",", ":"), ensure_ascii=False))
+
+    o = obs[obs.pax >= 1000]
+    short = {"US DOT T-100 Domestic": "T100", "US DOT T-100 International": "T100I", "UK CAA": "CAA", "Eurostat": "ESTAT"}
+    (OUT / "observed.json").write_text(json.dumps(
+        {"year": observed.YEAR, "cols": ["a", "b", "pax", "src"],
+         "rows": [[a, b, int(p), short[s]] for a, b, p, s in zip(o.a, o.b, o.pax, o.source)]}, separators=(",", ":")))
+
+    vis, nts = statcan_travel.load()
+    nat = nts[nts.province == "Canada"].dropna(subset=["cc", "visits"]).set_index("cc").visits
+    tot_vis = vis.groupby("cc").visitors.sum()
+    ca = {}
+    for r in vis.dropna(subset=["cc"]).itertuples():
+        share = r.visitors / tot_vis[r.cc] if tot_vis.get(r.cc, 0) > 0 else 0
+        canadians = nat.get(r.cc, np.nan) * share
+        ca.setdefault(r.apt, {})[r.cc] = [int(r.visitors), _r(canadians)]
+    (OUT / "canada_travel.json").write_text(json.dumps(
+        {"visitors_period": f"12 months to {vis['last'].max()[:7]}", "canadians_quarters": nts.attrs["quarters"],
+         "airports": ca}, separators=(",", ":")))
+
+    ulh = ultra_long(apt, mp, me, obs, bands)
+    (OUT / "ulh.json").write_text(json.dumps(ulh, separators=(",", ":"), allow_nan=False))
+
+    # reference predictions from sklearn itself, so the browser's tree evaluator can be checked
+    rng = np.random.default_rng(7)
+    ids = apt.index.to_numpy()
+    sa, sb = rng.choice(ids, 200), rng.choice(ids, 200)
+    keep = sa != sb
+    A, B = apt.loc[sa[keep]].reset_index(), apt.loc[sb[keep]].reset_index()
+    X = g.pair_features(A, B)
+    samples = [[a, b, round(float(p), 3), round(float(e), 6)] for a, b, p, e in zip(
+        sa[keep], sb[keep], g.predict(mp, X), me.predict_proba(X[g.FEATURES].to_numpy(float))[:, 1])]
+
+    acc = {"samples": samples, "pax_holdout": h_pax.round(3).to_dict("records"), "exists_holdout": h_ex.round(3).to_dict("records"),
+           "bands": bands, "training_routes": int(len(df)), "pairs_scored": int(len(P)),
+           "sources": df.source.value_counts().to_dict(), "year": observed.YEAR}
+    (OUT / "accuracy.json").write_text(json.dumps(acc, indent=1))
+    # the page's text quotes these, so they come from here, not typed by hand
+    meta_f = ROOT / "site" / "data" / "meta.json"
+    meta = json.loads(meta_f.read_text())
+    meta["global"] = {"training_routes": acc["training_routes"], "year": acc["year"], "bands": bands,
+                      "regions": [h["region"] for h in acc["pax_holdout"]]}
+    meta_f.write_text(json.dumps(meta, separators=(",", ":"), allow_nan=False))
+    return acc
