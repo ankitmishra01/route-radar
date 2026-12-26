@@ -10,11 +10,12 @@ from __future__ import annotations
 import duckdb
 import pandas as pd
 
+from .db import DETERMINISTIC
 from .config import canon_src, BRANDS, PROCESSED, REG_MIN_MONTHS, REG_MONTHLY_DEPS, ABSENT_MAX_DEPS, Window
 
 
 def _con() -> duckdb.DuckDBPyConnection:
-    return duckdb.connect()
+    return duckdb.connect(config=DETERMINISTIC)
 
 
 def regional_map() -> pd.DataFrame:
@@ -55,24 +56,24 @@ def regional_map() -> pd.DataFrame:
     return pair, apt
 
 
-def monthly_routes() -> pd.DataFrame:
-    """Brand x route x month: round-trip departures, seats, passengers, distance."""
-    con = _con()
+def _attributed(con) -> str:
+    """SQL for every scheduled T-100 segment row, credited to the brand that sells it.
+    Shared by monthly_routes and monthly_hours so both use the same attribution."""
     pair_map, apt_map = regional_map()
     con.register("pair_map", pair_map)
     con.register("apt_map", apt_map)
     brands = tuple(BRANDS)
-    df = con.execute(
-        f"""
+    return f"""
         WITH t AS (
-          SELECT UNIQUE_CARRIER AS op,
+          SELECT UNIQUE_CARRIER AS op, AIRCRAFT_TYPE AS actype,
                  least(ORIGIN, DEST) AS a, greatest(ORIGIN, DEST) AS b,
                  ORIGIN AS o, DEST AS d,
                  CAST(YEAR AS INT) * 100 + CAST(MONTH AS INT) AS ym,
                  CAST(DEPARTURES_PERFORMED AS DOUBLE) AS deps,
                  CAST(SEATS AS DOUBLE) AS seats,
                  CAST(PASSENGERS AS DOUBLE) AS pax,
-                 CAST(DISTANCE AS DOUBLE) AS dist
+                 CAST(DISTANCE AS DOUBLE) AS dist,
+                 coalesce(TRY_CAST(AIR_TIME AS DOUBLE), 0) / 60 AS air_hours
           FROM {canon_src(f"'{PROCESSED}/t100_*.parquet'")}
           WHERE CLASS = 'F' AND CAST(SEATS AS DOUBLE) > 0 AND CAST(DEPARTURES_PERFORMED AS DOUBLE) > 0
             AND ORIGIN <> DEST),  -- same-airport rows are ferry/round-trip operations, not routes
@@ -85,10 +86,19 @@ def monthly_routes() -> pd.DataFrame:
           LEFT JOIN pair_map pm ON pm.op = t.op AND pm.a = t.a AND pm.b = t.b
           LEFT JOIN apt_map am_o ON am_o.op = t.op AND am_o.apt = t.o
           LEFT JOIN apt_map am_d ON am_d.op = t.op AND am_d.apt = t.d)
+    """
+
+
+def monthly_routes() -> pd.DataFrame:
+    """Brand x route x month: round-trip departures, seats, passengers, distance, airborne hours."""
+    con = _con()
+    df = con.execute(
+        _attributed(con) + """
         SELECT brand, a, b, ym,
                sum(deps) / 2 AS deps, sum(seats) AS seats, sum(pax) AS pax,
                sum(seats * dist) AS asm, sum(pax * dist) AS rpm,
                sum(deps * dist) / sum(deps) AS dist,
+               sum(air_hours) AS air_hours,
                sum(CASE WHEN is_regional THEN deps ELSE 0 END) / sum(deps) AS regional_share,
                sum(CASE WHEN is_regional THEN 0 ELSE pax END) AS mainline_pax,
                sum(CASE WHEN is_regional THEN pax ELSE 0 END) AS regional_pax
@@ -100,6 +110,22 @@ def monthly_routes() -> pd.DataFrame:
     return df.sort_values(["brand", "a", "b", "ym"]).reset_index(drop=True)  # fixed order across builds
 
 
+def monthly_hours() -> pd.DataFrame:
+    """Brand x route x month x operator x aircraft type: airborne hours, departures, seats.
+    Input to the cost model (each operator's own cost per airborne hour by type, P-5.2)."""
+    con = _con()
+    df = con.execute(
+        _attributed(con) + """
+        SELECT brand, a, b, ym, op, actype,
+               sum(air_hours) AS air_hours, sum(deps) AS deps, sum(seats) AS seats
+        FROM attributed
+        WHERE brand IS NOT NULL
+        GROUP BY ALL
+        """
+    ).df()
+    return df.sort_values(["brand", "a", "b", "ym", "op", "actype"]).reset_index(drop=True)
+
+
 def window_routes(monthly: pd.DataFrame, w: Window) -> pd.DataFrame:
     """One row per brand x route for a 12-month window, with a 12-month profile."""
     m = monthly[(monthly.ym >= w.ym_lo) & (monthly.ym <= w.ym_hi)].copy()
@@ -108,7 +134,7 @@ def window_routes(monthly: pd.DataFrame, w: Window) -> pd.DataFrame:
     g = m.groupby(["brand", "a", "b"])
     out = g.agg(
         deps=("deps", "sum"), seats=("seats", "sum"), pax=("pax", "sum"),
-        asm=("asm", "sum"), rpm=("rpm", "sum"), dist=("dist", "mean"),
+        asm=("asm", "sum"), rpm=("rpm", "sum"), dist=("dist", "mean"), air_hours=("air_hours", "sum"),
         months_active=("active", "sum"), regional_share=("regional_share", "mean"),
     ).reset_index()
     # deps in the last 6 months vs the first 6 (is the airline already pulling back?)
@@ -119,11 +145,11 @@ def window_routes(monthly: pd.DataFrame, w: Window) -> pd.DataFrame:
     out["regular"] = out.months_active >= REG_MIN_MONTHS
     out["absent"] = out.deps <= ABSENT_MAX_DEPS
     # monthly profiles (calendar month 1..12) for seasonality
-    for col in ("pax", "seats"):
+    for col in ("pax", "seats", "deps", "air_hours"):
         prof = m.pivot_table(index=["brand", "a", "b"], columns="mon", values=col, aggfunc="sum", fill_value=0)
         prof.columns = [f"{col}_m{c:02d}" for c in prof.columns]
         out = out.merge(prof.reset_index(), on=["brand", "a", "b"], how="left")
-    for col in ("pax", "seats"):
+    for col in ("pax", "seats", "deps", "air_hours"):
         for c in range(1, 13):
             k = f"{col}_m{c:02d}"
             if k not in out:

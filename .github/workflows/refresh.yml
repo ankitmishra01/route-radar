@@ -1,0 +1,71 @@
+name: Monthly data refresh
+
+# BTS publishes a new month of T-100 around mid-month. Re-pull the newest year of each
+# source (older years come from the cache), rebuild, verify, and publish only if every
+# verifier check passes (`route-radar verify` exits non-zero on any CHECK).
+on:
+  schedule:
+    - cron: "17 11 18 * *"  # 18th of each month, 11:17 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: refresh
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    outputs:
+      changed: ${{ steps.commit.outputs.changed }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: Restore data cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            data/raw
+            data/processed
+          key: data-${{ github.run_id }}
+          restore-keys: data-
+      - name: Ingest (newest year again; full download on a cache miss)
+        run: uv run route-radar ingest --refresh
+      - name: Save data cache
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            data/raw
+            data/processed
+          key: data-${{ github.run_id }}
+      - name: Build, export, verify (fails on any CHECK)
+        run: |
+          uv run route-radar build
+          uv run route-radar export
+          uv run route-radar verify
+      - name: Test
+        run: uv run pytest -q
+      - id: commit
+        name: Commit site data
+        run: |
+          git config user.name "route-radar-bot"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add site/data
+          if git diff --cached --quiet; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            git commit -m "Monthly data refresh $(date -u +%Y-%m-%d)"
+            git push
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  deploy:
+    needs: refresh
+    if: needs.refresh.outputs.changed == 'true'
+    uses: ./.github/workflows/pages.yml

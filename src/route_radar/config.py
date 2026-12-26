@@ -9,7 +9,7 @@ RAW = ROOT / "data" / "raw"
 PROCESSED = ROOT / "data" / "processed"
 SITE_DATA = ROOT / "site" / "data"
 
-T100_YEARS = list(range(2019, 2027))  # Oct 2018 is not needed; Jan 2019 onward
+T100_YEARS = list(range(2018, 2027))  # 2018 gives the 2021 backtest window two full prior years
 
 # Carriers we publish recommendations for ("brands"). Regional operators are
 # re-attributed to the brand that sells their seats (see network.attribute_regionals).
@@ -57,13 +57,19 @@ class Window:
 # DB1B lags ~6 months; for the live window (2026) we use the latest four
 # quarters BTS has published (2024Q3–2025Q2). This lag is documented in the README.
 DB1B_QUARTERS: dict[int, list[tuple[int, int]]] = {
+    2021: [(2020, 4), (2021, 1), (2021, 2), (2021, 3)],
     2022: [(2021, 4), (2022, 1), (2022, 2), (2022, 3)],
+    2023: [(2022, 4), (2023, 1), (2023, 2), (2023, 3)],
     2024: [(2023, 4), (2024, 1), (2024, 2), (2024, 3)],
     2026: [(2024, 3), (2024, 4), (2025, 1), (2025, 2)],
 }
 
 HORIZON = 2  # years between feature window and outcome window
-TRAIN_YEARS = [2022]  # features Oct21–Sep22 -> outcomes Oct23–Sep24 (no overlap with test features)
+# Backtest folds (train windows, test window). A fold only trains on labels known at its
+# test snapshot: a window's label is its outcome HORIZON years later, so train year +
+# HORIZON <= test year. 2021 is the COVID recovery year: reported per fold.
+FOLDS = [([2021], 2023), ([2022], 2024)]
+TRAIN_YEARS = [2022]  # headline fold: features Oct21–Sep22 -> outcomes Oct23–Sep24
 TEST_YEAR = 2024  # features Oct23–Sep24 -> outcomes Oct25–Sep26
 LIVE_YEAR = 2026  # features Oct25–Sep26 -> recommendations
 
@@ -76,6 +82,12 @@ ABSENT_MAX_DEPS = 10  # total departures in a window at or below this = "not ser
 # Lowest schedule a new route is costed on: 2 round trips a week, about the floor of the
 # 'regular route' definition (8+ round trips in a month).
 MIN_WEEKLY_RT = 2
+# route actions (economics.route_action)
+CUT_LF_GAP = 0.10  # break-even load factor at least 10 points above what the route fills
+CUT_PROB_Q = 0.75  # cut score in the airline's top quarter
+# A new nonstop moves the airline's own connecting travellers onto it. Their connecting fares
+# are lost from other flights; the freed seats are assumed to be resold half the time.
+RECAPTURE_RESALE = 0.5
 DB1B_SAMPLE_FACTOR = 10  # DB1B is a 10% ticket sample
 
 
@@ -95,3 +107,26 @@ def canon_sql(col: str) -> str:
 def canon_src(arg: str, o: str = "ORIGIN", d: str = "DEST") -> str:
     """read_parquet(arg) with airport codes mapped to their canonical code."""
     return f"(SELECT * REPLACE ({canon_sql(o)} AS {o}, {canon_sql(d)} AS {d}) FROM read_parquet({arg}))"
+
+# DOT's latest subsidized Essential Air Service reports (one for Alaska, one for the rest).
+EAS_REPORTS = {
+    "AK": "https://www.transportation.gov/sites/dot.gov/files/2026-12/November%202026%20Web%20Report%20AK.pdf",
+    "L48": "https://www.transportation.gov/sites/dot.gov/files/2026-12/November%202026%20Web%20Report%20Lower%2048_HI_PR.pdf",
+}
+
+
+# Airport rules a launch must respect (49 U.S.C. 49109 and 14 CFR 93.121, FAA High Density Rule
+# airports). LaGuardia: no nonstops beyond 1,500 statute miles except Denver (Port Authority
+# perimeter rule). Reagan National: 1,250 miles, beyond only on a few exemptions Congress awards
+# to named airlines, so a beyond-perimeter DCA route is not a launch an airline can choose.
+PERIMETER = {"LGA": (1500, {"DEN"}), "DCA": (1250, set())}
+# FAA Level 3 slot-controlled airports: a launch there needs slots (bought, leased or awarded).
+SLOT_AIRPORTS = {"JFK", "LGA", "DCA"}
+
+
+def breaks_perimeter(a: str, b: str, dist: float) -> bool:
+    for apt, (limit, ok) in PERIMETER.items():
+        other = b if a == apt else a if b == apt else None
+        if other is not None and dist > limit and other not in ok:
+            return True
+    return False

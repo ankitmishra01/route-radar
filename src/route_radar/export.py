@@ -8,7 +8,8 @@ import numpy as np
 import pandas as pd
 
 from . import db
-from .config import MIN_WEEKLY_RT, canon_src, BRANDS, LIVE_YEAR, PROCESSED, SITE_DATA, Window
+from .config import (BRANDS, CUT_LF_GAP, CUT_PROB_Q, LIVE_YEAR, MIN_WEEKLY_RT, PROCESSED, SITE_DATA, TEST_YEAR,
+                     DB1B_QUARTERS, PERIMETER, SLOT_AIRPORTS, Window, canon_src)
 
 # Approximate maximum published ranges (statute miles, typical 2-class
 # configuration). Real-world range with full payload is lower; the checker
@@ -71,6 +72,8 @@ def run() -> None:
     econ = q(f"SELECT * FROM route_economics WHERE window_year = {LIVE_YEAR} AND regular")
     trims = q("SELECT brand, a, b, season_verdict, trim_months, flown_months FROM seasonal_trims")
     econ = econ.merge(trims, on=["brand", "a", "b"], how="left")
+    actions = q("SELECT * FROM route_actions")
+    econ = econ.merge(actions[["brand", "a", "b", "action", "breakeven_lf"]], on=["brand", "a", "b"], how="left")
     launch = q("SELECT * FROM launch_recs")
     cut = q("SELECT * FROM cut_recs")
     cal = q(f"SELECT * FROM calibration WHERE window_year = {LIVE_YEAR}")
@@ -102,6 +105,10 @@ def run() -> None:
                 "lf_m": [_r(r[f"lf_m{m:02d}"], 3) for m in range(1, 13)],
                 "margin_m": [_r(r[f"margin_m{m:02d}"]) for m in range(1, 13)],
                 "season": r.season_verdict, "trim": r.trim_months,
+                "act": r.action, "cv": None if pd.isna(r.get("cut_votes")) else int(r.cut_votes), "be": _r(r.breakeven_lf, 3), "sub": _r(r.subsidy),
+                "dir": _r(r.direct), "ovh": _r(r.overhead), "pxc": _r(r.pax_cost), "hrs": _r(r.air_hours, 1),
+                "asm": _r(r.asm), "seats_m": [_r(r[f"seats_m{m:02d}"]) for m in range(1, 13)],
+                "bey": _r(r.beyond_rev), "conn": _r(r.conn_share, 3), "mph": _r(r.margin_per_hour),
             })
         lr = launch[launch.brand == b].sort_values("prob", ascending=False)
         launches = []
@@ -116,6 +123,9 @@ def run() -> None:
                 "weekly": _r(r.est_weekly_rt, 1), "lf": _r(r.est_lf, 3), "cps": _r(r.est_cost_per_seat, 2),
                 "be_lf": _r(r.breakeven_lf, 3), "be_fare": _r(r.breakeven_fare),
                 "season": r.season, "peak": r.peak_months, "resume": bool(r.prev_served),
+                "gauge": _r(r.est_seats / (2 * 52 * r.est_weekly_rt), 1), "seat_cps": _r(r.est_seat_cost_per_seat, 2),
+                "pax_cost": _r(r.est_pax_cost, 2), "p_profit": _r(r.p_profit, 2), "mph": _r(r.margin_per_hour),
+                "cann": _r(r.cannibalized_rev), "net": _r(r.net_margin), "slot": bool(r.a in SLOT_AIRPORTS or r.b in SLOT_AIRPORTS),
             })
         cr = cut[cut.brand == b].sort_values("prob", ascending=False)
         cuts = []
@@ -144,6 +154,56 @@ def run() -> None:
         _write(f"brands/{b}.json", {"summary": summary, "routes": routes, "launch": launches,
                                     "cut": cuts, "backtest": backtest})
         index.append(summary)
+
+    # ---------- fare level: DB1B fares lag the traffic window; move them to its price level ----------
+    cpi_m = pd.read_parquet(PROCESSED / "cpi_airfare.parquet").set_index("ym").cpi
+    tq = [y * 100 + (q - 1) * 3 + k for y, q in DB1B_QUARTERS[LIVE_YEAR] for k in (1, 2, 3)]
+    wl = Window(LIVE_YEAR)
+    tw = [ym for ym in cpi_m.index if wl.ym_lo <= ym <= wl.ym_hi]
+    missing = [ym for ym in tq if ym not in cpi_m.index] + ([] if len(tw) == 12 else ["traffic window incomplete"])
+    if missing:
+        raise RuntimeError(f"CPI airline fares missing for {missing}")
+    cpi = {"factor": float(cpi_m.loc[tw].mean() / cpi_m.loc[tq].mean()), "ticket_months": [tq[0], tq[-1]],
+           "traffic_months": [tw[0], tw[-1]], "series": "BLS CUUR0000SETG01 (CPI-U airline fares, NSA)"}
+    print(f"[export] market fares scaled by {cpi['factor']:.3f} (CPI airline fares, ticket quarters -> traffic window)")
+
+    # ---------- airports: profit of the routes at each airport, and how many travellers must connect ----------
+    ends = pd.concat([econ[["brand", "a", "pax", "margin"]].rename(columns={"a": "apt"}),
+                      econ[["brand", "b", "pax", "margin"]].rename(columns={"b": "apt"})])
+    ag = ends.groupby("apt").agg(routes=("pax", "size"), airlines=("brand", "nunique"), pax=("pax", "sum"),
+                                 margin=("margin", "sum"))
+    topb = ends.groupby(["apt", "brand"]).pax.sum().reset_index().sort_values("pax").groupby("apt").tail(1).set_index("apt").brand
+    pe = pd.concat([pairs[["a", "od_pax", "nonstop_share"]].rename(columns={"a": "apt"}),
+                    pairs[["b", "od_pax", "nonstop_share"]].rename(columns={"b": "apt"})])
+    pe["conn"] = pe.od_pax * (1 - pe.nonstop_share)
+    pod = pe.groupby("apt").agg(od=("od_pax", "sum"), conn=("conn", "sum"))
+    ag = ag.join(pod, how="left").join(topb.rename("top"))
+    ag["conn_share"] = ag.conn / ag.od
+    ag = ag[ag.od.fillna(0) >= 50000].sort_values("od", ascending=False)
+    airport_rows = [[a, int(r.routes), int(r.airlines), _r(r.pax), _r(r.margin), _r(r.od), _r(r.conn_share, 3), r.top]
+                    for a, r in ag.iterrows()]
+
+    # ---------- national leaderboards (all airlines) ----------
+    nl = launch.sort_values("prob", ascending=False)
+    na = actions[actions.action != "Keep"].sort_values("margin")
+    national = {
+        "launch_cols": ["brand", "a", "b", "prob", "margin", "mpct", "fare", "be_lf", "weekly", "dist", "p_profit",
+                        "mph", "net"],
+        "launch": [[r.brand, r.a, r.b, _r(r.prob, 4), _r(r.est_margin), _r(r.est_margin_pct, 3), _r(r.est_fare),
+                    _r(r.breakeven_lf, 3), _r(r.est_weekly_rt, 1), _r(r.dist), _r(r.p_profit, 2),
+                    _r(r.margin_per_hour), _r(r.net_margin)] for _, r in nl.iterrows()],
+        "action_cols": ["brand", "a", "b", "action", "margin", "lf", "be_lf", "pax", "sub", "beyond", "losing", "flown", "mph",
+                        "cut_votes"],
+        "actions": [[r.brand, r.a, r.b, r.action, _r(r.margin), _r(r.lf, 3), _r(r.breakeven_lf, 3), _r(r.pax),
+                     _r(r.subsidy), _r(r.beyond_rev), int(r.months_losing), int(r.months_flown),
+                     _r(r.margin_per_hour), int(r.cut_votes)]
+                    for _, r in na.iterrows()],
+        "action_counts": actions.groupby("action").size().to_dict(),
+        "airport_cols": ["apt", "routes", "airlines", "pax", "margin", "od", "conn_share", "top"],
+        "airports": airport_rows,
+    }
+    for r in national["launch"] + national["actions"]:
+        used_apts.update([r[1], r[2]])
 
     # ---------- airports ----------
     apts = airports.set_index("iata")
@@ -179,8 +239,9 @@ def run() -> None:
             AND CAST(YEAR AS INT) * 100 + CAST(MONTH AS INT) BETWEEN {w.ym_lo} AND {w.ym_hi})
         SELECT us, fx, min(cc) AS cc, min(country) AS country, min(city) AS city,
                sum(pax) AS pax, sum(seats) AS seats, sum(deps) / 2 AS deps, avg(dist) AS dist,
-               string_agg(DISTINCT car_name, '; ') AS carriers
+               string_agg(DISTINCT car_name, '; ' ORDER BY car_name) AS carriers
         FROM t GROUP BY us, fx HAVING sum(deps) >= 20
+        ORDER BY us, fx
         """
     ).df()
     intl_rows = [[r.us, r.fx, r.cc, r.country, _r(r.pax), _r(r.seats), _r(r.deps), _r(r.dist), r.carriers]
@@ -210,7 +271,7 @@ def run() -> None:
     pb = pb[pb.brand_od_pax >= 0.01 * pb.od_pax]
     pbd: dict[str, dict] = {}
     for _, r in pb.iterrows():
-        pbd.setdefault(f"{r.a}-{r.b}", {})[r.brand] = _r(r.brand_od_pax)
+        pbd.setdefault(f"{r.a}-{r.b}", {})[r.brand] = [_r(r.brand_od_pax), _r(r.brand_od_rev)]  # ticket-sample $
     srv: dict[str, list] = {}
     for _, r in served.iterrows():
         srv.setdefault(f"{r.a}-{r.b}", []).append([r.brand, _r(r.deps), _r(r.pax), _r(r.lf, 3),
@@ -219,7 +280,7 @@ def run() -> None:
                                                   _r(r.seats / (2 * r.deps) if r.deps else None)])
     pair_obj = {
         "cols": ["a", "b", "od", "mkt", "ns", "fare", "gc", "grav", "nb", "ps"],
-        "rows": [[r.a, r.b, _r(r.od_pax), _r(r.mkt_od_pax), _r(r.nonstop_share, 3), _r(r.od_fare),
+        "rows": [[r.a, r.b, _r(r.od_pax), _r(r.mkt_od_pax), _r(r.nonstop_share, 3), _r(r.od_fare * cpi["factor"]),
                   _r(r.gc_miles), _r(r.grav_ns), _r(r.nb), _r(r.ps)] for _, r in keep.iterrows()],
         "brand_od": pbd,
         "served": srv,
@@ -228,7 +289,7 @@ def run() -> None:
     }
 
     # ---------- meta ----------
-    pk20 = pak[(pak.k == 20)].groupby(["kind", "method"]).apply(
+    pk20 = pak[(pak.k == 20) & (pak.test_year == TEST_YEAR)].groupby(["kind", "method"]).apply(
         lambda d: d.hits.sum() / (20 * len(d))).unstack().round(3).to_dict(orient="index")
     out_meta = {
         "generated": dt.date.today().isoformat(),
@@ -240,7 +301,16 @@ def run() -> None:
         "gravity": meta["gravity"],
         "brand_profile": meta["brand_profile"],
         "thresholds": meta["thresholds"],
-        "stage_elasticity": meta["stage_elasticity"],
+        "cost_curve": meta["cost_curve"],
+        "airtime": meta["airtime"],
+        "folds": meta["folds"],
+        "fare_cpi": cpi,
+        "effects": meta["effects"],
+        "sizing_backtest": meta["sizing_backtest"],
+        "recapture_resale": meta["recapture_resale"],
+        "slot_airports": sorted(SLOT_AIRPORTS),
+        "perimeter": {k: [v[0], sorted(v[1])] for k, v in PERIMETER.items()},
+        "action_rules": {"cut_lf_gap": CUT_LF_GAP, "cut_prob_q": CUT_PROB_Q},
         "ended_brands": meta["ended_brands"],
         "airlines": index,
         "aircraft": AIRCRAFT,
@@ -251,6 +321,7 @@ def run() -> None:
         "airports.json": _write("airports.json", apt_rows),
         "pairs.json": _write("pairs.json", pair_obj),
         "intl.json": _write("intl.json", intl_rows),
+        "national.json": _write("national.json", national),
     }
     for k, v in sizes.items():
         print(f"[export] {k}: {v / 1e6:.2f} MB")

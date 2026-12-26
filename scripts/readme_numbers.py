@@ -1,0 +1,72 @@
+"""Write README.md from docs/templates/README.md and the built database: no typed numbers."""
+from __future__ import annotations
+
+import json
+import math
+import re
+import subprocess
+from pathlib import Path
+
+import duckdb
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def pct(x: float, d: int = 1) -> str:
+    return f"{100 * x:.{d}f}%"
+
+
+def main() -> None:
+    m = json.loads((ROOT / "site/data/meta.json").read_text())
+    con = duckdb.connect(str(ROOT / "data/route_radar.duckdb"), read_only=True)
+    L, C = m["backtest"]["launch"]["folds"], m["backtest"]["cut"]["folds"]
+    fold_rows = "\n".join(f"| {i + 1} | {', '.join(f['train_windows'])} | {f['test_window']} | {f['outcome_window']} |"
+                          for i, f in enumerate(L))
+    p20 = []
+    for kind, folds, what, base in (("Launch picks that launched", L, "launch", "biggest unserved markets"),
+                                    ("Cut picks that were cut", C, "cut", "emptiest routes")):
+        for i, f in enumerate(folds):
+            p20.append(f"| {kind if i == 0 else ''} | {f['test_window']} | **{pct(f['p_at_20_model'])}** | "
+                       f"{pct(f['p_at_20_baseline'])} ({base}) | {pct(f['p_at_20_random'])} |")
+    ap_rows = "\n".join(
+        f"| {label if i == 0 else ''} | {f['test_window']} | **{f['model']['ap']:.3f}** | {f['baseline']['ap']:.3f} | "
+        f"{f['random']['ap']:.3f} | {f['model']['auc']:.2f} | {f['gbm']['ap']:.3f} |"
+        for label, folds in (("Launches", L), ("Cuts", C)) for i, f in enumerate(folds))
+    lose = [f"launches in {f['test_window']}" if folds is L else f"cuts in {f['test_window']}"
+            for folds in (L, C) for f in folds if f["model"]["ap"] < f["baseline"]["ap"]]
+    ap_note = (f"The baseline edges the model on average precision for {'; '.join(lose)}, while the top-20 picks still "
+               "beat it clearly. " if lose else "")
+    sb = m["sizing_backtest"]
+    s = sb[sb["chosen"]]
+    med = -s["median_log_err"]
+    e = m["effects"]
+    acts = con.execute("SELECT sum((action = 'Cut')::int), sum((cut_votes BETWEEN 1 AND 3)::int) FROM route_actions").fetchone()
+    nchk = subprocess.run(["uv", "run", "route-radar", "verify"], cwd=ROOT, capture_output=True, text=True).stdout
+    n_checks = re.search(r"(\d+) checks:", nchk).group(1)
+    db1b_latest = re.search(r"latest quarter (\d{4})_(\d)", nchk)
+    db1b_latest = f"{['Mar', 'Jun', 'Sep', 'Dec'][int(db1b_latest.group(2)) - 1]} {db1b_latest.group(1)}"
+    vals = dict(
+        fold_rows=fold_rows, p20_rows="\n".join(p20), ap_rows=ap_rows, ap_note=ap_note,
+        sz_n=f"{s['n']:,}", test_window=m["windows"]["test"], outcome_window=L[-1]["outcome_window"],
+        sz_med=(f"{pct(abs(math.expm1(med)), 0)} {'below' if med < 0 else 'above'}"),
+        sz_within=pct(s["within_1_5x"], 0), sz_pp=pct(s["profitable_when_predicted"], 0),
+        sz_pn=pct(s["profitable_when_not_predicted"], 0),
+        spans=", ".join(x.replace("->", "→") for x in e["spans"]),
+        stim=pct(math.expm1(e["stimulation"]["effect"]), 0),
+        stim_ci=f"90% range {pct(math.expm1(e['stimulation']['lo']), 0)}–{pct(math.expm1(e['stimulation']['hi']), 0)}",
+        stim_n=f"{e['stimulation']['n_treated']:,}", fare=pct(-math.expm1(e["entry_fares_any"]["effect"])),
+        fare_lcc=pct(-math.expm1(e["entry_fares_low_cost"]["effect"])),
+        cuts=f"{int(acts[0]):,}", fragile=f"{int(acts[1]):,}",
+        db_mb=f"{(ROOT / 'data/route_radar.duckdb').stat().st_size / 1e6:.0f}", n_checks=n_checks, db1b_latest=db1b_latest,
+    )
+    tpl = (ROOT / "docs/templates/README.md").read_text()
+    out = re.sub(r"\{(\w+)\}", lambda mm: vals[mm.group(1)] if mm.group(1) in vals else mm.group(0), tpl)
+    left = re.findall(r"\{(\w+)\}", out)
+    if left:
+        raise SystemExit(f"unfilled: {left}")
+    (ROOT / "README.md").write_text(out)
+    print("README.md written")
+
+
+if __name__ == "__main__":
+    main()

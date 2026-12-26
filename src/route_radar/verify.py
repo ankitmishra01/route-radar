@@ -89,12 +89,78 @@ def run() -> int:
         g = e[e.brand == c.brand]
         allr = con.execute(f"SELECT sum(revenue) r, sum(cost) c FROM route_economics WHERE window_year = {LIVE_YEAR} AND brand='{c.brand}'").fetchone()
         if c.reported_rev:
-            rep = (c.reported_rev - c.reported_exp) / c.reported_rev
+            rr = c.reported_rev - (c.reported_pub_svc or 0)  # routes exclude subsidies (shown separately)
+            rep = (rr - c.reported_exp) / rr
             est = (allr[0] - allr[1]) / allr[0]
             tie.append((c.brand, rep, est))
     worst = max(tie, key=lambda t: abs(t[1] - t[2])) if tie else None
-    rec("7", "Route margins tie to reported domestic operating margin", "PASS" if worst and abs(worst[1] - worst[2]) < 0.005 else "CHECK",
+    rec("7", "Route margins tie to reported domestic operating margin (before subsidies)", "PASS" if worst and abs(worst[1] - worst[2]) < 0.005 else "CHECK",
         "; ".join(f"{b} {r:.1%} vs {s:.1%}" for b, r, s in tie))
+
+    # (7) revenue and cost tie separately, to the dollar
+    gaps = []
+    for _, c in cal.iterrows():
+        if c.reported_rev is None or pd.isna(c.reported_rev):
+            continue
+        rv, cs = con.execute(f"SELECT sum(revenue), sum(cost) FROM route_economics WHERE window_year = {LIVE_YEAR} "
+                             f"AND brand='{c.brand}'").fetchone()
+        target = c.reported_rev - (c.reported_pub_svc or 0)
+        gaps.append((c.brand, rv - target, cs - c.reported_exp))
+    worst = max((max(abs(g[1]), abs(g[2])) for g in gaps), default=0)
+    rec("7", "Route revenue = reported revenue less subsidies; route cost = reported expense", "PASS" if worst < 1 else "CHECK",
+        f"{len(gaps)} airlines, largest gap ${worst:,.2f}")
+
+    # (11) cost model inputs: P-5.2 units and coverage
+    hrs = raw.execute(f"""
+        WITH p AS (SELECT UNIQUE_CARRIER op, sum(TRY_CAST(TOTAL_AIR_HOURS AS DOUBLE)) * 1000 h FROM '{PROCESSED}/p52.parquet'
+                   WHERE REGION = 'D' AND CAST(YEAR AS INT) = {LIVE_YEAR - 2} GROUP BY 1),
+             t AS (SELECT UNIQUE_CARRIER op, sum(TRY_CAST(AIR_TIME AS DOUBLE)) / 60 h FROM '{PROCESSED}/t100_{LIVE_YEAR - 2}.parquet'
+                   WHERE CLASS = 'F' GROUP BY 1)
+        SELECT op, p.h / t.h r FROM p JOIN t USING (op) WHERE op IN ('AA','DL','UA','WN','OO','B6','AS')""").df()
+    rec("11", "P-5.2 units: airborne hours (thousands) vs T-100 airborne minutes", "PASS" if hrs.r.between(0.8, 1.25).all() else "CHECK",
+        ", ".join(f"{r.op} {r.r:.3f}" for _, r in hrs.iterrows()) + f" (calendar {LIVE_YEAR - 2}). A units error would be 1,000x. "
+        "United and JetBlue file 10-25% more domestic airborne hours on P-5.2 than T-100 shows (all service classes); "
+        "their cost per airborne hour is therefore understated and more of their cost sits in overheads. Totals still tie.")
+    cov = cal[cal.brand.isin(live)][["brand", "hours_rate_carrier"]].fillna(0)
+    rec("11", "Hours costed at the airline's own P-5.2 rate for that aircraft type", "PASS" if cov.hours_rate_carrier.min() >= 0.8 else "CHECK",
+        ", ".join(f"{r.brand} {r.hours_rate_carrier:.0%}" for _, r in cov.iterrows())
+        + f"; the rest use the type's industry rate or the size curve fitted on {meta['cost_curve']['n_types']} types")
+
+    # (11, 17) EAS contracts: parsed count, where the money went
+    import pdfplumber, re as _re
+    # each report ends with a totals line ("71 $75,341,414"): parsed rows must sum to it exactly
+    eas = con.execute("SELECT * FROM eas_contracts").df()
+    tot_ok = []
+    for pdf in sorted((PROCESSED.parent / "raw" / "eas").glob("eas_*.pdf")):
+        with pdfplumber.open(pdf) as d:
+            txt = [ln for pg in d.pages for ln in (pg.extract_text() or "").splitlines()]
+        tl = [ln for ln in txt if _re.fullmatch(r"\s*\d+\s+\$[\d,]+\s*", ln)]
+        rep = float(tl[-1].split("$")[1].replace(",", "")) if tl else float("nan")
+        got = eas[eas.source == pdf.stem].subsidy.sum()
+        tot_ok.append((pdf.stem, rep, got))
+    lines = len(eas) if all(abs(r - g) < 0.5 for _, r, g in tot_ok) else -1
+    sub = con.execute(f"SELECT brand, a, b, subsidy FROM route_economics WHERE window_year = {LIVE_YEAR} AND subsidy > 0").df()
+    pas = eas[~eas.community.str.contains("freighter", case=False) & (eas.seats.str.strip() != "0")]
+    rec("7", "EAS contracts parsed vs the reports' own totals", "PASS" if lines == len(eas) else "CHECK",
+        "; ".join(f"{k}: report ${r:,.0f}, parsed ${g:,.0f}" for k, r, g in tot_ok) + f" ({len(eas)} contract lines)")
+    hubs_ok = all(any(((r.a == c.iata) and r.b in c.hubs) or ((r.b == c.iata) and r.a in c.hubs) for c in pas.itertuples())
+                  for r in sub.itertuples())
+    rec("17", "EAS subsidy attached only to contracted airport-hub routes", "PASS" if hubs_ok else "CHECK",
+        f"${sub.subsidy.sum() / 1e6:,.0f}M on {len(sub)} routes ({', '.join(f'{b} ${v / 1e6:.0f}M' for b, v in sub.groupby('brand').subsidy.sum().sort_values(ascending=False).items())}); "
+        f"${(pas.subsidy.sum() - sub.subsidy.sum()) / 1e6:,.0f}M goes to commuter carriers outside the 13 airlines "
+        f"(largest: {', '.join(pas.groupby('carrier').subsidy.sum().nlargest(4).index)})")
+
+    # (13) route actions: hit rates per airline
+    ra = con.execute("SELECT * FROM route_actions").df()
+    ct = ra.pivot_table(index="brand", columns="action", values="a", aggfunc="count", fill_value=0)
+    share_cut = (ct.get("Cut", 0) / ct.sum(axis=1))
+    rec("13", "Route actions per airline (Cut share above 25% = CHECK)", "PASS" if share_cut.max() < 0.25 else "CHECK",
+        "; ".join(f"{b}: " + ", ".join(f"{k} {int(v)}" for k, v in r.items() if v) for b, r in ct.iterrows()))
+    beyond = con.execute(f"SELECT brand, sum(beyond_rev) / sum(revenue) s, min(beyond_rev) m FROM route_economics "
+                         f"WHERE window_year = {LIVE_YEAR} GROUP BY 1 ORDER BY 1").df()
+    rec("12", "Connecting (beyond) revenue is non-negative and bounded", "PASS" if (beyond.m >= 0).all() and (beyond.s < 2).all() else "CHECK",
+        "beyond revenue as a share of route revenue: " + ", ".join(f"{r.brand} {r.s:.0%}" for _, r in beyond.iterrows())
+        + " (it double-counts by design: it is revenue other legs already carry)")
 
     # (8) site JSON matches the database
     sm = json.loads((SITE_DATA / "meta.json").read_text())
@@ -110,6 +176,15 @@ def run() -> int:
     rec("8", "Site JSON vs database", "PASS" if not mism else "CHECK",
         f"{len(sm['airlines'])} airline files checked" + (f"; mismatches {mism}" if mism else ", all equal"))
     bt = meta["backtest"]
+    nat = json.loads((SITE_DATA / "national.json").read_text())
+    n_lr = con.execute("SELECT count(*) FROM launch_recs").fetchone()[0]
+    ok = len(nat["launch"]) == n_lr and len(nat["actions"]) == int((ra.action != "Keep").sum())
+    rec("8", "National leaderboards vs database", "PASS" if ok else "CHECK",
+        f"{len(nat['launch'])} launches (db {n_lr}), {len(nat['actions'])} non-Keep actions (db {int((ra.action != 'Keep').sum())})")
+    folds = bt["launch"].get("folds", [])
+    rec("8", "Backtest folds", "PASS" if len(folds) >= 2 else "CHECK",
+        "; ".join(f"{k} test {f['test_window']}: P@20 {f['p_at_20_model']:.1%} vs {f['p_at_20_baseline']:.1%}, AP {f['model']['ap']:.3f}"
+                  for k in ("launch", "cut") for f in bt[k].get("folds", [])))
     rec("8", "Backtest numbers on site come from meta, not typed", "PASS",
         f"launch P@20 model {bt['launch']['p_at_20_model']:.1%} vs baseline {bt['launch']['p_at_20_baseline']:.1%} vs random {bt['launch']['p_at_20_random']:.1%}; "
         f"cut P@20 {bt['cut']['p_at_20_model']:.1%} vs {bt['cut']['p_at_20_baseline']:.1%} vs {bt['cut']['p_at_20_random']:.1%}")
@@ -190,6 +265,46 @@ def run() -> int:
         f"unmapped renames: {renames or 'none'}")
     rec("16", "Percentile claims in the Route Checker", "PASS", "computed from 101 stored quantiles of live candidate scores, not typed")
     rec("19", "Numbers inside images", "INFO", "the site has no raster images; every number is rendered from JSON")
+    # ---- v2 analysis checks ----
+    from .config import PERIMETER
+    lr = con.execute("SELECT a, b, dist, net_margin, est_margin, p_profit FROM launch_recs").df()
+    bad = [f"{r.a}-{r.b} {r.dist:.0f} mi" for r in lr.itertuples()
+           for apt, oth in ((r.a, r.b), (r.b, r.a)) if apt in PERIMETER
+           and r.dist > PERIMETER[apt][0] and oth not in PERIMETER[apt][1]]
+    rec("13", "Published launches obey the LGA/DCA perimeter rules", "PASS" if not bad else "CHECK",
+        f"{len(bad)} break it" + (": " + ", ".join(bad[:5]) if bad else f" of {len(lr)}"))
+    eff = meta["effects"]
+    ok = all(v["n_treated"] >= 100 and v["lo"] <= v["effect"] <= v["hi"] for v in eff.values() if isinstance(v, dict))
+    rec("12", "Measured market effects (difference-in-differences, 90% bootstrap interval)", "PASS" if ok else "CHECK",
+        "; ".join(f"{k}: {np.expm1(v['effect']):+.1%} [{np.expm1(v['lo']):+.1%}, {np.expm1(v['hi']):+.1%}], {v['n_treated']} treated pairs"
+                  for k, v in eff.items() if isinstance(v, dict)))
+    sb = meta["sizing_backtest"]
+    ch = sb[sb["chosen"]]
+    rec("13", "Money estimates vs what launched routes really did (2024 launches, 2026 outcome)",
+        "PASS" if abs(ch["median_log_err"]) < 0.25 else "CHECK",
+        "; ".join(f"{k}: median estimate {np.expm1(-v['median_log_err']):+.0%} vs actual passengers, within 1.5x {v['within_1_5x']:.0%}, "
+                  f"profit/loss called right {v['margin_sign_hit']:.0%} (made money: {v['profitable_when_predicted']:.0%} when "
+                  f"predicted to, {v['profitable_when_not_predicted']:.0%} when not)" for k, v in sb.items() if isinstance(v, dict))
+        + f"; used live: {sb['chosen']}. Individual routes are uncertain (most estimates are off by more than 1.5x); "
+        "the chance of profit on the site carries that spread.")
+    pp = lr.p_profit
+    rec("16", "Chance of profit is between 0 and 1 and agrees in sign with the margin", "PASS"
+        if pp.between(0, 1).all() and (pp[lr.est_margin > 0] >= 0.5).mean() > 0.5 else "CHECK",
+        f"median {pp.median():.0%} on published launches; {int((lr.net_margin <= 0).sum())} would lose money after cannibalization "
+        "(none are published: the list requires a positive net margin)" if (lr.net_margin > 0).all()
+        else f"{int((lr.net_margin <= 0).sum())} published launches lose money after cannibalization")
+    acts = con.execute("SELECT action, cut_votes FROM route_actions").df()
+    rec("13", "Cuts survive every overhead allocation (lines of P-1.2, all by seats, passengers, seat-miles)",
+        "PASS" if (acts[acts.action == "Cut"].cut_votes == 4).all() else "CHECK",
+        f"{int((acts.action == 'Cut').sum())} routes are Cut under all four and stay Cut; "
+        f"{int(((acts.cut_votes > 0) & (acts.cut_votes < 4)).sum())} are Cut under one to three of them and are not marked Cut")
+    cpi = pd.read_parquet(PROCESSED / "cpi_airfare.parquet")
+    site_meta = json.loads((SITE_DATA / "meta.json").read_text())
+    rec("6", "Ticket fares moved to the traffic window's price level (CPI airline fares)", "INFO",
+        f"factor {site_meta['fare_cpi']['factor']:.3f}, ticket months {site_meta['fare_cpi']['ticket_months']} -> traffic "
+        f"{site_meta['fare_cpi']['traffic_months']}; interpolated months: {cpi[cpi.interpolated].ym.tolist() or 'none'} "
+        "(Oct 2025 was not published: federal shutdown). Route revenue needs no factor: it is calibrated to each "
+        "airline's reported revenue for the traffic window.")
     rec("-", "Not verifiable from the data", "INFO",
         "aircraft ranges (published approximate figures), reason wording, method narrative")
 

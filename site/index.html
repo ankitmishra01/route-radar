@@ -17,6 +17,7 @@
   <nav aria-label="Sections">
     <a href="#checker">Check a route</a>
     <a href="#airlines">Airlines</a>
+    <a href="#national">All airlines</a>
     <a href="#backtest">Does it work?</a>
     <a href="#method">Method and data</a>
   </nav>
@@ -78,12 +79,31 @@
   <div id="route-detail" class="route-detail" hidden></div>
 </section>
 
+<section id="national" class="national" aria-labelledby="nat-title">
+  <div class="section-head">
+    <h2 id="nat-title">Across all airlines</h2>
+    <p id="nat-sub" class="sub"></p>
+  </div>
+  <div class="nat-controls">
+    <label>Airline<select id="nat-brand"><option value="">All airlines</option></select></label>
+    <label>Airport<input id="nat-apt" size="6" placeholder="e.g. DEN" maxlength="4"></label>
+    <label>Action<select id="nat-act"><option value="">Every action</option></select></label>
+  </div>
+  <div class="nat-cols">
+    <div><h3>Best new routes</h3><p class="small" id="nat-launch-note"></p><div class="nat-table" id="nat-launch"></div></div>
+    <div><h3>What to do with flown routes</h3><p class="small" id="nat-act-note"></p><div class="nat-table" id="nat-actions"></div></div>
+    <div class="nat-wide"><h3>Airports</h3><p class="small">Profit of every nonstop route at the airport (both ends counted), and the share of its travellers who have to change planes because no nonstop serves their trip. A high share at a large airport points to routes worth adding.</p><div class="nat-table" id="nat-airports"></div></div>
+  </div>
+</section>
+
 <section id="backtest" class="backtest" aria-labelledby="bt-title">
   <div class="section-head">
     <h2 id="bt-title">Does it work? We tested it on what airlines actually did</h2>
     <p id="bt-sub" class="sub"></p>
   </div>
   <div id="bt-charts" class="bt-charts"></div>
+  <div id="bt-folds" class="bt-folds"></div>
+  <div id="bt-calib" class="bt-calib"></div>
   <div id="bt-hits" class="bt-hits"></div>
 </section>
 

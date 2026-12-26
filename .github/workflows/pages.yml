@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths: ["site/**", ".github/workflows/pages.yml"]
   workflow_dispatch:
+  workflow_call:  # refresh.yml deploys after committing new data (its pushes don't trigger workflows)
 
 permissions:
   contents: read
@@ -23,6 +24,8 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: main  # include the data commit refresh.yml just pushed
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

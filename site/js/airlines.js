@@ -1,6 +1,7 @@
 // Airline view: network map + launch / cut / timing lists + monthly detail.
 import { MapView } from "./geo.js";
-import { esc, fmtInt, fmtMoney, fmtPct, fmtSignedPct, hideTip, MONTHS, pairSeason, showTip } from "./util.js";
+import { downloadWorkbook, flownBase, newBase } from "./workbook.js";
+import { breakEvenLf, esc, poss, fmtInt, fmtMoney, fmtPct, fmtSignedPct, hideTip, MONTHS, pairSeason, showTip } from "./util.js";
 
 let map, D, loadBrand, state = { brand: null, tab: "launch", data: null, selected: null };
 
@@ -73,7 +74,7 @@ function renderList() {
     launch: `Routes ${esc(name)} does not fly today, ranked by how likely an airline in its position is to launch them, among routes estimated to make money. Figures are estimates for a typical schedule.`,
     cut: `Routes ${esc(name)} flies today, ranked by risk of being dropped within two years.`,
     timing: `Routes that make money overall but lose it in some months. Trimming those months is often better than cutting the route.`,
-    network: `${esc(name)}'s busiest routes with estimated economics.`,
+    network: `${esc(poss(name))} busiest routes with estimated economics.`,
   };
   let html = `<p class="rec-note">${notes[state.tab]}</p>`;
   rows.forEach((r, i) => {
@@ -181,14 +182,18 @@ function renderDetail(a, b, r, l, c) {
       <p>Why: ${esc(l.reasons.join("; "))}.</p><p>${esc(l.season ? "Timing: " + l.season + "." : "")} ${l.peak ? `Demand peaks ${esc(l.peak)}.` : ""}</p>
       <p class="small">Today ${fmtInt(l.od / 365)} people a day travel between these airports; ${fmtInt(l.comp)} airlines fly it nonstop.</p>`;
   } else if (r) {
+    left += actionReason(r, name);
     left += `<p>${fmtInt(r.pax)} passengers a year, ${fmtPct(r.lf)} of seats filled. Estimated revenue <b>${fmtMoney(r.rev)}</b>, cost <b>${fmtMoney(r.cost)}</b>, margin <b class="${r.margin >= 0 ? "pos" : "negv"}">${fmtMoney(r.margin)}</b> (${fmtPct(r.mpct)}).</p>`;
     if (r.pax && r.lf && r.rev && r.cost) {
       const seats = r.pax / r.lf, fare = r.rev / r.pax, cps = r.cost / seats;
-      left += `<p>Per seat, one way: average fare <b>${fmtMoney(fare)}</b>, cost <b>${fmtMoney(cps)}</b>. Break-even needs ${fmtPct(cps / fare)} of seats sold; it fills ${fmtPct(r.lf)}. ${r.margin < 0 ? `To break even at today's load it needs about ${fmtMoney(cps / r.lf - fare)} more per passenger, or ${fmtInt(Math.max(seats * cps / fare - r.pax, 0))} more passengers a year.` : ""}</p>`;
+      const pc = D.meta.brand_profile[state.brand]?.ind_pax || 0;
+      const be = breakEvenLf(cps, fare, r.lf, pc);
+      left += `<p>Per seat, one way: average fare <b>${fmtMoney(fare)}</b>, cost <b>${fmtMoney(cps)}</b>. Break-even needs ${be > 1 ? "more than every seat" : fmtPct(be)} sold; it fills ${fmtPct(r.lf)}. ${r.margin < 0 ? `To break even at today's load it needs about ${fmtMoney(cps / r.lf - fare)} more per passenger${be <= 1 ? `, or ${fmtInt(Math.max(be * seats - r.pax, 0))} more passengers a year` : ""}.` : ""}</p>`;
     }
     if (c) left += `<p>Cut risk: ${esc(c.reasons.join("; "))}. Passengers ${fmtSignedPct(c.yoy)} on last year.</p>`;
     left += `<p>Timing: ${esc(r.season || "")}.</p><p class="small">Fares ${r.src === "tickets" ? "from the ticket sample on this route" : "estimated from the airline's fare curve (thin ticket sample)"}. ${r.reg > 0.5 ? "Flown mostly by a regional partner." : ""}</p>`;
   }
+  if (r || l) left += `<p><button type="button" class="btn-quiet" id="dl-xlsx">Download the workings (Excel)</button> <span class="small">Change the fare, schedule, aircraft or cost rates; every result is a formula.</span></p>`;
   left += `</div>`;
   let right = "";
   if (r) right = `<div class="month-chart"><h3>Estimated margin by month</h3>${marginChart(r)}<h3 style="margin-top:14px">Seats filled by month</h3>${lfChart(r)}</div>`;
@@ -198,6 +203,46 @@ function renderDetail(a, b, r, l, c) {
   }
   el.innerHTML = left + right;
   el.hidden = false;
+  const btn = el.querySelector("#dl-xlsx");
+  if (btn) btn.addEventListener("click", () => {
+    const prof = D.meta.brand_profile[state.brand];
+    const base = r && !l ? flownBase(r, prof) : newBase({ ...l, gauge: l.gauge, weekly: l.weekly }, prof, D.meta);
+    btn.disabled = true;
+    downloadWorkbook({
+      airline: name, code: state.brand, a, b, from: A?.c || a, to: B?.c || b, kind: r && !l ? "flown" : "new",
+      window: D.meta.windows.live, base,
+      months: r && !l ? r.pax_m.map((p, i) => ({ pax: p, seats: r.seats_m?.[i], margin: r.margin_m[i] })) : null,
+      notes: r && !l ? [`Route Radar's action for this route: ${r.act || "n/a"}.`] : [`Launch likelihood score ${fmtPct(l.prob, 1)}. Reasons: ${l.reasons.join("; ")}.`],
+    }).catch((e) => { btn.textContent = `Download failed: ${e.message}`; }).finally(() => { btn.disabled = false; });
+  });
+}
+
+// One action per flown route, with the numbers behind it (rules in economics.route_action).
+const ACTION_NAME = { Keep: "Keep", Trim: "Trim some months", Reprice: "Reprice", Cut: "Cut", Watch: "Watch", EAS: "Subsidized (EAS)" };
+function actionReason(r, name) {
+  if (!r.act) return "";
+  const be = r.be, fill = fmtPct(r.lf), beTxt = be > 1 ? "more than every seat" : fmtPct(be);
+  const losing = r.margin_m.map((v, i) => (v < 0 && (r.seats_m?.[i] || 0) > 0 ? MONTHS[i] : null)).filter(Boolean);
+  const lossM = d3.sum(r.margin_m.filter((v) => v < 0));
+  const flown = (r.seats_m || []).filter((v) => v > 0).length || 12;
+  const usual = D.meta.brand_profile[state.brand]?.med_lf;
+  let why;
+  switch (r.act) {
+    case "Keep": why = `Makes money in every month it flies: it fills ${fill} of seats and needs ${beTxt} to break even.`; break;
+    case "Trim": why = `Makes ${fmtMoney(r.margin)} over the year but loses ${fmtMoney(-lossM)} in ${losing.join(", ")}. Flying less in those months keeps most of the profit and removes most of the loss.`; break;
+    case "Reprice": why = `Fills ${fill} of seats, at least ${poss(name)} usual ${fmtPct(usual)}, yet loses ${fmtMoney(-r.margin)} a year: it needs ${beTxt} sold at today's average fare of ${fmtMoney(r.rev / r.pax)}. The seats sell; the fare is too low for what the route costs.`; break;
+    case "Cut": why = `Loses money in all ${flown} months it flies (${fmtMoney(-r.margin)} a year). It fills ${fill} but needs ${beTxt}, its connecting passengers bring only ${fmtMoney(r.bey || 0)} to other flights, and the cut model ranks it in ${poss(name)} top quarter. That holds under all four ways of splitting ${poss(name)} overhead costs.`; break;
+    case "Watch": why = `Loses ${fmtMoney(-r.margin)} a year (fills ${fill}, needs ${beTxt}) but does not meet every cut test: ${[
+      losing.length < flown ? `it makes money in ${flown - losing.length} months` : null,
+      (r.bey || 0) >= -r.margin ? `its connecting passengers bring ${fmtMoney(r.bey)} to other flights, more than the loss` : null,
+      be < r.lf + D.meta.action_rules.cut_lf_gap ? "break-even is within 10 points of what it fills" : null,
+      r.cv > 0 && r.cv < 4 ? `it is a cut under ${r.cv} of 4 ways of splitting overhead costs, not all` : null,
+    ].filter(Boolean).join("; ") || "the cut model does not rank it high"}.`; break;
+    case "EAS": why = `The DOT pays ${fmtMoney(r.sub)} a year under Essential Air Service for this route. Before the subsidy it ${r.margin >= 0 ? "makes" : "loses"} ${fmtMoney(Math.abs(r.margin))}; after it, ${fmtMoney(r.margin + r.sub)}.`; break;
+    default: why = "";
+  }
+  const conn = r.conn > 0.05 ? ` ${fmtPct(r.conn)} of its passengers connect; their other flights earn ${fmtMoney(r.bey)} a year.` : "";
+  return `<p class="callout"><span class="act act-${r.act}">${ACTION_NAME[r.act] || r.act}</span> ${esc(why)}${esc(conn)}</p>`;
 }
 
 function marginChart(r) {

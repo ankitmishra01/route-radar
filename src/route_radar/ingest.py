@@ -10,6 +10,7 @@
 """
 from __future__ import annotations
 
+import datetime as dt
 import json
 import re
 import subprocess
@@ -29,17 +30,26 @@ OURAIRPORTS = "https://davidmegginson.github.io/ourairports-data/airports.csv"
 T100_FIELDS = [
     "YEAR", "MONTH", "UNIQUE_CARRIER", "CARRIER_NAME", "CLASS", "ORIGIN", "DEST",
     "ORIGIN_CITY_MARKET_ID", "DEST_CITY_MARKET_ID", "DISTANCE", "AIRCRAFT_TYPE",
-    "DEPARTURES_SCHEDULED", "DEPARTURES_PERFORMED", "SEATS", "PASSENGERS",
+    "DEPARTURES_SCHEDULED", "DEPARTURES_PERFORMED", "SEATS", "PASSENGERS", "RAMP_TO_RAMP", "AIR_TIME",
 ]
 INTL_FIELDS = [
     "YEAR", "MONTH", "UNIQUE_CARRIER", "CARRIER_NAME", "CLASS", "ORIGIN", "DEST", "ORIGIN_COUNTRY",
     "ORIGIN_COUNTRY_NAME", "DEST_COUNTRY", "DEST_COUNTRY_NAME", "ORIGIN_CITY_NAME", "DEST_CITY_NAME",
     "DISTANCE", "DEPARTURES_PERFORMED", "SEATS", "PASSENGERS",
 ]
+# Form 41 Schedule P-5.2: aircraft operating expenses and airborne hours by carrier x aircraft
+# type, quarterly. TranStats code FMK. Units are checked against P-1.2 in economics (verify check).
+P52_FIELDS = [
+    "YEAR", "QUARTER", "UNIQUE_CARRIER", "CARRIER_NAME", "REGION", "AIRCRAFT_TYPE", "AIRCRAFT_CONFIG",
+    "TOT_AIR_OP_EXPENSES", "TOTAL_AIR_HOURS", "AIR_DAYS_ASSIGN", "TOT_FLY_OPS", "FUEL_FLY_OPS",
+    "PILOT_FLY_OPS", "TOT_DIR_MAINT", "FLT_EQUIP_A_EXP",
+]
 P12_FIELDS = [
     "YEAR", "QUARTER", "UNIQUE_CARRIER", "CARRIER_NAME", "REGION", "OP_REVENUES",
     "TRANS_REV_PAX", "PROP_BAG", "RES_CANCEL_FEES", "MISC_OP_REV", "OP_EXPENSES",
-    "TRANS_EXPENSES", "OP_PROFIT_LOSS",
+    "TRANS_EXPENSES", "OP_PROFIT_LOSS", "PUB_SVC_REVENUE",
+    "FLYING_OPS", "MAINTENANCE", "PAX_SERVICE", "AIRCFT_SERVICES", "PROMOTION_SALES",
+    "GENERAL_SERVICES", "GENERAL_ADMIN", "DEPREC_AMORT",
 ]
 
 
@@ -118,14 +128,101 @@ def _zip_csv_to_parquet(zip_path: Path, out: Path, select_sql: str = "*") -> int
     return con.execute(f"SELECT count(*) FROM '{out}'").fetchone()[0]
 
 
+def _has_cols(parquet: Path, cols: list[str]) -> bool:
+    have = set(duckdb.execute(f"DESCRIBE SELECT * FROM '{parquet}'").df().column_name)
+    return set(cols) <= have
+
+
+def _form41(code: str, name: str, fields: list[str], years: range, force: bool) -> None:
+    """One parquet per Form 41 schedule, all years; rebuilt when a year is missing."""
+    out = PROCESSED / f"{name}.parquet"
+    if out.exists() and not force:
+        have = {r[0] for r in duckdb.execute(f"SELECT DISTINCT CAST(YEAR AS INT) FROM '{out}'").fetchall()}
+        if set(years) <= have and _has_cols(out, fields):
+            return
+    (RAW / name).mkdir(parents=True, exist_ok=True)
+    parts = []
+    for y in years:
+        z = RAW / name / f"{name}_{y}.zip"
+        part = PROCESSED / f"_{name}_{y}.parquet"
+        if z.exists() and not force:
+            try:
+                _zip_csv_to_parquet(z, part, ", ".join(fields))
+                parts.append(part)
+                continue
+            except duckdb.BinderException:  # cached download lacks a newly added field
+                _log(f"{name} {y}: cached file lacks new fields, downloading again")
+        _log(f"{name} {y}: downloading")
+        _transtats(code, y, fields, z)
+        _zip_csv_to_parquet(z, part, ", ".join(fields))
+        parts.append(part)
+    tmp = out.with_suffix(".tmp")
+    duckdb.execute(f"COPY (SELECT * FROM read_parquet({[str(p) for p in parts]})) TO '{tmp}' (FORMAT parquet)")
+    tmp.replace(out)
+    for p in parts:
+        p.unlink()
+    _log(f"{name}: {duckdb.execute(f'SELECT count(*) FROM {chr(39)}{out}{chr(39)}').fetchone()[0]:,} rows")
+
+
+def p52(force: bool = False) -> None:
+    _form41("FMK", "p52", P52_FIELDS, range(2020, 2027), force)
+
+
+def eas(force: bool = False) -> None:
+    """DOT subsidized Essential Air Service reports (PDF); parsed in economics.eas_table()."""
+    from .config import EAS_REPORTS
+    (RAW / "eas").mkdir(parents=True, exist_ok=True)
+    for k, url in EAS_REPORTS.items():
+        dest = RAW / "eas" / f"eas_{k}.pdf"
+        if dest.exists() and not force:
+            continue
+        _download(url, dest, f"EAS report {k}")
+    _eas_parse()
+
+
+def _eas_parse() -> None:
+    """Rows of the DOT tables -> eas.parquet (airport code, hubs, carrier, annual subsidy).
+    A row is a contract line: it has a '$' subsidy and a 3-character airport code."""
+    import pdfplumber
+    import pandas as pd
+    rows = []
+    for pdf_path in sorted((RAW / "eas").glob("eas_*.pdf")):
+        with pdfplumber.open(pdf_path) as pdf:
+            for page in pdf.pages:
+                for table in page.extract_tables():
+                    for r in table:
+                        cells = [(c or "").replace("\n", " ").strip() for c in r]
+                        money = [i for i, c in enumerate(cells) if c.startswith("$")]
+                        if not money:
+                            continue
+                        i = money[0]
+                        code = next((c for c in reversed(cells) if c), "")
+                        if len(code) != 3:
+                            continue
+                        rest = cells[i + 1:]
+                        # carrier, docket, start, end, rate order, hubs, aircraft, seats, [RTs/wk], code
+                        rows.append({
+                            "source": pdf_path.stem, "state": cells[i - 2], "community": cells[i - 1],
+                            "subsidy": float(re.sub(r"[^0-9.]", "", cells[i])), "carrier": rest[0],
+                            "docket": rest[1], "start": rest[2], "end": rest[3], "hubs": rest[5],
+                            "aircraft": rest[6], "seats": rest[7], "iata": code.upper(),
+                        })
+    df = pd.DataFrame(rows)
+    if df.empty:
+        raise RuntimeError("EAS reports parsed to zero rows: layout changed")
+    df.to_parquet(PROCESSED / "eas.parquet", index=False)
+    _log(f"EAS: {len(df)} contract lines, ${df.subsidy.sum() / 1e6:,.0f}M a year, {df.iata.nunique()} airports")
+
+
 def t100(force: bool = False) -> None:
     (RAW / "t100").mkdir(parents=True, exist_ok=True)
     for y in T100_YEARS:
         out = PROCESSED / f"t100_{y}.parquet"
-        if out.exists() and not force:
+        stale = out.exists() and not _has_cols(out, T100_FIELDS)
+        if out.exists() and not force and not stale:
             continue
         z = RAW / "t100" / f"t100_{y}.zip"
-        if not z.exists() or force:
+        if not z.exists() or force or stale:
             _log(f"T-100 {y}: downloading")
             _transtats("FIM", y, T100_FIELDS, z)
         n = _zip_csv_to_parquet(z, out, ", ".join(T100_FIELDS))
@@ -148,25 +245,7 @@ def t100_intl(force: bool = False) -> None:
 
 
 def p12(force: bool = False) -> None:
-    out = PROCESSED / "p12.parquet"
-    if out.exists() and not force:
-        return
-    (RAW / "p12").mkdir(parents=True, exist_ok=True)
-    parts = []
-    for y in range(2021, 2027):
-        z = RAW / "p12" / f"p12_{y}.zip"
-        if not z.exists() or force:
-            _log(f"P-1.2 {y}: downloading")
-            _transtats("FMI", y, P12_FIELDS, z)
-        part = PROCESSED / f"_p12_{y}.parquet"
-        _zip_csv_to_parquet(z, part, ", ".join(P12_FIELDS))
-        parts.append(part)
-    duckdb.execute(
-        f"COPY (SELECT * FROM read_parquet({[str(p) for p in parts]})) TO '{out}' (FORMAT parquet)"
-    )
-    for p in parts:
-        p.unlink()
-    _log(f"P-1.2: {duckdb.execute(f'SELECT count(*) FROM {chr(39)}{out}{chr(39)}').fetchone()[0]:,} rows")
+    _form41("FMI", "p12", P12_FIELDS, range(2020, 2027), force)
 
 
 # DB1B is aggregated to (itinerary airport chain, carriers, market) so that
@@ -258,11 +337,61 @@ def write_manifest() -> None:
     (PROCESSED / "manifest.json").write_text(json.dumps(manifest, indent=2))
 
 
+def cpi_airfare(force: bool = False) -> None:
+    """BLS CPI-U Airline fares (CUUR0000SETG01, not seasonally adjusted), monthly. Used to move
+    DB1B fares, which lag about a year, to the price level of the traffic window."""
+    import pandas as pd
+    out = PROCESSED / "cpi_airfare.parquet"
+    if out.exists() and not force:
+        return
+    rows = []
+    # The keyless v1 API returns the latest 3 years whatever range is asked for; that covers the
+    # live window's ticket quarters and traffic months, the only place the index is used.
+    for _ in range(1):
+        url = "https://api.bls.gov/publicAPI/v1/timeseries/data/CUUR0000SETG01"
+        d = requests.get(url, timeout=60, headers={"User-Agent": "route-radar (open research)"}).json()
+        if d.get("status") != "REQUEST_SUCCEEDED":
+            raise RuntimeError(f"BLS CPI: {d.get('message')}")
+        for r in d["Results"]["series"][0]["data"]:
+            if r["period"].startswith("M") and r["period"] != "M13" and r["value"] not in ("-", ""):
+                rows.append({"ym": int(r["year"]) * 100 + int(r["period"][1:]), "cpi": float(r["value"])})
+    df = pd.DataFrame(rows).drop_duplicates("ym").sort_values("ym")
+    # BLS publishes "-" for months it did not collect (October 2025, federal shutdown):
+    # fill them by linear interpolation in time and flag them
+    full = pd.DataFrame({"ym": [y * 100 + m for y in range(df.ym.min() // 100, df.ym.max() // 100 + 1)
+                                for m in range(1, 13) if df.ym.min() <= y * 100 + m <= df.ym.max()]})
+    df = full.merge(df, on="ym", how="left")
+    df["interpolated"] = df.cpi.isna()
+    df["cpi"] = df.cpi.interpolate()
+    df.to_parquet(out, index=False)
+    _log(f"CPI airline fares: {len(df)} months, {df.ym.min()}–{df.ym.max()}; "
+         f"interpolated: {df[df.interpolated].ym.tolist()}")
+
+
+def refresh_latest() -> None:
+    """Drop the newest year of each BTS source so run_all downloads it again (BTS adds a month
+    of T-100 each month and revises recent months); the EAS reports are fetched again too.
+    Older years stay cached."""
+    from .config import T100_YEARS
+    y = max(T100_YEARS)
+    for pat in (f"t100/*{y}*", f"t100_intl/*{y}*", f"p12/*{y}*", f"p52/*{y}*", "eas/*.pdf"):
+        for f in RAW.glob(pat):
+            _log(f"refresh: dropping {f.relative_to(RAW)}")
+            f.unlink()
+    for f in [PROCESSED / "cpi_airfare.parquet", *PROCESSED.glob(f"t100_{y}.parquet"), *PROCESSED.glob(f"intl_{y}.parquet"),
+              PROCESSED / "p12.parquet", PROCESSED / "p52.parquet"]:
+        if f.exists():
+            f.unlink()
+
+
 def run_all(force: bool = False) -> None:
     PROCESSED.mkdir(parents=True, exist_ok=True)
     airports(force)
     t100(force)
     p12(force)
+    p52(force)
+    eas(force)
+    cpi_airfare(force)
     t100_intl(force)
     db1b(force)
     write_manifest()

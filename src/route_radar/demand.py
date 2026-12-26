@@ -19,6 +19,7 @@ import duckdb
 from scipy import sparse
 from sklearn.linear_model import PoissonRegressor
 
+from .db import DETERMINISTIC
 from .config import canon_sql, canon_src, BRANDS, DB1B_QUARTERS, DB1B_SAMPLE_FACTOR, PROCESSED
 
 
@@ -27,7 +28,7 @@ def _files(year: int) -> list[str]:
 
 
 def od_pairs(year: int) -> pd.DataFrame:
-    con = duckdb.connect()
+    con = duckdb.connect(config=DETERMINISTIC)
     brands = tuple(BRANDS)
     k = DB1B_SAMPLE_FACTOR
     od = con.execute(
@@ -48,7 +49,7 @@ def od_pairs(year: int) -> pd.DataFrame:
     by_brand = con.execute(
         f"""
         SELECT least(Origin, Dest) AS a, greatest(Origin, Dest) AS b, TkCarrier AS brand,
-               sum(pax) * {k} AS brand_od_pax
+               sum(pax) * {k} AS brand_od_pax, sum(fare_rev) * {k} AS brand_od_rev
         FROM {canon_src(str(_files(year)), 'Origin', 'Dest')}
         WHERE TkCarrier IN {brands}
         GROUP BY ALL
@@ -63,8 +64,12 @@ def od_pairs(year: int) -> pd.DataFrame:
 
 
 def leg_fares(year: int, leg_dist: pd.DataFrame) -> pd.DataFrame:
-    """Brand x leg: sampled passengers and prorated fare revenue (annual, scaled up)."""
-    con = duckdb.connect()
+    """Brand x leg: sampled passengers and prorated fare revenue (annual, scaled up).
+
+    beyond_rev: for connecting itineraries, the fare prorated to their OTHER legs, i.e.
+    revenue this flight feeds to the rest of the network (lost if the leg is cut and those
+    passengers do not rebook). conn_pax: passengers on the leg who connect."""
+    con = duckdb.connect(config=DETERMINISTIC)
     con.register("ld", leg_dist)  # columns a, b, dist
     brands = tuple(BRANDS)
     k = DB1B_SAMPLE_FACTOR
@@ -84,9 +89,12 @@ def leg_fares(year: int, leg_dist: pd.DataFrame) -> pd.DataFrame:
           SELECT l.*, coalesce(ld.dist, 500) AS dist FROM legs l LEFT JOIN ld USING (a, b)),
         itin AS (
           -- total distance of each itinerary market, to prorate its fare
-          SELECT *, sum(dist) OVER (PARTITION BY mid) AS tot FROM legs_d)
+          SELECT *, sum(dist) OVER (PARTITION BY mid) AS tot, count(*) OVER (PARTITION BY mid) AS nlegs
+          FROM legs_d)
         SELECT brand, a, b, sum(pax) * {k} AS leg_pax,
-               sum(fare_rev * dist / tot) * {k} AS leg_rev
+               sum(fare_rev * dist / tot) * {k} AS leg_rev,
+               sum(CASE WHEN nlegs > 1 THEN fare_rev * (1 - dist / tot) ELSE 0 END) * {k} AS beyond_rev,
+               sum(CASE WHEN nlegs > 1 THEN pax ELSE 0 END) * {k} AS conn_pax
         FROM itin GROUP BY ALL
         """
     ).df().sort_values(["brand", "a", "b"]).reset_index(drop=True)

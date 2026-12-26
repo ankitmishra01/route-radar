@@ -10,8 +10,9 @@ import json
 import numpy as np
 import pandas as pd
 
-from . import db, demand, economics, features, network
-from .config import MIN_WEEKLY_RT, BRANDS, HORIZON, LIVE_YEAR, PROCESSED, TEST_YEAR, TRAIN_YEARS, Window
+from . import costs, db, demand, economics, effects, features, network
+from .config import (BRANDS, FOLDS, HORIZON, LIVE_YEAR, MIN_WEEKLY_RT, PROCESSED, RECAPTURE_RESALE, TEST_YEAR,
+                     TRAIN_YEARS, Window)
 from .model import (EXIT_INTUITION, EXIT_PHRASES, LAUNCH_INTUITION, LAUNCH_PHRASES, RouteModel,
                     gbm_benchmark, metrics, precision_at_k, reasons)
 
@@ -39,6 +40,15 @@ def _pax_model(ex: pd.DataFrame) -> dict:
             "r2": float(1 - resid.var() / y.var())}
 
 
+def _calibration(score: pd.Series, label: pd.Series, bins: int = 10) -> list[dict]:
+    """Predicted vs observed rate by score decile (test set)."""
+    d = pd.DataFrame({"s": score.to_numpy(), "y": label.to_numpy()})
+    d["bin"] = pd.qcut(d.s.rank(method="first"), bins, labels=False)
+    g = d.groupby("bin").agg(pred=("s", "mean"), obs=("y", "mean"), n=("y", "size"), hits=("y", "sum"))
+    return [{"decile": int(i) + 1, "pred": float(r.pred), "obs": float(r.obs), "n": int(r.n), "hits": int(r.hits)}
+            for i, r in g.iterrows()]
+
+
 def _apply_pax_model(pm: dict, c: pd.DataFrame) -> np.ndarray:
     z = pm["intercept"] + sum(pm["coef"][f] * c[f].astype(float) for f in pm["features"])
     z = z + c.brand.map(pm["brand"]).fillna(0)
@@ -49,14 +59,17 @@ def build() -> None:
     airports = pd.read_parquet(PROCESSED / "airports.parquet")
     _log("monthly routes (T-100, regionals credited to brands)")
     monthly = network.monthly_routes()
-    years = sorted({y - k for y in TRAIN_YEARS + [TEST_YEAR, LIVE_YEAR] for k in (0, 1, 2)}
-                   | {y + HORIZON for y in TRAIN_YEARS + [TEST_YEAR]})
+    hours = network.monthly_hours()
+    labelled = sorted({y for tr, te in FOLDS for y in tr + [te]})  # every window with a known outcome
+    feat_years = labelled + [LIVE_YEAR]
+    years = sorted({y - k for y in feat_years for k in (0, 1, 2)} | {y + HORIZON for y in labelled})
     win = {y: network.window_routes(monthly, Window(y)) for y in years}
     leg_dist = monthly.groupby(["a", "b"]).dist.mean().rename("dist").reset_index()
 
     launch_rows, exit_rows, econ_rows, cal_rows, grav = [], [], [], [], {}
+    od_all, odb_all, curve_all = {}, {}, {}
     live_od = live_od_brand = live_apts = None
-    for y in TRAIN_YEARS + [TEST_YEAR, LIVE_YEAR]:
+    for y in feat_years:
         w = Window(y)
         _log(f"window {w.label}: demand, economics, candidates")
         od, od_brand = demand.od_pairs(y)
@@ -64,7 +77,13 @@ def build() -> None:
         grav[y] = od.attrs["gravity_coefs"]
         legs = demand.leg_fares(y, leg_dist)
         routes = win[y]
-        econ, cal = economics.route_economics(routes, legs, w)
+        hw = hours[(hours.ym >= w.ym_lo) & (hours.ym <= w.ym_hi)]
+        econ, cal = economics.route_economics(routes, legs, hw, w)
+        od_all[y], odb_all[y], curve_all[y] = od, od_brand, cal.attrs["curve"]
+        if y == LIVE_YEAR:
+            econ["subsidy"] = economics.eas_subsidy(econ)
+            econ["margin_after_subsidy"] = econ.margin + econ.subsidy
+            live_curve, live_types = cal.attrs["curve"], cal.attrs["n_types_fit"]
         econ["window"] = y
         cal["window"] = y
         econ_rows.append(econ)
@@ -99,7 +118,7 @@ def build() -> None:
     # certificate, shutdown) would turn every route into a fake "exit". Exclude them
     # from that window's labels, and from live recommendations.
     last_month = monthly.groupby("brand").ym.max()
-    for y in TRAIN_YEARS + [TEST_YEAR]:
+    for y in labelled:
         cutoff = Window(y + HORIZON).ym_hi - 2
         gone = last_month[last_month < cutoff].index.tolist()
         if gone:
@@ -112,7 +131,7 @@ def build() -> None:
     L = L[(L.window != LIVE_YEAR) | L.brand.isin(live_brands)]
     E = E[(E.window != LIVE_YEAR) | E.brand.isin(live_brands)]
 
-    # ---------- backtest: train on TRAIN_YEARS, test on TEST_YEAR ----------
+    # ---------- backtest: every fold; the headline fold (TEST_YEAR) feeds the site ----------
     bt = {}
     pak_rows = []
     scored_rows = []
@@ -120,40 +139,54 @@ def build() -> None:
         ("launch", L, features.LAUNCH_FEATURES, "log_od", 1),
         ("cut", E, features.EXIT_FEATURES, "lf", -1),
     ]:
-        tr = df[df.window.isin(TRAIN_YEARS)]
-        te = df[df.window == TEST_YEAR].copy()
-        m = RouteModel(feats).fit(tr, tr.label)
-        te["score"] = m.predict(te)
-        te["score_gbm"] = gbm_benchmark(tr, tr.label, te, feats)
-        te["score_base"] = base_sign * te[base_col].astype(float)
-        te["score_rand"] = np.random.default_rng(0).random(len(te))
-        bt[kind] = {
-            "train_windows": [Window(y).label for y in TRAIN_YEARS],
-            "test_window": Window(TEST_YEAR).label,
-            "outcome_window": Window(TEST_YEAR + HORIZON).label,
-            "n_train": int(len(tr)), "n_test": int(len(te)), "positives_test": int(te.label.sum()),
-            "model": metrics(te.label, te.score),
-            "gbm": metrics(te.label, te.score_gbm),
-            "baseline": metrics(te.label, te.score_base),
-            "baseline_name": "largest unserved market" if kind == "launch" else "lowest load factor",
-            "random": metrics(te.label, te.score_rand),
-        }
-        keep = ["brand", "a", "b", "dist", "score", "score_base", "label"]
-        top = te.sort_values("score", ascending=False).groupby("brand").head(50)[keep].copy()
-        top["kind"] = kind
-        top["rank"] = top.groupby("brand").score.rank(ascending=False, method="first").astype(int)
-        scored_rows.append(top)
-        for k in (10, 20):
-            for col, name in [("score", "model"), ("score_base", "baseline"), ("score_rand", "random")]:
-                p = precision_at_k(te, col, "label", k)
-                p["kind"], p["method"] = kind, name
-                pak_rows.append(p)
-        pk = pd.concat([x for x in pak_rows if x.kind.iloc[0] == kind])
-        for name in ("model", "baseline", "random"):
-            s = pk[(pk.method == name) & (pk.k == 20)]
-            bt[kind][f"p_at_20_{name}"] = float(s.hits.sum() / (20 * len(s))) if len(s) else None
-        _log(f"  backtest {kind}: AP model {bt[kind]['model']['ap']:.3f} vs baseline "
-             f"{bt[kind]['baseline']['ap']:.3f} vs random {bt[kind]['random']['ap']:.3f}")
+        folds = []
+        for train_years, test_year in FOLDS:
+            tr = df[df.window.isin(train_years)]
+            te = df[df.window == test_year].copy()
+            m = RouteModel(feats).fit(tr, tr.label)
+            te["score"] = m.predict(te)
+            te["score_gbm"] = gbm_benchmark(tr, tr.label, te, feats)
+            te["score_base"] = base_sign * te[base_col].astype(float)
+            te["score_rand"] = np.random.default_rng(0).random(len(te))
+            f = {
+                "train_windows": [Window(y).label for y in train_years],
+                "test_window": Window(test_year).label,
+                "outcome_window": Window(test_year + HORIZON).label,
+                "test_year": test_year,
+                "n_train": int(len(tr)), "n_test": int(len(te)), "positives_test": int(te.label.sum()),
+                "model": metrics(te.label, te.score),
+                "gbm": metrics(te.label, te.score_gbm),
+                "baseline": metrics(te.label, te.score_base),
+                "baseline_name": "largest unserved market" if kind == "launch" else "lowest load factor",
+                "random": metrics(te.label, te.score_rand),
+                "calibration": _calibration(te.score, te.label),
+            }
+            fold_pak = []
+            for k in (10, 20):
+                for col, name in [("score", "model"), ("score_base", "baseline"), ("score_rand", "random")]:
+                    p = precision_at_k(te, col, "label", k)
+                    p["kind"], p["method"], p["test_year"] = kind, name, test_year
+                    fold_pak.append(p)
+            pk = pd.concat(fold_pak)
+            for name in ("model", "baseline", "random"):
+                s20 = pk[(pk.method == name) & (pk.k == 20)]
+                f[f"p_at_20_{name}"] = float(s20.hits.sum() / (20 * len(s20))) if len(s20) else None
+            pak_rows += fold_pak
+            folds.append(f)
+            if test_year == TEST_YEAR:
+                keep = ["brand", "a", "b", "dist", "score", "score_base", "label"]
+                top = te.sort_values("score", ascending=False).groupby("brand").head(50)[keep].copy()
+                top["kind"] = kind
+                top["rank"] = top.groupby("brand").score.rank(ascending=False, method="first").astype(int)
+                scored_rows.append(top)
+            _log(f"  backtest {kind} test {test_year}: AP model {f['model']['ap']:.3f} vs baseline "
+                 f"{f['baseline']['ap']:.3f} vs random {f['random']['ap']:.3f}; P@20 {f['p_at_20_model']:.1%}")
+        head = next(f for f in folds if f["test_year"] == TEST_YEAR)
+        bt[kind] = {**head, "folds": folds,
+                    "mean_p_at_20": {n: float(np.mean([f[f"p_at_20_{n}"] for f in folds]))
+                                     for n in ("model", "baseline", "random")},
+                    "mean_ap": {n: float(np.mean([f[n]["ap"] for f in folds]))
+                                for n in ("model", "baseline", "random", "gbm")}}
     pak = pd.concat(pak_rows, ignore_index=True)
 
     # ---------- live: train on all labelled windows, score LIVE_YEAR ----------
@@ -163,53 +196,123 @@ def build() -> None:
         ("launch", L, features.LAUNCH_FEATURES, LAUNCH_PHRASES),
         ("cut", E, features.EXIT_FEATURES, EXIT_PHRASES),
     ]:
-        lab = df[df.window.isin(TRAIN_YEARS + [TEST_YEAR])]
+        lab = df[df.window.isin(labelled)]
         m = RouteModel(feats).fit(lab, lab.label)
         models[kind] = m
         cur = df[df.window == LIVE_YEAR].copy()
         cur["prob"] = m.predict(cur)
         live[kind] = (cur, m, phrases)
 
-    # size and price the launch candidates
-    E_live = E[E.window == LIVE_YEAR]
-    pm = _pax_model(E_live)
-    cal_live = cal[cal.window == LIVE_YEAR].set_index("brand")
-    econ_live = econ[econ.window == LIVE_YEAR]
-    curves = economics.fare_curve(
-        econ_live[["brand", "a", "b", "leg_pax", "leg_rev"]], econ_live[econ_live.regular])
-    med_lf = econ_live[econ_live.regular].groupby("brand").lf.median()
-    stage = econ_live.groupby("brand").apply(lambda g: g.asm.sum() / g.seats.sum())
-    sidx = economics.seasonal_index(monthly, Window(LIVE_YEAR))
+    # ---------- market effects measured from history (effects.py) ----------
+    eff = effects.measure(od_all, win, [(2021, 2023), (2022, 2024), (2024, 2026)])
+    _log("  market effects: " + "; ".join(f"{k} {v['effect']:+.3f} [{v['lo']:+.3f}, {v['hi']:+.3f}] n={v['n_treated']}"
+                                         for k, v in eff.items() if isinstance(v, dict)))
 
+    def window_params(y: int, E_w: pd.DataFrame) -> dict:
+        ew = econ[econ.window == y]
+        reg = win[y][win[y].regular]
+        return {
+            "pm": _pax_model(E_w),
+            "cal": cal[cal.window == y].set_index("brand"),
+            "curves": economics.fare_curve(ew[["brand", "a", "b", "leg_pax", "leg_rev"]], ew[ew.regular]),
+            "med_lf": ew[ew.regular].groupby("brand").lf.median(),
+            "gauge": reg.groupby("brand").apply(lambda g: g.seats.sum() / (2 * g.deps.sum())),
+            "airtime": costs.airtime_fit(None, monthly[(monthly.ym >= Window(y).ym_lo) & (monthly.ym <= Window(y).ym_hi)]),
+            "curve": curve_all[y],
+            "od_brand": odb_all[y],
+        }
+
+    def size(cur: pd.DataFrame, P: dict, demand_adj: bool, fare_adj: bool) -> pd.DataFrame:
+        """Passengers, schedule, fare, cost and margin of each candidate if its airline launched it.
+        Mirrored in site/js/util.js sizeRoute + routeCost."""
+        cur = cur.copy()
+        cur["n_comp"] = cur.n_comp_all  # for candidates every airline on the pair is a rival
+        x = cur.copy()
+        if demand_adj:  # O&D after the launch: measured growth from a first nonstop / one more airline
+            x["log_od"] = x.log_od + np.where(x.n_comp_all > 0, eff["entry_pax_any"]["effect"],
+                                              eff["stimulation"]["effect"])
+        cur["est_pax"] = _apply_pax_model(P["pm"], x)
+        # the airline's typical aircraft on a real schedule, never fewer than MIN_WEEKLY_RT a week
+        g_b = cur.brand.map(P["gauge"])
+        lf_b = cur.brand.map(P["med_lf"])
+        cur["est_weekly_rt"] = np.maximum(cur.est_pax / (2 * 52 * g_b * lf_b), MIN_WEEKLY_RT)
+        cur["est_seats"] = cur.est_weekly_rt * 52 * 2 * g_b
+        cur["est_lf"] = cur.est_pax / cur.est_seats
+        c_e = cur.brand.map(lambda b: P["curves"].get(b, (np.log(150), 0.3)))
+        curve_fare = np.exp([c + e * np.log(max(d, 50)) for (c, e), d in zip(c_e, cur.dist)])
+        cur["est_fare"] = curve_fare * cur.brand.map(P["cal"].k_rev).fillna(1)
+        if fare_adj:  # one more airline on an already served pair lowers fares (measured)
+            cur["est_fare"] *= np.where(cur.n_comp_all > 0, np.exp(eff["entry_fares_any"]["effect"]), 1.0)
+        prof = {k: cur.brand.map(P["cal"][k]).to_numpy() for k in ("brand_factor", "ind_seat", "ind_pax", "ind_asm")}
+        nc = costs.new_route_cost(prof, P["curve"], P["airtime"], cur.dist.to_numpy(), g_b.to_numpy(),
+                                  cur.est_seats.to_numpy(), cur.est_pax.to_numpy())
+        cur["est_cost"] = nc["cost"]
+        cur["est_seat_cost_per_seat"] = nc["seat_cost_per_seat"]  # flying the seat, full or empty
+        cur["est_pax_cost"] = nc["pax_cost_per_pax"]  # service + sales per passenger carried
+        cur["est_air_hours"] = nc["air_hours_per_dep"] * cur.est_seats / g_b
+        cur["est_cost_per_seat"] = cur.est_cost / cur.est_seats
+        cur["est_revenue"] = cur.est_pax * cur.est_fare
+        cur["est_margin"] = cur.est_revenue - cur.est_cost
+        cur["est_margin_pct"] = cur.est_margin / cur.est_revenue
+        cur["breakeven_lf"] = cur.est_seat_cost_per_seat / (cur.est_fare - cur.est_pax_cost)
+        cur["breakeven_fare"] = cur.est_seat_cost_per_seat / lf_b + cur.est_pax_cost
+        cur["est_daily_rt"] = cur.est_weekly_rt / 7
+        cur["margin_per_hour"] = cur.est_margin / cur.est_air_hours
+        # network effect: what the airline already earns from these travellers on connections
+        ob = P["od_brand"][["brand", "a", "b", "brand_od_rev"]]
+        cur = cur.drop(columns=["brand_od_rev"], errors="ignore").merge(ob, on=["brand", "a", "b"], how="left")
+        cur["cannibalized_rev"] = cur.brand_od_rev.fillna(0) * cur.brand.map(P["cal"].k_rev).fillna(1)
+        cur["net_margin"] = cur.est_margin - (1 - RECAPTURE_RESALE) * cur.cannibalized_rev
+        return cur
+
+    # ---------- backtest of the money estimates (item: are $ figures right?) ----------
+    P_test = window_params(TEST_YEAR, E[E.window == TEST_YEAR])
+    launched = L[(L.window == TEST_YEAR) & (L.label == 1)]
+    actual = econ[(econ.window == TEST_YEAR + HORIZON) & econ.regular][["brand", "a", "b", "pax", "margin", "fare"]]
+    sizing_bt = {}
+    for name, da, fa in [("plain", False, False), ("demand_adj", True, False), ("demand_fare_adj", True, True)]:
+        z = size(launched, P_test, da, fa).merge(actual, on=["brand", "a", "b"], suffixes=("", "_act"))
+        err = np.log(z.pax / z.est_pax)
+        sizing_bt[name] = {
+            "n": int(len(z)), "median_log_err": float(err.median()), "mdape_pax": float((z.est_pax / z.pax - 1).abs().median()),
+            "within_1_5x": float((err.abs() <= np.log(1.5)).mean()),
+            "fare_median_ratio": float((z.est_fare / z.fare).median()),
+            "margin_sign_hit": float(((z.est_margin > 0) == (z.margin > 0)).mean()),
+            "profitable_when_predicted": float((z.margin[z.est_margin > 0] > 0).mean()) if (z.est_margin > 0).any() else None,
+            "profitable_when_not_predicted": float((z.margin[z.est_margin <= 0] > 0).mean()) if (z.est_margin <= 0).any() else None,
+            "pax_err_quantiles": [float(q) for q in err.quantile(np.linspace(0.05, 0.95, 19))],
+        }
+        _log(f"  sizing backtest {name}: n={len(z)}, median log error {err.median():+.2f}, "
+             f"within 1.5x {sizing_bt[name]['within_1_5x']:.0%}, margin sign right {sizing_bt[name]['margin_sign_hit']:.0%}")
+    # adopt the variant whose passenger estimates are least biased on routes that really launched
+    # least-biased passenger estimates; among variants within 0.02 of the best, the one that
+    # gets the most profit/loss calls right
+    bmin = min(abs(v["median_log_err"]) for v in sizing_bt.values())
+    near = [k for k, v in sizing_bt.items() if abs(v["median_log_err"]) <= bmin + 0.02]
+    best_var = max(near, key=lambda k: (sizing_bt[k]["margin_sign_hit"], k))
+    sizing_bt["chosen"] = best_var
+    da, fa = {"plain": (False, False), "demand_adj": (True, False), "demand_fare_adj": (True, True)}[best_var]
+    _log(f"  sizing variant used live: {best_var}")
+
+    E_live = E[E.window == LIVE_YEAR]
+    P_live = window_params(LIVE_YEAR, E_live)
+    pm, cal_live, curves, med_lf = P_live["pm"], P_live["cal"], P_live["curves"], P_live["med_lf"]
+    reg_gauge = P_live["gauge"]
+    airtime = P_live["airtime"]
+    econ_live = econ[econ.window == LIVE_YEAR]
+    sidx = economics.seasonal_index(monthly, Window(LIVE_YEAR))
     cur, m, phrases = live["launch"]
-    # n_comp is defined for flown routes as rivals excluding self; for candidates all brands are rivals
-    cur["n_comp"] = cur.n_comp_all
-    cur["est_pax"] = _apply_pax_model(pm, cur)
-    # A route is flown on a real schedule with the airline's typical aircraft: the
-    # schedule demand fills at the airline's usual load factor, but never fewer than
-    # MIN_WEEKLY_RT round trips a week (thin markets pay for the empty seats).
-    reg_gauge = gauge = (win[LIVE_YEAR][win[LIVE_YEAR].regular].groupby("brand")
-                         .apply(lambda g: g.seats.sum() / (2 * g.deps.sum())))
-    g_b = cur.brand.map(gauge)
-    lf_b = cur.brand.map(med_lf)
-    cur["est_weekly_rt"] = np.maximum(cur.est_pax / (2 * 52 * g_b * lf_b), MIN_WEEKLY_RT)
-    cur["est_seats"] = cur.est_weekly_rt * 52 * 2 * g_b
-    cur["est_lf"] = cur.est_pax / cur.est_seats
-    c_e = cur.brand.map(lambda b: curves.get(b, (np.log(150), 0.3)))
-    curve_fare = np.exp([c + e * np.log(max(d, 50)) for (c, e), d in zip(c_e, cur.dist)])
-    cur["est_fare"] = curve_fare * cur.brand.map(cal_live.k_rev).fillna(1)
-    cur["est_cost_per_seat"] = (cur.dist * cur.brand.map(cal_live.k_cost)
-                                * (cur.dist / cur.brand.map(stage)) ** economics.STAGE_ELASTICITY)
-    cur["est_revenue"] = cur.est_pax * cur.est_fare
-    cur["est_cost"] = cur.est_seats * cur.est_cost_per_seat
-    cur["est_margin"] = cur.est_revenue - cur.est_cost
-    cur["est_margin_pct"] = cur.est_margin / cur.est_revenue
-    cur["breakeven_lf"] = cur.est_cost_per_seat / cur.est_fare
-    cur["breakeven_fare"] = cur.est_cost_per_seat / lf_b
-    cur["est_daily_rt"] = cur.est_weekly_rt / 7
+    cur = size(cur, P_live, da, fa)
+    # chance of making money: re-run the margin over the backtest's spread of passenger errors
+    qs = np.array(sizing_bt[best_var]["pax_err_quantiles"])
+    mult = np.exp(qs - np.median(qs))  # spread around the (debiased) estimate
+    seat_cost = cur.est_seat_cost_per_seat * cur.est_seats
+    sims = np.minimum(np.outer(cur.est_pax, mult), cur.est_seats.to_numpy()[:, None])
+    sim_margin = sims * (cur.est_fare - cur.est_pax_cost).to_numpy()[:, None] - seat_cost.to_numpy()[:, None]
+    cur["p_profit"] = (sim_margin > 0).mean(axis=1)
     # Publish the most likely launches among routes estimated to make money: the
     # backtest scores the raw likelihood ranking, the list adds the profit screen.
-    top_launch = (cur[cur.est_margin > 0].sort_values("prob", ascending=False)
+    top_launch = (cur[cur.net_margin > 0].sort_values("prob", ascending=False)
                   .groupby("brand").head(25).copy())
     top_launch["reasons"] = [json.dumps(r) for r in reasons(m, top_launch, phrases, intuition=LAUNCH_INTUITION)]
     seas = [economics.season_advice_new(a, b, sidx) for a, b in zip(top_launch.a, top_launch.b)]
@@ -232,6 +335,28 @@ def build() -> None:
     trims["trim_months"] = [a["trim_months"] for a in adv]
     trims["flown_months"] = [a.get("flown_months", "") for a in adv]
 
+    # one action per flown route
+    cut_prob = cur_e.set_index(["brand", "a", "b"]).prob
+    econ_act = econ_live[econ_live.regular & econ_live.brand.isin(live_brands)]  # regular routes of live airlines
+    actions = economics.route_action(econ_act, cut_prob, med_lf)
+    # robustness: a Cut must survive every other way of splitting overheads
+    votes = pd.Series(0, index=actions.index)
+    for mode in ("dep", "pax", "asm"):
+        alt = economics.route_action(economics.reallocate(econ_live, cal_live.reset_index(), mode), cut_prob, med_lf)
+        alt = actions[["brand", "a", "b"]].merge(alt, on=["brand", "a", "b"], how="left")
+        votes += (alt.action.to_numpy() == "Cut").astype(int)
+    actions["cut_votes"] = votes + (actions.action == "Cut").astype(int)  # of 4 allocations
+    fragile = (actions.action == "Cut") & (actions.cut_votes < 4)
+    _log(f"  cuts robust to overhead allocation: {int(((actions.action == 'Cut') & ~fragile).sum())} "
+         f"of {int((actions.action == 'Cut').sum())}; the rest become Watch")
+    actions.loc[fragile, "action"] = "Watch"
+    actions = actions.merge(econ_act[["brand", "a", "b", "pax", "lf", "revenue", "cost", "margin", "subsidy",
+                                       "beyond_rev", "conn_share", "dist", "margin_per_hour"]], on=["brand", "a", "b"])
+    actions = actions.sort_values(["brand", "action", "margin"]).reset_index(drop=True)
+    ct = actions.pivot_table(index="brand", columns="action", values="a", aggfunc="count", fill_value=0)
+    _log("  route actions per airline:\n" + ct.to_string())
+    eas = pd.read_parquet(PROCESSED / "eas.parquet")
+
     # brand profiles for the in-browser Route Checker
     growth = (win[LIVE_YEAR].groupby("brand").deps.sum() / win[LIVE_YEAR - 1].groupby("brand").deps.sum() - 1)
     reg_live = win[LIVE_YEAR][win[LIVE_YEAR].regular]
@@ -244,8 +369,9 @@ def build() -> None:
         brand_profile[b] = {
             "name": BRANDS[b], "routes": int(len(g)), "max_dist": float(g.dist.max()),
             "growth": float(np.clip(growth.get(b, 0), -0.5, 1.0)), "med_lf": float(med_lf.get(b, 0.8)),
-            "stage": float(stage.get(b)), "k_rev": float(cal_live.loc[b, "k_rev"]),
-            "k_cost": float(cal_live.loc[b, "k_cost"]), "casm": float(cal_live.loc[b, "casm"]),
+            "k_rev": float(cal_live.loc[b, "k_rev"]), "casm": float(cal_live.loc[b, "casm"]),
+            "brand_factor": float(cal_live.loc[b, "brand_factor"]), "ind_seat": float(cal_live.loc[b, "ind_seat"]),
+            "ind_pax": float(cal_live.loc[b, "ind_pax"]), "ind_asm": float(cal_live.loc[b, "ind_asm"]),
             "fare_c": float(c), "fare_e": float(e), "gauge": float(reg_gauge.get(b)),
         }
     prev_served = pd.concat([win[LIVE_YEAR - 1][win[LIVE_YEAR - 1].regular],
@@ -260,7 +386,13 @@ def build() -> None:
     meta = {
         "brand_profile": brand_profile,
         "thresholds": thresholds,
-        "stage_elasticity": economics.STAGE_ELASTICITY,
+        "cost_curve": {"a": live_curve[0], "b": live_curve[1], "n_types": live_types,
+                       "note": "direct cost per airborne hour = exp(a + b*ln(seats per departure)), Form 41 P-5.2"},
+        "airtime": {"c": airtime[0], "k": airtime[1], "note": "airborne hours per departure = c + k*miles"},
+        "effects": eff,
+        "sizing_backtest": sizing_bt,
+        "recapture_resale": RECAPTURE_RESALE,
+        "folds": [{"train": [Window(y).label for y in tr], "test": Window(te).label} for tr, te in FOLDS],
         "windows": {"train": [Window(y).label for y in TRAIN_YEARS], "test": Window(TEST_YEAR).label,
                     "live": Window(LIVE_YEAR).label, "horizon_years": HORIZON},
         "gravity": {str(k): {kk: float(vv) for kk, vv in v.items()} for k, v in grav.items()},
@@ -281,6 +413,8 @@ def build() -> None:
         launch_recs=top_launch,
         cut_recs=top_cut,
         seasonal_trims=trims,
+        route_actions=actions,
+        eas_contracts=eas,
         seasonal_index=sidx.reset_index().rename(columns={i: f"m{i:02d}" for i in range(1, 13)}),
         precision_at_k=pak,
         backtest_top=pd.concat(scored_rows, ignore_index=True),

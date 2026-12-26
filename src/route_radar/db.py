@@ -27,8 +27,17 @@ DICTIONARY = {
     "route_economics": "Brand x route x 12-month window: traffic, load factor, estimated all-in fare, revenue, "
                        "cost, margin and margin_pct, plus monthly pax/seats/lf/margin (suffix _m01.._m12). "
                        "window_year = year the window ends (Oct year-1 .. Sep year). Estimates calibrated to Form 41.",
-    "calibration": "Per brand and window: revenue calibration factor (k_rev), cost per seat-mile (casm), "
-                   "reported domestic revenue and expenses used, and the P&L quarters.",
+    "calibration": "Per brand and window: revenue calibration factor (k_rev), resulting cost per seat-mile "
+                   "(casm), reported domestic revenue, public-service revenue and expenses, the P&L quarters, and "
+                   "the cost model's parameters: direct flying cost (Form 41 P-5.2 rates x airborne hours), "
+                   "overhead per seat flown (ind_seat: landing fees and ground handling scale with aircraft size), per passenger (ind_pax) and per seat-mile (ind_asm), "
+                   "brand_factor (direct cost vs the industry size curve), share of hours costed at the "
+                   "carrier's own, the type's industry or the curve rate.",
+    "route_actions": "Live window, one row per brand x flown route: action (EAS, Cut, Reprice, Trim, Watch, "
+                     "Keep; rules in economics.route_action), months flown and losing, break-even load factor, "
+                     "cut score, subsidy, beyond_rev (connecting fare revenue the leg feeds to other legs).",
+    "eas_contracts": "DOT Essential Air Service subsidized contracts (Nov 2026 reports, AK and Lower 48/HI/PR): "
+                     "community, airport code, carrier, hubs, annual subsidy, contract dates.",
     "launch_candidates": "Every unserved pair a brand could plausibly launch, with model features and (for "
                          "historical windows) label = 1 if the brand flew it regularly two years later.",
     "flown_routes": "Every regular route per brand and window with model features; label = 1 if it was gone "
@@ -51,6 +60,11 @@ DICTIONARY = {
     "meta": "JSON: windows, gravity-model coefficients, passenger-sizing model, logistic model coefficients "
             "(these power the in-browser Route Checker) and backtest metrics.",
 }
+
+
+# One thread: parallel aggregation adds floating-point numbers in a different order on each
+# run, so sums differ in the last bit and rounded outputs can change between identical builds.
+DETERMINISTIC = {"threads": 1}
 
 
 def write(meta: dict, **tables: pd.DataFrame) -> Path:
@@ -79,7 +93,7 @@ def write(meta: dict, **tables: pd.DataFrame) -> Path:
 
 
 def connect(read_only: bool = True) -> duckdb.DuckDBPyConnection:
-    return duckdb.connect(str(DB_PATH), read_only=read_only)
+    return duckdb.connect(str(DB_PATH), read_only=read_only, config=DETERMINISTIC)
 
 
 def meta() -> dict:

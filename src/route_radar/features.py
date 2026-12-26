@@ -65,6 +65,9 @@ def launch_candidates(
     c = pd.concat(frames, ignore_index=True)
     c = c.merge(served, on=["brand", "a", "b"], how="left")
     c = c[c.served.isna()].drop(columns="served")
+    # perimeter rules: these launches are not the airline's choice (see config.PERIMETER)
+    from .config import breaks_perimeter
+    c = c[~np.array([breaks_perimeter(a, b, d) for a, b, d in zip(c.a, c.b, c.dist)], dtype=bool)]
     return _common_features(c, routes, apts_by_brand, od, od_brand, comp, growth, prev_reg)
 
 

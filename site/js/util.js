@@ -41,6 +41,8 @@ export function monthRanges(months) {
   }).join(", ");
 }
 
+/** Possessive of a name: "Delta's", "American Airlines'". */
+export const poss = (n) => (n.endsWith("s") ? `${n}'` : `${n}'s`);
 export const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
 // ---------- tooltip ----------
@@ -82,6 +84,19 @@ export const LAUNCH_PHRASES = {
 };
 
 /** Feature vector for brand b on pair p (mirrors features._common_features). */
+// the airline's own O&D ticket revenue on the pair (10% sample scaled), for cannibalization
+export function brandOdRev(D, b, A, B) {
+  return ((D.pairs.brand_od[pairKey(A, B)] || {})[b] || [0, 0])[1];
+}
+/** LGA (1,500 mi, Denver excepted) and DCA (1,250 mi) perimeter rules: returns the rule broken, or null. */
+export function perimeterBreak(D, A, B, dist) {
+  for (const [apt, other] of [[A, B], [B, A]]) {
+    const r = D.meta.perimeter?.[apt];
+    if (r && dist > r[0] && !r[1].includes(other))
+      return `${apt} has a ${r[0].toLocaleString()}-mile federal perimeter rule${r[1].length ? ` (${r[1].join(", ")} excepted)` : ""}`;
+  }
+  return null;
+}
 export function launchFeatures(D, b, A, B, dist) {
   const key = pairKey(A, B);
   const p = D.pairIndex.get(key) || {};
@@ -89,7 +104,8 @@ export function launchFeatures(D, b, A, B, dist) {
   const apts = D.pairs.brand_apts[b] || {};
   const da = apts[A] || 0, db = apts[B] || 0;
   const od = p.od || 0;
-  const bod = (D.pairs.brand_od[key] || {})[b] || 0;
+  const bodv = (D.pairs.brand_od[key] || {})[b] || [0, 0];
+  const bod = bodv[0];
   const rawFare = p.fare || Math.exp(prof.fare_c + prof.fare_e * Math.log(Math.max(dist, 50)));
   return {
     log_od: Math.log1p(od),
@@ -129,27 +145,73 @@ export function scoreLaunch(D, b, f) {
 }
 
 /** Passengers, seats, revenue, cost and margin for brand b flying the pair. */
-export function sizeRoute(D, b, f, dist) {
+// Annual cost of flying a route. Mirrors costs.new_route_cost in the pipeline:
+// direct flying cost (airborne hours x cost per hour for the aircraft size, from Form 41
+// P-5.2, times the airline's own factor) + overhead per departure and per seat-mile
+// (paid full or empty) + overhead per passenger carried.
+export function routeCost(D, prof, dist, seatsPerDep, seatsYear, paxYear) {
+  const cc = D.meta.cost_curve, at = D.meta.airtime;
+  const hrs = at.c + at.k * dist;
+  const depsOw = seatsYear / seatsPerDep;
+  const cph = Math.exp(cc.a + cc.b * Math.log(Math.max(seatsPerDep, 5)));
+  const seatCost = depsOw * hrs * cph * prof.brand_factor + seatsYear * prof.ind_seat + seatsYear * dist * prof.ind_asm;
+  const paxCost = paxYear * prof.ind_pax;
+  return { cost: seatCost + paxCost, seatCps: seatCost / seatsYear, paxCost: prof.ind_pax, hrs };
+}
+
+// Break-even share of seats for a flown route: seat-driven cost per seat over the fare net of
+// per-passenger cost. cps = total cost / seats, lf = load factor, paxCost = brand ind_pax.
+// Mirrors economics.route_action.
+export function breakEvenLf(cps, fare, lf, paxCost) {
+  return (cps - paxCost * lf) / (fare - paxCost);
+}
+
+// Size and price a new route for one airline. opts (what-if): fare, weekly, seatsPerDep,
+// elasticity. Passengers respond to a fare change with the price elasticity and are capped
+// at the seats flown.
+export function sizeRoute(D, b, f, dist, opts = {}) {
   const pm = D.meta.pax_model;
   const prof = D.meta.brand_profile[b];
+  const eff = D.meta.effects, variant = D.meta.sizing_backtest?.chosen || "plain";
+  const served = (f.n_comp_all || 0) > 0;
+  // Mirrors pipeline.py size(): travel after the launch grows by the measured effect of a
+  // first nonstop (or of one more airline), and one more airline lowers fares (measured).
+  const demandAdj = variant !== "plain" && eff ? (served ? eff.entry_pax_any.effect : eff.stimulation.effect) : 0;
+  const fareAdj = variant === "demand_fare_adj" && eff && served ? Math.exp(eff.entry_fares_any.effect) : 1;
   let z = pm.intercept + (pm.brand[b] || 0);
-  for (const k of pm.features) z += pm.coef[k] * f[k];
-  const pax = Math.exp(z);
+  for (const k of pm.features) z += pm.coef[k] * (k === "log_od" ? f[k] + demandAdj : f[k]);
+  const basePax = Math.exp(z);
+  const baseFare = Math.exp(prof.fare_c + prof.fare_e * Math.log(Math.max(dist, 50))) * prof.k_rev * fareAdj;
+  const fare = opts.fare ?? baseFare;
+  const elasticity = opts.elasticity ?? -1.2;
+  let pax = basePax * Math.pow(fare / baseFare, elasticity);
   // Mirrors pipeline.py: the airline's typical aircraft on a real schedule, never fewer
   // than MIN_WEEKLY_RT round trips a week, so thin markets pay for their empty seats.
-  const gauge = prof.gauge;
-  const weekly = Math.max(pax / (2 * 52 * gauge * prof.med_lf), D.meta.min_weekly_rt);
+  const gauge = opts.seatsPerDep ?? prof.gauge;
+  const weekly = opts.weekly ?? Math.max(pax / (2 * 52 * gauge * prof.med_lf), D.meta.min_weekly_rt);
   const seats = weekly * 52 * 2 * gauge;
-  const fare = Math.exp(prof.fare_c + prof.fare_e * Math.log(Math.max(dist, 50))) * prof.k_rev;
-  const cps = dist * prof.k_cost * Math.pow(dist / prof.stage, D.meta.stage_elasticity);
+  pax = Math.min(pax, seats);
+  const c = routeCost(D, prof, dist, gauge, seats, pax);
   const rev = pax * fare;
-  const cost = seats * cps;
+  // the airline's own connecting tickets on this pair move onto the new flight; half of the
+  // freed seats are assumed resold (config RECAPTURE_RESALE)
+  const cann = (opts.brandOdRev || 0) * prof.k_rev;
+  const netMargin = rev - c.cost - (1 - (D.meta.recapture_resale ?? 0.5)) * cann;
+  // chance of making money over the backtest's spread of passenger errors
+  const qs = D.meta.sizing_backtest?.[variant]?.pax_err_quantiles;
+  let pProfit = null;
+  if (qs) {
+    const med = qs[Math.floor(qs.length / 2)];
+    const seatCost = c.seatCps * seats;
+    pProfit = qs.filter((q) => Math.min(pax * Math.exp(q - med), seats) * (fare - c.paxCost) - seatCost > 0).length / qs.length;
+  }
   return {
-    pax, seats, fare, rev, cost, margin: rev - cost, mpct: (rev - cost) / rev,
-    weekly, gauge, lf: pax / seats, cps,
-    beLf: cps / fare,                 // share of seats that must sell at this fare
-    beFare: cps / prof.med_lf,        // fare needed at the airline's usual load factor
-    bePax: (seats * cps) / fare,      // passengers a year needed on this schedule
+    cann, netMargin, pProfit, mph: (rev - c.cost) / (c.hrs * seats / gauge), demandAdj, fareAdj,
+    pax, seats, fare, baseFare, basePax, rev, cost: c.cost, margin: rev - c.cost, mpct: (rev - c.cost) / rev,
+    weekly, gauge, lf: pax / seats, cps: c.cost / seats, seatCps: c.seatCps, paxCost: c.paxCost, hrs: c.hrs,
+    beLf: c.seatCps / (fare - c.paxCost),            // share of seats that must sell at this fare
+    beFare: c.seatCps / prof.med_lf + c.paxCost,     // fare needed at the airline's usual load factor
+    bePax: c.seatCps * seats / (fare - c.paxCost),   // passengers a year needed on this schedule
   };
 }
 
