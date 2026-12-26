@@ -141,13 +141,12 @@ function initBacktest(D) {
     ];
     const max = Math.max(...rows.map((r) => r[1] || 0), 0.05);
     const m = pk[kind]?.model, b = pk[kind]?.baseline, rd = pk[kind]?.random;
-    const times = (x, y) => (y > 0 ? `${x / y >= 10 ? Math.round(x / y) : (x / y).toFixed(1).replace(/\.0$/, "")} times` : "far more");
+    const times = (x, y) => (y > 0 ? `${x / y >= 10 ? Math.round(x / y) : (x / y).toFixed(1).replace(/\.0$/, "")}×` : "far above");
     const g = bt[kind];
     return `<div class="bt-chart"><h3>${esc(title)}</h3><p>${esc(desc)}</p>
-      ${rows.map(([lab, v, cls]) => `<div class="bt-row ${cls}"><span class="lab">${esc(lab)}</span>
-        <span class="track"><span class="fill" style="display:block;width:${(100 * (v || 0)) / max}%"></span></span>
-        <span class="val">${fmtPct(v)}</span></div>`).join("")}
-      <p>So a Route Radar pick was ${times(m, b)} as likely to happen as a rule-of-thumb pick, and ${times(m, rd)} as likely as a random one.</p>
+      <div class="bt-headline"><span class="big">${fmtPct(m)}</span><span>came true, <b>${times(m, b)}</b> the rule of thumb and <b>${times(m, rd)}</b> a random pick</span></div>
+      ${rows.map(([lab, v, cls]) => `<div class="bt-row ${cls}"><span class="lab">${esc(lab)}</span><span class="val">${fmtPct(v)}</span>
+        <span class="track"><span class="fill" style="width:${(100 * (v || 0)) / max}%"></span></span></div>`).join("")}
       <details><summary class="small">More detail for data scientists</summary><p class="small">Ranking quality across all ${fmtInt(g.n_test)} candidates, not just the top 20: average precision ${g.model.ap.toFixed(3)} for Route Radar, ${g.baseline.ap.toFixed(3)} for the rule of thumb and ${g.random.ap.toFixed(3)} at random. ${g.gbm.ap > g.model.ap
         ? `A gradient-boosted tree model scored slightly higher (${g.gbm.ap.toFixed(3)}). Route Radar keeps its logistic regression because every pick can be explained and the same model runs in your browser.`
         : `A gradient-boosted tree model scored ${g.gbm.ap.toFixed(3)}, no better, so the simpler model that can explain each pick was kept.`}</p></details></div>`;
@@ -158,11 +157,11 @@ function initBacktest(D) {
 
   const folds = (k) => bt[k].folds || [];
   if (folds("launch").length > 1) {
-    const row = (k, f) => `<tr><td>${k === "launch" ? "New routes" : "Cuts"}</td><td>${esc(f.test_window.split("– ")[1])}</td><td>${esc(f.outcome_window)}</td><td class="n"><b>${fmtPct(f.p_at_20_model)}</b></td><td class="n">${fmtPct(f.p_at_20_baseline)}</td><td class="n">${fmtPct(f.p_at_20_random)}</td><td class="n">${f.model.auc.toFixed(2)}</td></tr>`;
+    const row = (k, f, i) => `<tr${i === 0 ? ' class="grp"' : ""}><td>${i === 0 ? (k === "launch" ? "New routes" : "Cuts") : ""}</td><td>${esc(f.test_window.split("– ")[1])}</td><td>${esc(f.outcome_window)}</td><td class="n model-col">${fmtPct(f.p_at_20_model)}</td><td class="n">${fmtPct(f.p_at_20_baseline)}</td><td class="n">${fmtPct(f.p_at_20_random)}</td><td class="n">${f.model.auc.toFixed(2)}</td></tr>`;
     document.getElementById("bt-folds").innerHTML = `<h3>Did it work in other years too?</h3>
       <p class="small">We ran the same test from two starting points. It beat the rule of thumb both times. The earlier one (${esc(folds("launch")[0].test_window.split("– ")[1])}) fell in the COVID recovery, when airlines were rebuilding their networks, so it was harder to call. The last column scores the whole ranking, not just the top 20: 0.5 is a coin toss, 1.0 is perfect.</p>
-      <table class="carrier-table"><thead><tr><th>Picks</th><th>Model's data ends</th><th>Checked against</th><th class="n">Top 20 that happened</th><th class="n">Rule of thumb</th><th class="n">Random</th><th class="n">Ranking score (AUC)</th></tr></thead>
-      <tbody>${["launch", "cut"].flatMap((k) => folds(k).map((f) => row(k, f))).join("")}</tbody></table>`;
+      <table class="carrier-table"><thead><tr><th>Picks</th><th>Model's data ends</th><th>Checked against</th><th class="n model-col">Route Radar top 20</th><th class="n">Rule of thumb</th><th class="n">Random</th><th class="n">Ranking score (AUC)</th></tr></thead>
+      <tbody>${["launch", "cut"].flatMap((k) => folds(k).map((f, i) => row(k, f, i))).join("")}</tbody></table>`;
   }
   drawCalibration(bt);
 
@@ -172,9 +171,10 @@ function initBacktest(D) {
       const n = hits.filter((x) => x.hit).length;
       return { name: f.summary.name, n, hits };
     }).sort((a, b) => b.n - a.n).slice(0, 6);
-    document.getElementById("bt-hits").innerHTML = `<div style="grid-column:1/-1"><h3>The actual picks: each airline's top 10 new routes as of ${esc(asOf)}</h3><p class="small">✓ = the airline was flying it regularly by ${esc(bt.launch.outcome_window)}. "Not yet" is not always wrong: some may still launch.</p></div>` +
-      blocks.map((b) => `<div><h3>${esc(b.name)}: ${b.n} of 10</h3><ol>${b.hits.map((h) =>
-        `<li>${esc(h.a)}–${esc(h.b)} ${h.hit ? '<span class="hitmark">✓ launched</span>' : '<span class="missmark">not yet</span>'}</li>`).join("")}</ol></div>`).join("");
+    document.getElementById("bt-hits").innerHTML = `<h3>The actual picks: each airline's top 10 new routes as of ${esc(asOf)}</h3>
+      <p class="small"><span class="pick hit">Green</span> = flying it regularly by ${esc(bt.launch.outcome_window)}. <span class="pick">Grey</span> = not yet, which is not always wrong: some may still launch.</p>
+      <div class="hit-rows">${blocks.map((b) => `<div class="hit-row"><div class="hit-name"><b>${esc(b.name)}</b><span>${b.n} of 10</span></div>
+        <div class="hit-picks">${b.hits.map((h) => `<span class="pick${h.hit ? " hit" : ""}" title="${h.hit ? "Launched" : "Not yet"}">${esc(h.a)}–${esc(h.b)}</span>`).join("")}</div></div>`).join("")}</div>`;
   });
 }
 
@@ -184,11 +184,13 @@ function drawCalibration(bt) {
   if (!host || !bt.launch.calibration) return;
   host.innerHTML = `<h3>Can its scores be read as odds?</h3>
     <p class="small">We sorted every candidate route into ten equal groups by score. Each dot is one group: across, the model's average score; up, how often the launch or cut really happened. Dots near the dashed line mean a score of 10% really did come true about 1 time in 10.</p>
-    <div class="calib"><div id="calib-launch"></div><div id="calib-cut"></div></div><p class="small" id="calib-read"></p>`;
+    <p class="calib-read" id="calib-read"></p>
+    <div class="calib"><div id="calib-launch"></div><div id="calib-cut"></div></div>`;
   const ratio = (k) => d3.sum(bt[k].calibration, (r) => r.obs * r.n) / d3.sum(bt[k].calibration, (r) => r.pred * r.n);
   const read = (k, name) => { const q = ratio(k); return q > 1.25 ? `${name} happened about ${q.toFixed(1)} times as often as the scores said, so read those scores as a ranking (higher is likelier), not as exact odds`
     : q < 0.8 ? `${name} happened less often than the scores said (about ${fmtPct(q, 0)} as often), so treat those scores as a ranking` : `scores for ${name} sit close to the line and can be read as odds`; };
-  document.getElementById("calib-read").textContent = `In short: ${read("launch", "launches")}; ${read("cut", "cuts")}.`;
+  const said = `${read("launch", "launches")}; ${read("cut", "cuts")}.`;
+  document.getElementById("calib-read").textContent = said[0].toUpperCase() + said.slice(1);
   for (const [kind, color, title] of [["launch", "var(--launch)", "Launch picks"], ["cut", "var(--cut)", "Cut picks"]]) {
     const rows = bt[kind].calibration;
     const W = 340, H = 260, m = { t: 26, r: 12, b: 40, l: 46 };
@@ -234,7 +236,7 @@ function initMethod(D) {
   document.getElementById("method-body").innerHTML = `
   <p>Route Radar works in three steps. It works out what every US route earns and costs today. It learns from past years which routes airlines tend to start and which they drop. Then it applies both to every route an airline could fly. Everything comes from public US Department of Transportation data.</p>
 
-  <h3>1. What every route earns and costs</h3>
+  <h3 id="m-money">1. What every route earns and costs</h3>
   <p><b>Money in.</b> Passengers on the route times the average fare they paid. Travellers who connect pay one ticket for several flights, so their fare is split across the flights by distance.</p>
   <p><b>Money out.</b> Two parts:</p>
   <ul>
@@ -246,7 +248,7 @@ function initMethod(D) {
   <p class="small">Small gaps are occasional and charter flights outside the regular-route list. Margins are before government subsidies.</p>
   <p><b>Connecting revenue.</b> A small route can lose money on its own yet feed passengers who then pay for the airline's long flights. Route Radar shows that revenue for every route and never suggests a cut when it would lose more than it saves.</p>
 
-  <h3>2. Learning from what airlines did</h3>
+  <h3 id="m-learn">2. Learning from what airlines did</h3>
   <p>Two models look at thousands of past routes, one at routes airlines started and one at routes they dropped. They find the patterns, such as a big market with no flight, a strong airline at both ends, or a flight that is always half empty. Today's picks learn from every past year whose two-year outcome is already known. Each pick on this site lists the reasons that pushed it up, and the same model runs in your browser for the Route Checker.</p>
   <p>To estimate how many people would fly a new route, a demand model compares every pair of airports: bigger cities and shorter distances mean more travel. Two effects were then measured from real history, by comparing airport pairs that gained a flight with similar pairs that did not:</p>
   <ul>
@@ -255,18 +257,18 @@ function initMethod(D) {
   </ul>
   <p>These are patterns, not experiments, because airlines choose where to fly. They are used because they made the estimates closer to what really happened.</p>
 
-  <h3>3. How sure is each estimate?</h3>
+  <h3 id="m-sure">3. How sure is each estimate?</h3>
   <p>We sized the ${fmtInt(sb.n)} routes airlines really launched after ${esc(m.windows.test)} and compared with what they carried. On a typical route the estimate was close (${fmtPct(Math.abs(Math.expm1(-sb.median_log_err)))} ${sb.median_log_err > 0 ? "too low" : "too high"}), but single routes vary a lot: only ${fmtPct(sb.within_1_5x)} landed within 50% of the real number. Routes we said would make money did so ${fmtPct(sb.profitable_when_predicted)} of the time; routes we said would lose money made money only ${fmtPct(sb.profitable_when_not_predicted)} of the time.</p>
   <p>That is why each new route shows a <b>chance it makes money</b>. It is read off those real launches: among routes with a similar estimated margin, how many made money (from ${fmtPct(m.profit_calibration.bands[0].made_money)} for the weakest to ${fmtPct(m.profit_calibration.bands.at(-1).made_money)} for the strongest). Trust that number more than the dollar figure.</p>
 
-  <h3>What it suggests</h3>
+  <h3 id="m-suggest">What it suggests</h3>
   <ul>
     <li><b>New routes:</b> the routes an airline is most likely to start that should still make money after counting what it loses elsewhere. A nonstop pulls in travellers who today connect on the same airline, so those connecting tickets are subtracted (assuming half the freed seats are resold). Routes are also ranked by profit per hour in the air, because planes, not seats, are what airlines run short of.</li>
     <li><b>Routes flown today:</b> one action each. <b>Keep</b>. <b>Trim</b>: makes money over the year but loses it in some months. <b>Reprice</b>: full flights, fare too low. <b>Watch</b>: loses money but doesn't pass every cut test. <b>Cut</b>: loses money every month, can't fill enough seats, its connecting revenue doesn't cover the loss, and that holds however overhead costs are shared out. <b>Subsidized</b>: kept flying by the federal Essential Air Service program.</li>
     <li><b>When to fly:</b> month-by-month results show which months lose money, so a route can be cut back seasonally instead of dropped.</li>
   </ul>
 
-  <h3>What it doesn't know</h3>
+  <h3 id="m-limits">What it doesn't know</h3>
   <ul>
     <li>Airport-specific fees, crew bases, gate and slot costs, and whether a spare plane exists. Federal distance limits at LaGuardia and Reagan National are applied.</li>
     <li>Ticket data comes out about a year late, so today's routes are priced with fares from a year earlier, then matched to what each airline reported.</li>
@@ -275,7 +277,7 @@ function initMethod(D) {
     <li>New routes are costed at ${D.meta.min_weekly_rt} or more round trips a week, so small markets pay for their empty seats.</li>
   </ul>
 
-  <details><summary>Data sources and technical detail</summary>
+  <details id="m-data"><summary>Data sources and technical detail</summary>
   <ul class="small">
     <li><b>Flights:</b> BTS T-100 Domestic Segment, monthly since January 2019 (seats, passengers, departures). Regional partners such as SkyWest are credited to the airline that sells their seats. International: T-100 International Segment.</li>
     <li><b>Tickets and fares:</b> BTS DB1B, a 10% sample of domestic tickets, giving true origin-to-destination demand.</li>
