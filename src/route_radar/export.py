@@ -183,6 +183,12 @@ def run() -> None:
     airport_rows = [[a, int(r.routes), int(r.airlines), _r(r.pax), _r(r.margin), _r(r.od), _r(r.conn_share, 3), r.top]
                     for a, r in ag.iterrows()]
 
+    # ---------- network.json: today's network for the opening map (busiest pairs, all airlines) ----------
+    nw = (econ[econ.brand.isin(live_brands)].groupby(["a", "b"]).agg(pax=("pax", "sum"), n=("brand", "nunique"))
+          .reset_index().sort_values(["pax", "a", "b"], ascending=[False, True, True]))
+    network = {"cols": ["a", "b", "pax", "airlines"], "n_routes": int(len(nw)),
+               "rows": [[r.a, r.b, _r(r.pax), int(r.n)] for r in nw.head(1500).itertuples()]}
+
     # ---------- national leaderboards (all airlines) ----------
     nl = launch.sort_values("prob", ascending=False)
     na = actions[actions.action != "Keep"].sort_values("margin")
@@ -307,6 +313,7 @@ def run() -> None:
         "fare_cpi": cpi,
         "effects": meta["effects"],
         "sizing_backtest": meta["sizing_backtest"],
+        "profit_calibration": meta["profit_calibration"],
         "recapture_resale": meta["recapture_resale"],
         "slot_airports": sorted(SLOT_AIRPORTS),
         "perimeter": {k: [v[0], sorted(v[1])] for k, v in PERIMETER.items()},
@@ -322,6 +329,7 @@ def run() -> None:
         "pairs.json": _write("pairs.json", pair_obj),
         "intl.json": _write("intl.json", intl_rows),
         "national.json": _write("national.json", national),
+        "network.json": _write("network.json", network),
     }
     for k, v in sizes.items():
         print(f"[export] {k}: {v / 1e6:.2f} MB")

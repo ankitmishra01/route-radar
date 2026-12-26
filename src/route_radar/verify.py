@@ -181,6 +181,14 @@ def run() -> int:
     ok = len(nat["launch"]) == n_lr and len(nat["actions"]) == int((ra.action != "Keep").sum())
     rec("8", "National leaderboards vs database", "PASS" if ok else "CHECK",
         f"{len(nat['launch'])} launches (db {n_lr}), {len(nat['actions'])} non-Keep actions (db {int((ra.action != 'Keep').sum())})")
+    nw = json.loads((SITE_DATA / "network.json").read_text())
+    pp = con.execute(f"""SELECT a, b, sum(pax) pax FROM route_economics WHERE window_year = {LIVE_YEAR} AND regular
+        AND brand IN (SELECT unnest(?)) GROUP BY a, b""", [sm.get("live_brands") or meta["live_brands"]]).df()
+    top = pp.sort_values(["pax", "a", "b"], ascending=[False, True, True]).head(len(nw["rows"]))
+    ok = (nw["n_routes"] == len(pp) and [(r[0], r[1]) for r in nw["rows"]] == list(zip(top.a, top.b))
+          and all(abs(r[2] - p) <= 1 for r, p in zip(nw["rows"], top.pax)))
+    rec("8", "Opening-map network vs database", "PASS" if ok else "CHECK",
+        f"{len(nw['rows'])} busiest of {nw['n_routes']:,} airport pairs, order and passengers equal" if ok else "mismatch")
     folds = bt["launch"].get("folds", [])
     rec("8", "Backtest folds", "PASS" if len(folds) >= 2 else "CHECK",
         "; ".join(f"{k} test {f['test_window']}: P@20 {f['p_at_20_model']:.1%} vs {f['p_at_20_baseline']:.1%}, AP {f['model']['ap']:.3f}"
@@ -286,13 +294,16 @@ def run() -> int:
                   f"profit/loss called right {v['margin_sign_hit']:.0%} (made money: {v['profitable_when_predicted']:.0%} when "
                   f"predicted to, {v['profitable_when_not_predicted']:.0%} when not)" for k, v in sb.items() if isinstance(v, dict))
         + f"; used live: {sb['chosen']}. Individual routes are uncertain (most estimates are off by more than 1.5x); "
-        "the chance of profit on the site carries that spread.")
-    pp = lr.p_profit
-    rec("16", "Chance of profit is between 0 and 1 and agrees in sign with the margin", "PASS"
-        if pp.between(0, 1).all() and (pp[lr.est_margin > 0] >= 0.5).mean() > 0.5 else "CHECK",
-        f"median {pp.median():.0%} on published launches; {int((lr.net_margin <= 0).sum())} would lose money after cannibalization "
-        "(none are published: the list requires a positive net margin)" if (lr.net_margin > 0).all()
-        else f"{int((lr.net_margin <= 0).sum())} published launches lose money after cannibalization")
+        "the chance of profit on the site is measured on these launches.")
+    pc = meta["profit_calibration"]
+    gap = max(abs(x["made_money"] - x["curve"]) for x in pc["bands"])
+    rate = [x["made_money"] for x in pc["bands"]]
+    rec("16", "Chance of profit: fitted curve vs what past launches did, by estimated-margin band",
+        "PASS" if gap <= 0.1 and pc["b"] > 0 and lr.p_profit.between(0, 1).all() else "CHECK",
+        f"{pc['n']} launches; made money {', '.join(f'{r:.0%}' for r in rate)} from lowest to highest estimate; "
+        f"curve within {gap:.0%} of every band; published launches {lr.p_profit.min():.0%}–{lr.p_profit.max():.0%}"
+        + ("; none lose money after cannibalization" if (lr.net_margin > 0).all() else
+           f"; {int((lr.net_margin <= 0).sum())} published launches lose money after cannibalization"))
     acts = con.execute("SELECT action, cut_votes FROM route_actions").df()
     rec("13", "Cuts survive every overhead allocation (lines of P-1.2, all by seats, passengers, seat-miles)",
         "PASS" if (acts[acts.action == "Cut"].cut_votes == 4).all() else "CHECK",
@@ -312,4 +323,8 @@ def run() -> int:
     print(f"\n{len(results)} checks: {n_check} CHECK, "
           f"{sum(1 for r in results if r[2] == 'PASS')} PASS, {sum(1 for r in results if r[2] == 'INFO')} INFO")
     (PROCESSED / "verify_report.json").write_text(json.dumps(results, indent=1))
+    # the site quotes how many checks ran; no timestamp so identical data gives an identical file
+    (SITE_DATA / "checks.json").write_text(json.dumps({
+        "n": len(results), "pass": sum(r[2] == "PASS" for r in results), "info": sum(r[2] == "INFO" for r in results),
+        "check": n_check}))
     return n_check

@@ -5,6 +5,20 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Route Radar: where US airlines should fly next</title>
 <meta name="description" content="An open, backtested route planner for US airlines. Check any route, see what each airline should launch or cut, and when to fly it.">
+<meta name="theme-color" content="#13294b">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="canonical" href="https://ankitmishra01.github.io/route-radar/">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Route Radar: where US airlines should fly next">
+<meta property="og:description" content="Check any US route: demand, fares, cost, margin and a verdict. Backtested on what airlines actually launched and cut, from public DOT data.">
+<meta property="og:url" content="https://ankitmishra01.github.io/route-radar/">
+<meta property="og:image" content="https://ankitmishra01.github.io/route-radar/og.png">
+<meta property="og:image:width" content="1280">
+<meta property="og:image:height" content="640">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Route Radar: where US airlines should fly next">
+<meta name="twitter:description" content="Backtested route planner for US airlines from public DOT data.">
+<meta name="twitter:image" content="https://ankitmishra01.github.io/route-radar/og.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@500;600;700&family=Barlow:wght@400;500;600&display=swap" rel="stylesheet">
@@ -48,6 +62,10 @@
     </div>
     <aside id="verdict" class="verdict" aria-live="polite" hidden></aside>
   </div>
+</section>
+
+<section class="proof" aria-label="Why trust it">
+  <ul id="proof-list"></ul>
 </section>
 
 <section id="airlines" class="airlines" aria-labelledby="airlines-title">
@@ -114,7 +132,8 @@
 </main>
 
 <footer class="foot">
-  <p>Built with Claude Code from public US Department of Transportation data. Estimates, not airline guidance. Source code and database on <a href="https://github.com/ankitmishra01/route-radar">GitHub</a>.</p>
+  <p>Built by <a href="https://www.ankitmishra.ca">Ankit Mishra</a> with Claude Code, from public US Department of Transportation data. Estimates, not airline guidance.</p>
+  <p><a href="https://github.com/ankitmishra01/route-radar">Source code</a> · <a href="https://github.com/ankitmishra01/route-radar/releases/latest">Download the database</a> · <a href="https://github.com/ankitmishra01/route-radar/blob/main/notebooks/route_radar_exercises.ipynb">Teaching notebook</a> · <a href="https://github.com/ankitmishra01/route-radar/blob/main/docs/teaching_case.md">Teaching case</a></p>
 </footer>
 
 <div id="tooltip" class="tooltip" role="tooltip" hidden></div>

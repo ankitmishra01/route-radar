@@ -1,0 +1,19 @@
+cff-version: 1.2.0
+message: "If you use Route Radar in research or teaching, please cite it as below."
+title: "Route Radar: an open, backtested route planner for US airlines"
+type: software
+authors:
+  - family-names: Mishra
+    given-names: Ankit
+    website: "https://www.ankitmishra.ca"
+repository-code: "https://github.com/ankitmishra01/route-radar"
+url: "https://ankitmishra01.github.io/route-radar/"
+license: MIT
+version: "2.1"
+date-released: "2026-12-26"
+keywords:
+  - airlines
+  - network planning
+  - route economics
+  - transportation
+  - DuckDB

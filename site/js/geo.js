@@ -25,6 +25,7 @@ export class MapView {
     this.path = d3.geoPath(this.projection);
     this.g = this.svg.append("g");
     this.gBase = this.g.append("g");
+    this.gNet = this.g.append("g").attr("class", "netlayer");
     this.gLines = this.g.append("g");
     this.gTop = this.g.append("g");
     this.gLabels = this.g.append("g");
@@ -59,8 +60,61 @@ export class MapView {
 
   render() {
     this.gBase.selectAll("path").attr("d", this.path);
+    if (this.drawNet) this.drawNet();
     for (const f of this.redrawers) f();
   }
+
+  /** Contiguous US with Alaska's and Hawaii's main gateways in reach, kept clear of the side panel. */
+  fitUS(duration = 0) {
+    return this.fitTo({ type: "MultiPoint", coordinates: [[-124.5, 48.5], [-67, 45], [-80, 25], [-117, 32.5]] },
+      duration, this.openPad());
+  }
+
+  /** Before any result: only the search panel on the left takes space. */
+  openPad() {
+    const [w] = this.size();
+    if (w < 900) return { l: 20, r: 20, t: 30, b: 30 };
+    const panel = document.querySelector(".plotter")?.getBoundingClientRect();
+    return { l: panel ? panel.right - this.svg.node().getBoundingClientRect().left + 30 : 500, r: 40, t: 50, b: 60 };
+  }
+
+  /**
+   * Today's network as faint great circles (thicker = more passengers) and airports sized by
+   * traffic. Drawn under everything else; it stays, dimmed, while a route is checked.
+   * rows: [[a, b, pax], ...]; apt: Map code -> {lon, lat}.
+   */
+  network(rows, apt) {
+    const links = rows.map(([a, b, pax]) => ({ A: apt.get(a), B: apt.get(b), pax })).filter((l) => l.A && l.B);
+    const w = d3.scaleSqrt().domain([0, d3.max(links, (l) => l.pax)]).range([0.25, 2.4]);
+    const tot = d3.rollup(links.flatMap((l) => [[l.A, l.pax], [l.B, l.pax]]), (v) => d3.sum(v, (x) => x[1]), (x) => x[0]);
+    const hubs = [...tot].map(([a, pax]) => ({ a, pax })).sort((x, y) => y.pax - x.pax).slice(0, 60);
+    const r = d3.scaleSqrt().domain([0, hubs[0]?.pax || 1]).range([0, 7]);
+    this.gNet.selectAll("*").remove();
+    const paths = this.gNet.selectAll("path").data(links).join("path").attr("class", "netarc")
+      .attr("stroke-width", (l) => w(l.pax));
+    const dots = this.gNet.selectAll("circle").data(hubs).join("circle").attr("class", "nethub").attr("r", (h) => r(h.pax));
+    const labs = this.gNet.selectAll("text").data(hubs.slice(0, 12)).join("text").attr("class", "nethub-label").text((h) => h.a.i);
+    let t = reducedMotion() ? 1 : 0;
+    this.drawNet = () => {
+      paths.attr("d", (l) => this.path(this.line(l.A, l.B)));
+      if (t < 1) paths.attr("stroke-dasharray", function () { const n = this.getTotalLength(); return `${n} ${n}`; })
+        .attr("stroke-dashoffset", function (l, i) { const n = this.getTotalLength(); return n * (1 - Math.min(1, Math.max(0, t * 1.6 - (i / links.length) * 0.6))); });
+      else paths.attr("stroke-dasharray", null).attr("stroke-dashoffset", null);
+      dots.attr("transform", (h) => `translate(${this.projection([h.a.lon, h.a.lat])})`).attr("opacity", Math.min(1, t * 2));
+      labs.attr("transform", (h) => { const [x, y] = this.projection([h.a.lon, h.a.lat]); return `translate(${x + 6},${y - 5})`; })
+        .attr("opacity", Math.max(0, t * 2 - 1));
+    };
+    this.drawNet();
+    if (t >= 1) return Promise.resolve();
+    // one orchestrated reveal: the busiest routes draw in first
+    return new Promise((resolve) => {
+      this.svg.transition("net").duration(1800).ease(d3.easeCubicOut)
+        .tween("net", () => (k) => { t = k; this.drawNet(); })
+        .on("end", () => { t = 1; this.drawNet(); resolve(); }).on("interrupt", () => { t = 1; this.drawNet(); resolve(); });
+    });
+  }
+
+  dimNetwork(on) { this.gNet.classed("muted", on); }
 
   onRender(f) { this.redrawers.push(f); }
   clearRenderers() { this.redrawers = []; }

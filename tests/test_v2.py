@@ -84,6 +84,8 @@ def test_browser_cost_matches_pipeline():
     meta = json.loads((ROOT / "site/data/meta.json").read_text())
     if "cost_curve" not in meta:
         pytest.skip("site data predates the v2 cost model")
+    if not (ROOT / "data/route_radar.duckdb").exists():
+        pytest.skip("database not built (CI runs without data)")
     import duckdb
     con = duckdb.connect(str(ROOT / "data/route_radar.duckdb"), read_only=True)
     recs = con.execute("SELECT brand, dist, est_seats, est_pax, est_weekly_rt, est_cost FROM launch_recs "
@@ -107,6 +109,8 @@ def test_browser_sizing_matches_pipeline():
     meta = json.loads((ROOT / "site/data/meta.json").read_text())
     if "effects" not in meta:
         pytest.skip("site data predates the measured effects")
+    if not (ROOT / "data/route_radar.duckdb").exists():
+        pytest.skip("database not built (CI runs without data)")
     import duckdb
     con = duckdb.connect(str(ROOT / "data/route_radar.duckdb"), read_only=True)
     cols = meta["pax_model"]["features"]

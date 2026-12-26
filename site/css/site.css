@@ -66,6 +66,12 @@ h3 { font-size: 19px; }
 .map .course-halo { fill: none; stroke: #fff; stroke-width: 6; stroke-linecap: round; opacity: .8; }
 .map .plane { fill: var(--course); }
 .map .net { fill: none; stroke: var(--net); stroke-linecap: round; }
+.map .netarc { fill: none; stroke: var(--net); stroke-opacity: .32; stroke-linecap: round; }
+.map .nethub { fill: var(--ink); fill-opacity: .75; stroke: var(--paper); stroke-width: 1; }
+.map .nethub-label { font: 600 11px var(--font-cond); fill: var(--ink-2); paint-order: stroke; stroke: var(--land); stroke-width: 3px; }
+.map .netlayer { transition: opacity .6s ease; }
+.map .netlayer.muted { opacity: .35; }
+.map .netlayer.muted .nethub-label { display: none; }
 .map .rec-launch { fill: none; stroke: var(--launch); stroke-width: 2; stroke-linecap: round; }
 .map .rec-cut { fill: none; stroke: var(--cut); stroke-width: 2; stroke-linecap: round; }
 .map .hit { fill: none; stroke: transparent; stroke-width: 10; pointer-events: stroke; cursor: pointer; }
@@ -284,3 +290,16 @@ button.btn-quiet:hover { background: var(--water); }
 .kv dd { max-width: 34ch; overflow-wrap: anywhere; }
 .carrier-table tr.here td { font-weight: 600; background: #fdf1f8; }
 @media (max-width: 480px) { .figs { grid-template-columns: 1fr; } .figs > div + div { border-left: 0; border-top: 1px solid var(--rule); } }
+
+/* opening example */
+.example-note { margin: 0 0 12px; padding: 8px 10px; background: var(--water); border-left: 3px solid var(--course); font-size: 14px; color: var(--ink-2); }
+
+/* proof strip under the opening map */
+.proof { background: var(--paper); border-bottom: 1px solid var(--rule); }
+.proof ul { list-style: none; margin: 0 auto; padding: 22px 40px; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 32px; max-width: 1360px; }
+.proof a { display: block; color: inherit; text-decoration: none; border-left: 3px solid var(--course); padding-left: 14px; }
+.proof a:hover b, .proof a:focus-visible b { text-decoration: underline; }
+.proof b { display: block; font: 700 30px/1.1 var(--font-cond); color: var(--ink); margin-bottom: 4px; }
+.proof span { font-size: 15px; color: var(--ink-2); line-height: 1.4; }
+@media (max-width: 760px) { .proof ul { grid-template-columns: minmax(0, 1fr); gap: 16px; padding: 18px 20px; } }
+.foot p + p { margin-top: 6px; }

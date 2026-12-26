@@ -303,13 +303,25 @@ def build() -> None:
     sidx = economics.seasonal_index(monthly, Window(LIVE_YEAR))
     cur, m, phrases = live["launch"]
     cur = size(cur, P_live, da, fa)
-    # chance of making money: re-run the margin over the backtest's spread of passenger errors
-    qs = np.array(sizing_bt[best_var]["pax_err_quantiles"])
-    mult = np.exp(qs - np.median(qs))  # spread around the (debiased) estimate
-    seat_cost = cur.est_seat_cost_per_seat * cur.est_seats
-    sims = np.minimum(np.outer(cur.est_pax, mult), cur.est_seats.to_numpy()[:, None])
-    sim_margin = sims * (cur.est_fare - cur.est_pax_cost).to_numpy()[:, None] - seat_cost.to_numpy()[:, None]
-    cur["p_profit"] = (sim_margin > 0).mean(axis=1)
+    # Chance of making money, measured not simulated: a logistic curve fitted on 2024-window
+    # launches, from their estimated margin (% of revenue, clipped) to whether they made money in
+    # 2026. The sextile bands are kept beside it as a check on the curve.
+    from sklearn.linear_model import LogisticRegression
+    zb = size(launched, P_test, da, fa).merge(actual, on=["brand", "a", "b"], suffixes=("", "_act"))
+    CLIP = (-0.25, 0.25)  # beyond ±25% the estimate says little more about the sign
+    xb = zb.est_margin_pct.clip(*CLIP).to_numpy()[:, None]
+    lr = LogisticRegression(C=1e6).fit(xb, (zb.margin > 0).astype(int))
+    edges = [float(e) for e in np.quantile(zb.est_margin_pct, np.linspace(0, 1, 7))[1:-1]]
+    band = np.searchsorted(edges, zb.est_margin_pct, side="right")
+    profit_cal = {
+        "a": float(lr.intercept_[0]), "b": float(lr.coef_[0][0]), "clip": list(CLIP), "n": int(len(zb)),
+        "bands": [{"from": None if k == 0 else edges[k - 1], "n": int((band == k).sum()),
+                   "made_money": float((zb.margin[band == k] > 0).mean()),
+                   "curve": float(lr.predict_proba(xb[band == k])[:, 1].mean())} for k in range(len(edges) + 1)],
+    }
+    _log(f"  chance of profit = logistic(a + b*margin%): a={profit_cal['a']:.3f}, b={profit_cal['b']:.3f}; bands (observed vs curve): "
+         + ", ".join(f"{x['made_money']:.0%}/{x['curve']:.0%}" for x in profit_cal["bands"]))
+    cur["p_profit"] = lr.predict_proba(cur.est_margin_pct.clip(*CLIP).to_numpy()[:, None])[:, 1]
     # Publish the most likely launches among routes estimated to make money: the
     # backtest scores the raw likelihood ranking, the list adds the profit screen.
     top_launch = (cur[cur.net_margin > 0].sort_values("prob", ascending=False)
@@ -391,6 +403,7 @@ def build() -> None:
         "airtime": {"c": airtime[0], "k": airtime[1], "note": "airborne hours per departure = c + k*miles"},
         "effects": eff,
         "sizing_backtest": sizing_bt,
+        "profit_calibration": profit_cal,
         "recapture_resale": RECAPTURE_RESALE,
         "folds": [{"train": [Window(y).label for y in tr], "test": Window(te).label} for tr, te in FOLDS],
         "windows": {"train": [Window(y).label for y in TRAIN_YEARS], "test": Window(TEST_YEAR).label,

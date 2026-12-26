@@ -10,3 +10,4 @@ data/route_radar.duckdb
 data/route_radar.duckdb.wal
 data/tables/
 *.tmp
+*.log

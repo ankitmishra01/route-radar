@@ -46,12 +46,14 @@ async function initChecker(D) {
     requestAnimationFrame(() => requestAnimationFrame(() => panel.classList.remove("entering")));
   }
 
-  async function run(A, B) {
+  async function run(A, B, { example = false } = {}) {
     const my = ++busy;
     map.gLines.selectAll("*").remove();
+    map.dimNetwork(true);
     panel.classList.add("entering");
-    const html = checkRoute(D, A, B);
-    history.replaceState(null, "", `#check=${A.i}-${B.i}`);
+    let html = checkRoute(D, A, B);
+    if (example) html = `<p class="example-note">Example: one of the model's top picks for a route no airline flies today. Pick any two airports to check your own.</p>` + html;
+    else history.replaceState(null, "", `#check=${A.i}-${B.i}`);
     exploreBtn.hidden = false;
     document.getElementById("explore-apt").textContent = A.i;
     exploreBtn.dataset.apt = A.i;
@@ -84,17 +86,46 @@ async function initChecker(D) {
     map.gTop.selectAll("*").remove();
     map.gLabels.selectAll("*").remove();
     map.clearRenderers();
+    map.dimNetwork(true);
     const recs = await exploreFrom(D, apt);
     if (my !== busy) return;
     map.fan(apt, recs, "rec-launch", exploreTip(D, apt));
     reveal(exploreHtml(D, apt, recs));
   });
 
+  // Opening view: today's US network, then (unless a route was linked) a worked example.
+  const [net, nat] = await Promise.all([d3.json("data/network.json"), d3.json("data/national.json")]);
+  await map.fitUS(0);
+  const shown = map.network(net.rows, D.apt);
   const m = location.hash.match(/^#check=([A-Z]{3})-([A-Z]{3})$/);
   if (m && D.apt.has(m[1]) && D.apt.has(m[2])) {
     from.value = m[1]; to.value = m[2];
     document.getElementById("route-form").requestSubmit();
+    return;
   }
+  // the model's most likely launch among those with a strong chance of making money
+  const L = nat.launch.map((r) => Object.fromEntries(nat.launch_cols.map((c, i) => [c, r[i]])));
+  // a route nobody flies today, so the example shows a full launch verdict
+  const open = L.filter((r) => !D.pairs.served[`${r.a}-${r.b}`] && !D.pairs.served[`${r.b}-${r.a}`]);
+  const pick = (open.length ? open : L).sort((x, y) => y.p_profit * y.prob - x.p_profit * x.prob)[0];
+  if (!pick) return;
+  await shown;
+  await new Promise((r) => setTimeout(r, 500));
+  if (busy === 0) run(D.apt.get(pick.a), D.apt.get(pick.b), { example: true });
+}
+
+/** Three reasons to trust the numbers, all read from the published data, none typed. */
+async function initProof(D) {
+  const [net, chk] = await Promise.all([d3.json("data/network.json"), d3.json("data/checks.json").catch(() => null)]);
+  const L = D.meta.backtest.launch, C = D.meta.backtest.cut;
+  const items = [
+    [`${fmtPct(L.p_at_20_model, 0)} vs ${fmtPct(L.p_at_20_baseline, 0)}`,
+      `of each airline's top 20 launch picks really launched two years later, against a simple baseline (cuts: ${fmtPct(C.p_at_20_model, 0)} vs ${fmtPct(C.p_at_20_baseline, 0)})`, "#backtest"],
+    ["To the dollar", "route revenue and costs add up to what each airline reported to the US government", "#method"],
+    [fmtInt(net.n_routes), `airport pairs flown by ${fmtInt(Object.keys(D.meta.brand_profile).length)} airlines, priced route by route${chk ? `, with ${fmtInt(chk.n)} automated data checks on every build` : ""}`, "#method"],
+  ];
+  document.getElementById("proof-list").innerHTML = items.map(([big, txt, href]) =>
+    `<li><a href="${href}"><b>${esc(big)}</b><span>${esc(txt)}</span></a></li>`).join("");
 }
 
 function initBacktest(D) {
@@ -217,7 +248,7 @@ function initMethod(D) {
     <li>When a pair gets its first nonstop, travel between the two airports grows by about ${fmtPct(Math.expm1(m.effects.stimulation.effect))} more than on similar pairs (90% range ${fmtPct(Math.expm1(m.effects.stimulation.lo))}–${fmtPct(Math.expm1(m.effects.stimulation.hi))}, ${fmtInt(m.effects.stimulation.n_treated)} pairs).</li>
     <li>When one more airline joins a route, travel grows by ${fmtPct(Math.expm1(m.effects.entry_pax_any.effect))} and average fares fall by ${fmtPct(-Math.expm1(m.effects.entry_fares_any.effect))} (${fmtPct(-Math.expm1(m.effects.entry_fares_low_cost.effect))} when the newcomer is a low-cost airline, ${fmtPct(-Math.expm1(m.effects.entry_fares_network.effect))} for a network airline).</li>
   </ul>
-  <p>These are associations corrected for size and distance, not experiments: airlines choose where to fly. They were kept because they made the estimates more accurate on real launches. Tested on the ${fmtInt(m.sizing_backtest.plain.n)} routes airlines launched after the ${esc(m.windows.test || "")} window, the plain model put passengers ${fmtPct(-Math.expm1(-m.sizing_backtest.plain.median_log_err))} too low on the median route; with the two effects, ${fmtPct(Math.abs(Math.expm1(-m.sizing_backtest[m.sizing_backtest.chosen].median_log_err)))} ${m.sizing_backtest[m.sizing_backtest.chosen].median_log_err > 0 ? "too low" : "too high"}. Single routes vary a lot: only ${fmtPct(m.sizing_backtest[m.sizing_backtest.chosen].within_1_5x)} of estimates were within 1.5× of what the route carried. Routes estimated to make money did so ${fmtPct(m.sizing_backtest[m.sizing_backtest.chosen].profitable_when_predicted)} of the time, against ${fmtPct(m.sizing_backtest[m.sizing_backtest.chosen].profitable_when_not_predicted)} for routes estimated to lose. The <b>chance it makes money</b> shown for each new route re-runs its margin over that spread of errors.</p>
+  <p>These are associations corrected for size and distance, not experiments: airlines choose where to fly. They were kept because they made the estimates more accurate on real launches. Tested on the ${fmtInt(m.sizing_backtest.plain.n)} routes airlines launched after the ${esc(m.windows.test || "")} window, the plain model put passengers ${fmtPct(-Math.expm1(-m.sizing_backtest.plain.median_log_err))} too low on the median route; with the two effects, ${fmtPct(Math.abs(Math.expm1(-m.sizing_backtest[m.sizing_backtest.chosen].median_log_err)))} ${m.sizing_backtest[m.sizing_backtest.chosen].median_log_err > 0 ? "too low" : "too high"}. Single routes vary a lot: only ${fmtPct(m.sizing_backtest[m.sizing_backtest.chosen].within_1_5x)} of estimates were within 1.5× of what the route carried. Routes estimated to make money did so ${fmtPct(m.sizing_backtest[m.sizing_backtest.chosen].profitable_when_predicted)} of the time, against ${fmtPct(m.sizing_backtest[m.sizing_backtest.chosen].profitable_when_not_predicted)} for routes estimated to lose. The <b>chance it makes money</b> shown for each new route is measured, not simulated: a curve fitted on those launches gives the share of routes with a similar estimated margin that made money (from ${fmtPct(m.profit_calibration.bands[0].made_money)} for the most negative estimates to ${fmtPct(m.profit_calibration.bands.at(-1).made_money)} for the most positive).</p>
   <p>A new nonstop also takes travellers who today connect on the same airline. Their connecting tickets are counted as lost from its other flights, with half of the freed seats assumed resold (${fmtPct(m.recapture_resale)}, an assumption), and the best-new-routes list only keeps routes that still make money after that. Routes are also ranked by <b>margin per airborne hour</b>, because aircraft time, not seats, is what an airline is short of when it chooses where to fly. LaGuardia (1,500 miles, Denver excepted) and Reagan National (1,250 miles) have federal perimeter rules, so routes beyond them are never suggested. JFK, LaGuardia and Reagan National are slot-controlled; the cost of buying or moving slots is not included.</p>
   <h3>Which routes to cut</h3>
   <p>Each flown route gets one action: Keep, Trim (profitable over the year, loses money in some months), Reprice (fills well but the fare is too low), Watch, Cut or EAS (federally subsidized). A route is marked Cut only if it loses money every month it flies, needs far more seats sold than it fills, its connecting revenue does not cover the loss, its cut score is in the airline's top quarter, and all of that still holds under four ways of splitting overhead costs: the airline's own expense lines, everything by seats, everything by passengers and everything by seat-miles. Routes that fail under only some of them are marked Watch.</p>
@@ -248,6 +279,7 @@ function initMethod(D) {
       if (b) document.getElementById("route-form").requestSubmit();
       else document.getElementById("to").focus();  // an airport: pick where to fly
     });
+    initProof(D);
     initBacktest(D);
     initMethod(D);
     await initAirlines(D, loadBrand);

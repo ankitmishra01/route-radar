@@ -271,7 +271,7 @@ function economicsBlock(D, o, p, ctx = {}) {
     <dt>Operating margin</dt><dd class="${o.margin >= 0 ? "pos" : "negv"}">${fmtMoney(o.margin)} (${o.mpct < -1 ? `costs are ${fmtInt(o.cost / o.rev)}× revenue` : fmtPct(o.mpct)})</dd>
     <dt>Margin per airborne hour</dt><dd>${fmtMoney(o.mph)} <span class="small">(aircraft time is what an airline is short of)</span></dd>
     ${o.cann > 0 ? `<dt>Connecting tickets it already sells here</dt><dd>${fmtMoney(o.cann)} a year; after the half assumed lost from other flights, margin is <b class="${o.netMargin >= 0 ? "pos" : "negv"}">${fmtMoney(o.netMargin)}</b></dd>` : ""}
-    ${o.pProfit != null ? `<dt>Chance it makes money</dt><dd>${fmtPct(o.pProfit)} <span class="small">(over the range of passenger errors on real launches since 2024)</span></dd>` : ""}</dl>`;
+    ${o.pProfit != null ? `<dt>Chance it makes money</dt><dd>${fmtPct(o.pProfit)} <span class="small">(share of past launches with a similar estimated margin that made money)</span></dd>` : ""}</dl>`;
   h += `<h3>Per seat, one way</h3><dl class="kv">
     <dt>Cost to fly one seat</dt><dd>${fmtMoney(o.cps)}</dd>
     <dt>Expected average fare</dt><dd>${fmtMoney(o.fare)}${p?.fare ? ` <span class="small">(travellers pay ${fmtMoney(p.fare)} on average today; ${fmtPct(p.ns || 0)} fly nonstop)</span>` : ""}</dd>

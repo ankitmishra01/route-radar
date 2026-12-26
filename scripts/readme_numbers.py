@@ -18,6 +18,7 @@ def pct(x: float, d: int = 1) -> str:
 
 def main() -> None:
     m = json.loads((ROOT / "site/data/meta.json").read_text())
+    net = json.loads((ROOT / "site/data/network.json").read_text())
     con = duckdb.connect(str(ROOT / "data/route_radar.duckdb"), read_only=True)
     L, C = m["backtest"]["launch"]["folds"], m["backtest"]["cut"]["folds"]
     fold_rows = "\n".join(f"| {i + 1} | {', '.join(f['train_windows'])} | {f['test_window']} | {f['outcome_window']} |"
@@ -58,6 +59,12 @@ def main() -> None:
         fare_lcc=pct(-math.expm1(e["entry_fares_low_cost"]["effect"])),
         cuts=f"{int(acts[0]):,}", fragile=f"{int(acts[1]):,}",
         db_mb=f"{(ROOT / 'data/route_radar.duckdb').stat().st_size / 1e6:.0f}", n_checks=n_checks, db1b_latest=db1b_latest,
+        hl_launch=pct(L[-1]["p_at_20_model"], 0), hl_launch_base=pct(L[-1]["p_at_20_baseline"], 0),
+        hl_cut=pct(C[-1]["p_at_20_model"], 0), hl_cut_base=pct(C[-1]["p_at_20_baseline"], 0),
+        hl_window=L[-1]["test_window"], hl_outcome=L[-1]["outcome_window"],
+        n_pairs=f"{net['n_routes']:,}", n_airlines=str(len(m["airlines"])),
+        pc_lo=pct(m["profit_calibration"]["bands"][0]["made_money"], 0),
+        pc_hi=pct(m["profit_calibration"]["bands"][-1]["made_money"], 0),
     )
     tpl = (ROOT / "docs/templates/README.md").read_text()
     out = re.sub(r"\{(\w+)\}", lambda mm: vals[mm.group(1)] if mm.group(1) in vals else mm.group(0), tpl)

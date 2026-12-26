@@ -197,14 +197,10 @@ export function sizeRoute(D, b, f, dist, opts = {}) {
   // freed seats are assumed resold (config RECAPTURE_RESALE)
   const cann = (opts.brandOdRev || 0) * prof.k_rev;
   const netMargin = rev - c.cost - (1 - (D.meta.recapture_resale ?? 0.5)) * cann;
-  // chance of making money over the backtest's spread of passenger errors
-  const qs = D.meta.sizing_backtest?.[variant]?.pax_err_quantiles;
-  let pProfit = null;
-  if (qs) {
-    const med = qs[Math.floor(qs.length / 2)];
-    const seatCost = c.seatCps * seats;
-    pProfit = qs.filter((q) => Math.min(pax * Math.exp(q - med), seats) * (fare - c.paxCost) - seatCost > 0).length / qs.length;
-  }
+  // chance of making money: share of past launches with a similar estimated margin that made money
+  const pc = D.meta.profit_calibration;
+  const mpct = (rev - c.cost) / rev;
+  const pProfit = pc ? 1 / (1 + Math.exp(-(pc.a + pc.b * Math.min(Math.max(mpct, pc.clip[0]), pc.clip[1])))) : null;
   return {
     cann, netMargin, pProfit, mph: (rev - c.cost) / (c.hrs * seats / gauge), demandAdj, fareAdj,
     pax, seats, fare, baseFare, basePax, rev, cost: c.cost, margin: rev - c.cost, mpct: (rev - c.cost) / rev,

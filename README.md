@@ -1,6 +1,49 @@
 # Route Radar
 
-**An open, backtested route planner for US airlines.** For every airline it answers the questions network planners ask, using only public US government data:
+**Which routes should US airlines launch, cut or re-time?** An open, backtested route planner built only on public US government data.
+
+[![Live site](https://img.shields.io/badge/live%20site-open-b0136f)](https://ankitmishra01.github.io/route-radar/)
+[![Tests](https://github.com/ankitmishra01/route-radar/actions/workflows/ci.yml/badge.svg)](https://github.com/ankitmishra01/route-radar/actions/workflows/ci.yml)
+[![Monthly refresh](https://github.com/ankitmishra01/route-radar/actions/workflows/refresh.yml/badge.svg)](https://github.com/ankitmishra01/route-radar/actions/workflows/refresh.yml)
+[![Release](https://img.shields.io/github/v/release/ankitmishra01/route-radar)](https://github.com/ankitmishra01/route-radar/releases/latest)
+[![License: MIT](https://img.shields.io/badge/license-MIT-13294b)](LICENSE)
+![Python 3.12](https://img.shields.io/badge/python-3.12-13294b)
+
+[![Route Radar: the US network and a worked route verdict](docs/img/hero.png)](https://ankitmishra01.github.io/route-radar/)
+
+**Try it:** [Boston–Austin](https://ankitmishra01.github.io/route-radar/#check=BOS-AUS) (a route three airlines already fight over) · [New Orleans–Louisville](https://ankitmishra01.github.io/route-radar/#check=MSY-SDF) (a route nobody flies that the model likes) · [New York–Mauritius](https://ankitmishra01.github.io/route-radar/#check=JFK-MRU) (an international pair, lower confidence)
+
+## Highlights
+
+- **It is tested against what airlines really did.** Trained only on data from Oct 2023 – Sep 2024, each airline's top 20 launch picks came true 24% of the time by Oct 2025 – Sep 2026, against 10% for a simple baseline. Top 20 cut picks: 54% vs 36%.
+- **The money adds up.** Revenue and cost for every route sum to what each airline reported to the US Department of Transportation (Form 41), to the dollar.
+- **Its uncertainty is measured, not guessed.** Each new route carries a chance of making money read off past launches: from 31% for the weakest estimates to 64% for the strongest.
+- **Market effects come from the data.** Measured on real entries, not assumed: a first nonstop grows travel between two airports by 76%, and one more airline cuts average fares by 4.9% (difference-in-differences).
+- **Everything is checked on every build.** 37 automated data checks run before publishing; 3,555 airport pairs across 11 airlines, refreshed monthly by a GitHub Action.
+
+## How it fits together
+
+```mermaid
+flowchart LR
+  subgraph S[Public data]
+    T[BTS T-100 flights]
+    D[DB1B 10% ticket sample]
+    F[Form 41 airline P&L and costs]
+    E[DOT Essential Air Service]
+  end
+  S --> I[ingest] --> DB[(DuckDB)]
+  DB --> B[build: route economics, market effects, launch and cut models, backtests]
+  B --> V{{verify: data checks}}
+  V -->|all pass| X[export JSON] --> W[static site on GitHub Pages]
+  B --> R[Release: DuckDB + Parquet]
+  A[Monthly GitHub Action] -.-> I
+```
+
+To cite or teach with it, see [`CITATION.cff`](CITATION.cff) and the [teaching notebook](notebooks/route_radar_exercises.ipynb).
+
+## What it does
+
+For every airline it answers the questions network planners ask:
 
 1. **Where should we fly next?** Routes the airline doesn't fly yet, ranked by how likely an airline in its position is to launch them, among routes estimated to make money after the connecting tickets they would take from the airline's other flights.
 2. **What should we do with each route we fly?** One action per route (Keep, Trim some months, Reprice, Watch, Cut, or Subsidized), with the reason, the route's revenue, cost, margin, break-even load factor and the connecting revenue it feeds to other flights.
@@ -8,7 +51,7 @@
 
 It also has a **Route Checker**: pick any two airports for a verdict with reasons, the best-placed airline, its schedule, revenue, cost, margin, margin per airborne hour, break-even fare and load factor, the chance it makes money, and the best season. You can change the fare, frequency, aircraft and price elasticity and **download the workings as an Excel file with live formulas**. It works for international pairs too (e.g. New York–Mauritius), with lower confidence. An **All airlines** view ranks every new route, every route action and every large airport.
 
-Live site: https://ankitmishra01.github.io/route-radar/ · Database download: [latest release](https://github.com/ankitmishra01/route-radar/releases/latest) · Teaching notebook: [`notebooks/route_radar_exercises.ipynb`](notebooks/route_radar_exercises.ipynb)
+Database download: [latest release](https://github.com/ankitmishra01/route-radar/releases/latest) · Teaching notebook: [`notebooks/route_radar_exercises.ipynb`](notebooks/route_radar_exercises.ipynb)
 
 Built end to end with [Claude Code](https://claude.com/claude-code).
 
@@ -41,7 +84,7 @@ The models were tested twice, each time trained only on what was known at the te
 
 The baseline edges the model on average precision for launches in Oct 2022 – Sep 2023, while the top-20 picks still beat it clearly. Route Radar keeps logistic regression even where trees score higher, because every pick can be explained in plain English and the same coefficients run in the browser. The site's **Does it work?** section shows a calibration chart for each fold. Builds are deterministic on a given machine: the same data gives the same numbers to the last digit. On a different platform (the monthly refresh runs on Linux), solver rounding moves estimates by about 0.01% and can swap the order of near-tied routes; the routes listed and every route's action stay the same.
 
-**Are the dollar figures right?** The 587 routes airlines launched after the Oct 2023 – Sep 2024 window were sized with that window's data and compared with what they carried in Oct 2025 – Sep 2026. The median estimate was 5% below actual passengers. Single routes vary a lot: 21% of estimates were within 1.5× of the truth. Routes estimated to make money did so 65% of the time, against 32% for routes estimated to lose, so the site shows a **chance of making money** that carries this spread, not just a point margin.
+**Are the dollar figures right?** The 587 routes airlines launched after the Oct 2023 – Sep 2024 window were sized with that window's data and compared with what they carried in Oct 2025 – Sep 2026. The median estimate was 5% below actual passengers. Single routes vary a lot: 21% of estimates were within 1.5× of the truth. Routes estimated to make money did so 65% of the time, against 32% for routes estimated to lose, so the site shows a **chance of making money**, measured on those launches: the share of routes with a similar estimated margin that made money.
 
 ## How it works
 
@@ -98,7 +141,7 @@ uv sync
 uv run route-radar ingest   # downloads from BTS, DOT, BLS and OurAirports; slow the first time
 uv run route-radar build    # networks, economics, effects, models, backtests -> DuckDB
 uv run route-radar export   # site/data/*.json
-uv run route-radar verify   # 36 data-quality checks; any CHECK stops a publish
+uv run route-radar verify   # 37 data-quality checks; any CHECK stops a publish
 uv run pytest
 cd site && python3 -m http.server 8791
 ```
@@ -107,7 +150,7 @@ A GitHub Action refreshes the data monthly and only publishes if every check pas
 
 ## Data-quality checks
 
-`route-radar verify` runs 36 checks on every build. Examples: no missing months; passengers recomputed from raw T-100 match the pipeline exactly; route revenue and cost tie to each airline's reported P&L to the dollar; parsed subsidy contracts sum to the DOT reports' own totals; subsidies only attach to contracted airport-hub routes; no published launch breaks a perimeter rule; cuts survive every overhead allocation; the site JSON equals the database; and the Route Checker in your browser reproduces the pipeline's numbers (tested in `pytest`).
+`route-radar verify` runs 37 checks on every build. Examples: no missing months; passengers recomputed from raw T-100 match the pipeline exactly; route revenue and cost tie to each airline's reported P&L to the dollar; parsed subsidy contracts sum to the DOT reports' own totals; subsidies only attach to contracted airport-hub routes; no published launch breaks a perimeter rule; cuts survive every overhead allocation; the site JSON equals the database; and the Route Checker in your browser reproduces the pipeline's numbers (tested in `pytest`).
 
 ## Limits
 
