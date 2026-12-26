@@ -1,0 +1,73 @@
+"""Eurostat avia_par_<country>: passengers carried between each main airport of a reporting
+country (EU, EFTA and candidates) and each partner airport worldwide. Annual figures, the
+PAS_CRD measure (passengers carried, arrivals plus departures on the pair)."""
+from __future__ import annotations
+
+import gzip
+import io
+
+import pandas as pd
+import requests
+
+from ..config import RAW
+from .airport_codes import icao_to_iata
+
+URL = "https://ec.europa.eu/eurostat/api/dissemination/sdmx/2.1/data/avia_par_{c}?format=TSV&compressed=true"
+REPORTERS = ["be", "bg", "cz", "dk", "de", "ee", "ie", "el", "es", "fr", "hr", "it", "cy", "lv", "lt", "lu", "hu",
+             "mt", "nl", "at", "pl", "pt", "ro", "si", "sk", "fi", "se", "is", "no", "ch", "me", "mk", "rs", "tr"]
+DIR = RAW / "eurostat"
+
+
+def fetch(force: bool = False) -> None:
+    DIR.mkdir(parents=True, exist_ok=True)
+    for c in REPORTERS:
+        f = DIR / f"avia_par_{c}.tsv.gz"
+        if f.exists() and not force:
+            continue
+        r = requests.get(URL.format(c=c), timeout=300)
+        if r.status_code == 404:  # some reporters have no file
+            continue
+        r.raise_for_status()
+        f.write_bytes(r.content)
+        print(f"[eurostat] {c}: {len(r.content) / 1e6:.1f} MB")
+
+
+def load() -> pd.DataFrame:
+    codes = icao_to_iata()
+    rows, missing = [], {}
+    for f in sorted(DIR.glob("avia_par_*.tsv.gz")):
+        rep = f.stem.split("_")[2].split(".")[0].upper()
+        with gzip.open(f, "rt") as fh:
+            df = pd.read_csv(fh, sep="\t", dtype=str)
+        key = df.columns[0]
+        parts = df[key].str.split(",", expand=True)
+        df = df[(parts[0] == "A") & (parts[1] == "PAS") & (parts[2] == "PAS_CRD")]
+        pr = df[key].str.split(",").str[3]
+        years = [c for c in df.columns[1:] if c.strip().isdigit()]
+        long = df[years].copy()
+        long["pr"] = pr.values
+        long = long.melt(id_vars="pr", var_name="year", value_name="v")
+        long["pax"] = pd.to_numeric(long.v.str.extract(r"([\d.]+)")[0], errors="coerce")
+        long = long[long.pax > 0]
+        # airp_pr = <C1>_<ICAO1>_<C2>_<ICAO2>
+        p = long.pr.str.split("_", expand=True)
+        long["ia"], long["ib"] = p[1], p[3]
+        for i in pd.concat([long.ia, long.ib]).unique():
+            if i not in codes:
+                missing[i] = missing.get(i, 0)
+        long["a0"], long["b0"] = long.ia.map(codes), long.ib.map(codes)
+        lost = long[long.a0.isna() | long.b0.isna()]
+        for i, v in pd.concat([lost[lost.a0.isna()][["ia", "pax"]].rename(columns={"ia": "i"}),
+                               lost[lost.b0.isna()][["ib", "pax"]].rename(columns={"ib": "i"})]).groupby("i").pax.sum().items():
+            missing[i] = missing.get(i, 0) + v
+        long = long.dropna(subset=["a0", "b0"])
+        long["a"] = long[["a0", "b0"]].min(axis=1)
+        long["b"] = long[["a0", "b0"]].max(axis=1)
+        long["year"] = long.year.str.strip().astype(int)
+        long["reporter"] = rep
+        rows.append(long[["a", "b", "year", "pax", "reporter"]])
+    out = pd.concat(rows)
+    out = out.groupby(["a", "b", "year", "reporter"], as_index=False).pax.sum()
+    out["source"] = "Eurostat"
+    out.attrs["unmapped"] = dict(sorted(missing.items(), key=lambda kv: -kv[1]))
+    return out
