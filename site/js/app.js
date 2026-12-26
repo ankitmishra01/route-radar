@@ -130,33 +130,38 @@ async function initProof(D) {
 
 function initBacktest(D) {
   const bt = D.meta.backtest, pk = D.meta.p_at_20 || {};
+  const asOf = bt.launch.test_window.split("– ")[1];
   document.getElementById("bt-sub").textContent =
-    `We froze the data at ${bt.launch.test_window}, asked the model for each airline's picks, then checked what each airline was actually flying in ${bt.launch.outcome_window}. The model never saw anything after ${bt.launch.test_window.split("– ")[1]}.`;
+    `We turned the clock back to ${asOf}: the model saw only data up to then and picked the routes each airline should start and stop. Then we checked what the airlines really did by ${bt.launch.outcome_window}.`;
   const chart = (kind, title, desc, baseName) => {
     const rows = [
-      ["Route Radar model", pk[kind]?.model, "model"],
+      ["Route Radar", pk[kind]?.model, "model"],
       [baseName, pk[kind]?.baseline, "base"],
-      ["Random pick", pk[kind]?.random, "rand"],
+      ["Picked at random", pk[kind]?.random, "rand"],
     ];
     const max = Math.max(...rows.map((r) => r[1] || 0), 0.05);
+    const m = pk[kind]?.model, b = pk[kind]?.baseline, rd = pk[kind]?.random;
+    const times = (x, y) => (y > 0 ? `${x / y >= 10 ? Math.round(x / y) : (x / y).toFixed(1).replace(/\.0$/, "")} times` : "far more");
+    const g = bt[kind];
     return `<div class="bt-chart"><h3>${esc(title)}</h3><p>${esc(desc)}</p>
       ${rows.map(([lab, v, cls]) => `<div class="bt-row ${cls}"><span class="lab">${esc(lab)}</span>
         <span class="track"><span class="fill" style="display:block;width:${(100 * (v || 0)) / max}%"></span></span>
         <span class="val">${fmtPct(v)}</span></div>`).join("")}
-      <p class="small">Ranking quality across all ${fmtInt(bt[kind].n_test)} candidates: average precision ${bt[kind].model.ap.toFixed(3)} for the model vs ${bt[kind].baseline.ap.toFixed(3)} for the baseline and ${bt[kind].random.ap.toFixed(3)} at random. ${bt[kind].gbm.ap > bt[kind].model.ap
-        ? `A gradient-boosted tree model scored slightly higher (${bt[kind].gbm.ap.toFixed(3)}). Route Radar keeps the logistic model because every pick can be explained and the same model runs in your browser.`
-        : `A gradient-boosted tree model scored ${bt[kind].gbm.ap.toFixed(3)}, no better, so the simpler, explainable model was kept.`}</p></div>`;
+      <p>So a Route Radar pick was ${times(m, b)} as likely to happen as a rule-of-thumb pick, and ${times(m, rd)} as likely as a random one.</p>
+      <details><summary class="small">More detail for data scientists</summary><p class="small">Ranking quality across all ${fmtInt(g.n_test)} candidates, not just the top 20: average precision ${g.model.ap.toFixed(3)} for Route Radar, ${g.baseline.ap.toFixed(3)} for the rule of thumb and ${g.random.ap.toFixed(3)} at random. ${g.gbm.ap > g.model.ap
+        ? `A gradient-boosted tree model scored slightly higher (${g.gbm.ap.toFixed(3)}). Route Radar keeps its logistic regression because every pick can be explained and the same model runs in your browser.`
+        : `A gradient-boosted tree model scored ${g.gbm.ap.toFixed(3)}, no better, so the simpler model that can explain each pick was kept.`}</p></details></div>`;
   };
   document.getElementById("bt-charts").innerHTML =
-    chart("launch", "Launch picks that really launched", "Share of each airline's top 20 launch picks it was flying regularly two years later.", "Biggest unserved markets") +
-    chart("cut", "Cut picks that really were cut", "Share of each airline's top 20 cut picks it had dropped two years later.", "Emptiest routes");
+    chart("launch", "New routes: did the airline start flying them?", "Out of each airline's top 20 suggested new routes, the share it was flying regularly two years later.", "Rule of thumb: biggest markets with no flight") +
+    chart("cut", "Weak routes: did the airline drop them?", "Out of each airline's top 20 suggested cuts, the share it had stopped flying two years later.", "Rule of thumb: emptiest flights");
 
   const folds = (k) => bt[k].folds || [];
   if (folds("launch").length > 1) {
-    const row = (k, f) => `<tr><td>${k === "launch" ? "Launch" : "Cut"}</td><td>${esc(f.test_window)}</td><td>${esc(f.outcome_window)}</td><td class="n">${fmtPct(f.p_at_20_model)}</td><td class="n">${fmtPct(f.p_at_20_baseline)}</td><td class="n">${fmtPct(f.p_at_20_random)}</td><td class="n">${f.model.ap.toFixed(3)}</td><td class="n">${f.model.auc.toFixed(2)}</td></tr>`;
-    document.getElementById("bt-folds").innerHTML = `<h3>Every test year</h3>
-      <p class="small">Each test froze the data at one date and trained only on outcomes known by then. The headline numbers above are the latest test. ${esc(folds("launch")[0].test_window)} was the COVID recovery year, when networks were rebuilt, so it is the harder test.</p>
-      <table class="carrier-table"><thead><tr><th>Picks</th><th>Data frozen at</th><th>Checked against</th><th class="n">Top-20 hit rate</th><th class="n">Baseline</th><th class="n">Random</th><th class="n">Avg. precision</th><th class="n">AUC</th></tr></thead>
+    const row = (k, f) => `<tr><td>${k === "launch" ? "New routes" : "Cuts"}</td><td>${esc(f.test_window.split("– ")[1])}</td><td>${esc(f.outcome_window)}</td><td class="n"><b>${fmtPct(f.p_at_20_model)}</b></td><td class="n">${fmtPct(f.p_at_20_baseline)}</td><td class="n">${fmtPct(f.p_at_20_random)}</td><td class="n">${f.model.auc.toFixed(2)}</td></tr>`;
+    document.getElementById("bt-folds").innerHTML = `<h3>Did it work in other years too?</h3>
+      <p class="small">We ran the same test from two starting points. It beat the rule of thumb both times. The earlier one (${esc(folds("launch")[0].test_window.split("– ")[1])}) fell in the COVID recovery, when airlines were rebuilding their networks, so it was harder to call. The last column scores the whole ranking, not just the top 20: 0.5 is a coin toss, 1.0 is perfect.</p>
+      <table class="carrier-table"><thead><tr><th>Picks</th><th>Model's data ends</th><th>Checked against</th><th class="n">Top 20 that happened</th><th class="n">Rule of thumb</th><th class="n">Random</th><th class="n">Ranking score (AUC)</th></tr></thead>
       <tbody>${["launch", "cut"].flatMap((k) => folds(k).map((f) => row(k, f))).join("")}</tbody></table>`;
   }
   drawCalibration(bt);
@@ -167,7 +172,7 @@ function initBacktest(D) {
       const n = hits.filter((x) => x.hit).length;
       return { name: f.summary.name, n, hits };
     }).sort((a, b) => b.n - a.n).slice(0, 6);
-    document.getElementById("bt-hits").innerHTML = `<div style="grid-column:1/-1"><h3>Top 10 launch picks from ${esc(bt.launch.test_window)}, and what happened</h3><p class="small">✓ = the airline was flying it regularly by ${esc(bt.launch.outcome_window)}.</p></div>` +
+    document.getElementById("bt-hits").innerHTML = `<div style="grid-column:1/-1"><h3>The actual picks: each airline's top 10 new routes as of ${esc(asOf)}</h3><p class="small">✓ = the airline was flying it regularly by ${esc(bt.launch.outcome_window)}. "Not yet" is not always wrong: some may still launch.</p></div>` +
       blocks.map((b) => `<div><h3>${esc(b.name)}: ${b.n} of 10</h3><ol>${b.hits.map((h) =>
         `<li>${esc(h.a)}–${esc(h.b)} ${h.hit ? '<span class="hitmark">✓ launched</span>' : '<span class="missmark">not yet</span>'}</li>`).join("")}</ol></div>`).join("");
   });
@@ -177,9 +182,13 @@ function initBacktest(D) {
 function drawCalibration(bt) {
   const host = document.getElementById("bt-calib");
   if (!host || !bt.launch.calibration) return;
-  host.innerHTML = `<h3>When the model says 10%, is it 10%?</h3>
-    <p class="small">Test-year candidates split into ten equal groups by score. Each dot is one group: its average score against the share that really happened. Dots on the dashed line mean the scores can be read as probabilities.</p>
-    <div class="calib"><div id="calib-launch"></div><div id="calib-cut"></div></div>`;
+  host.innerHTML = `<h3>Can its scores be read as odds?</h3>
+    <p class="small">We sorted every candidate route into ten equal groups by score. Each dot is one group: across, the model's average score; up, how often the launch or cut really happened. Dots near the dashed line mean a score of 10% really did come true about 1 time in 10.</p>
+    <div class="calib"><div id="calib-launch"></div><div id="calib-cut"></div></div><p class="small" id="calib-read"></p>`;
+  const ratio = (k) => d3.sum(bt[k].calibration, (r) => r.obs * r.n) / d3.sum(bt[k].calibration, (r) => r.pred * r.n);
+  const read = (k, name) => { const q = ratio(k); return q > 1.25 ? `${name} happened about ${q.toFixed(1)} times as often as the scores said, so read those scores as a ranking (higher is likelier), not as exact odds`
+    : q < 0.8 ? `${name} happened less often than the scores said (about ${fmtPct(q, 0)} as often), so treat those scores as a ranking` : `scores for ${name} sit close to the line and can be read as odds`; };
+  document.getElementById("calib-read").textContent = `In short: ${read("launch", "launches")}; ${read("cut", "cuts")}.`;
   for (const [kind, color, title] of [["launch", "var(--launch)", "Launch picks"], ["cut", "var(--cut)", "Cut picks"]]) {
     const rows = bt[kind].calibration;
     const W = 340, H = 260, m = { t: 26, r: 12, b: 40, l: 46 };
@@ -217,55 +226,65 @@ function drawCalibration(bt) {
 
 function initMethod(D) {
   const m = D.meta, g = m.gravity[Object.keys(m.gravity).pop()];
+  const sb = m.sizing_backtest[m.sizing_backtest.chosen], e = m.effects;
   const airlines = m.airlines.map((a) => {
     const est = a.rev - a.cost, rep = a.reported_rev - a.reported_exp;
     return `<tr><td>${esc(a.name)}</td><td>${fmtInt(a.routes)}</td><td>${(a.casm).toFixed(1)}¢</td><td>${fmtPct(rep / a.reported_rev, 1)}</td><td>${fmtPct(est / a.rev, 1)}</td></tr>`;
   }).join("");
   document.getElementById("method-body").innerHTML = `
-  <p>Route Radar is an open model of the US domestic airline network. It reads public US Department of Transportation data, estimates what every route earns, and learns from history which routes airlines launch and which they drop.</p>
-  <h3>Data</h3>
+  <p>Route Radar works in three steps. It works out what every US route earns and costs today. It learns from past years which routes airlines tend to start and which they drop. Then it applies both to every route an airline could fly. Everything comes from public US Department of Transportation data.</p>
+
+  <h3>1. What every route earns and costs</h3>
+  <p><b>Money in.</b> Passengers on the route times the average fare they paid. Travellers who connect pay one ticket for several flights, so their fare is split across the flights by distance.</p>
+  <p><b>Money out.</b> Two parts:</p>
   <ul>
-    <li><b>Flights:</b> BTS T-100 Domestic Segment, every month since January 2019: seats, passengers and departures for every airline and airport pair. Regional partners such as SkyWest are credited to the airline that sells their seats.</li>
-    <li><b>Tickets and fares:</b> BTS DB1B, a 10% sample of all domestic tickets, giving true origin-to-destination demand (including travellers who connect today) and fares.</li>
-    <li><b>Costs and revenue:</b> each airline's quarterly domestic profit and loss (Form 41 Schedule P-1.2) and its aircraft operating costs and airborne hours by aircraft type (Schedule P-5.2).</li>
-    <li><b>Subsidies:</b> the DOT's Essential Air Service reports (November 2026), which list every subsidized small-community contract, its carrier, hub and annual payment.</li>
-    <li><b>International:</b> BTS T-100 International Segment (all airlines) for the Route Checker.</li>
-    <li><b>Airports:</b> OurAirports.</li>
+    <li><b>Flying the plane:</b> hours in the air times what that airline says it costs to fly that aircraft type for an hour (fuel, crew, maintenance, the plane itself).</li>
+    <li><b>Everything else</b> (airports, ground staff, sales, head office): the airline's remaining reported costs, shared out by seats flown, passengers carried and distance flown.</li>
   </ul>
-  <h3>Route economics</h3>
-  <p>Revenue per route is passengers × the average fare on that flight leg. Connecting fares are split across legs by distance, and revenue is scaled so each airline's routes add up to the domestic revenue it reported, less any government subsidy (shown separately).</p>
-  <p>Cost has two parts. Flying cost is the route's airborne hours, by operator and aircraft type, times what that operator reports it costs to fly that type for an hour (fuel, crew, maintenance and aircraft ownership). Regional partner flights use the regional's own filing. The rest of the airline's reported expenses is split by seats flown (landing fees and ground handling, which scale with aircraft size), passengers (service and sales) and seat-miles (general overhead), using the airline's own expense lines. Route costs therefore add up to the reported total to the dollar, and small planes and short flights cost what their aircraft really cost. For an aircraft size an airline does not fly, cost per hour follows a curve fitted across ${fmtInt(m.cost_curve.n_types)} aircraft types.</p>
-  <p>Each route also shows its <b>connecting revenue</b>: the fares its connecting passengers pay for their other flights. Cutting a feeder can lose that too, so Route Radar only recommends a cut when that revenue is smaller than the route's loss. Every margin is an estimate, but the totals tie to each airline's real result:</p>
-  <table><thead><tr><th>Airline</th><th>Routes</th><th>Cost per seat-mile</th><th>Reported margin</th><th>Sum of route estimates</th></tr></thead><tbody>${airlines}</tbody></table>
-  <p class="small">Small differences come from routes outside the regular-route list (occasional and charter flying). Margins here are before subsidies. Fares lag traffic: BTS publishes the ticket sample about a year late, so today's network (${esc(m.windows.live)}) is priced with fares from Jul 2024 – Jun 2025, the latest available. Market fares shown in the Route Checker are moved to today's price level with the consumer price index for airline fares (×${m.fare_cpi.factor.toFixed(3)}); route revenue needs no such factor because it is matched to what each airline reported for the year.</p>
-  <h3>Demand model</h3>
-  <p>A Poisson gravity model with airport fixed effects predicts travel between every airport pair from the size of each airport's market and the distance between them. It also asks how much more traffic pairs with nonstop service carry: about ${Math.exp(g.nonstop_share).toFixed(1)} times as much as similar pairs without one. That is an association, not the boost a new flight would create, because airlines put nonstops where demand already is. The launch model therefore treats it as one signal among many and learns how much weight to give it.</p>
-  <h3>Launch and cut models</h3>
-  <p>Two logistic regressions: one learns which unserved routes airlines start flying within two years, the other which flown routes they drop. They were tested ${m.folds.length} times, each time trained only on what was known at the test date (${m.folds.map((f) => `${esc(f.train.join(", "))} → ${esc(f.test)}`).join("; ")}), and today's picks use every labelled year. Every pick lists the factors that pushed it up, and the same coefficients run in your browser for the Route Checker.</p>
-  <h3>What a new route would earn</h3>
-  <p>Passengers come from a model fitted on routes flown today. Two effects are then measured from history by comparing pairs that gained service with similar pairs (same distance band and market size) that did not, over ${esc(m.effects.spans.join(", ").replaceAll("->", "→"))}:</p>
+  <p><b>The check.</b> Because every dollar of each airline's reported revenue and cost is shared out, the routes add up to what the airline told the government:</p>
+  <table><thead><tr><th>Airline</th><th>Routes</th><th>Cost per seat-mile</th><th>Margin it reported</th><th>Margin from adding up its routes</th></tr></thead><tbody>${airlines}</tbody></table>
+  <p class="small">Small gaps are occasional and charter flights outside the regular-route list. Margins are before government subsidies.</p>
+  <p><b>Connecting revenue.</b> A small route can lose money on its own yet feed passengers who then pay for the airline's long flights. Route Radar shows that revenue for every route and never suggests a cut when it would lose more than it saves.</p>
+
+  <h3>2. Learning from what airlines did</h3>
+  <p>Two models look at thousands of past routes, one at routes airlines started and one at routes they dropped. They find the patterns, such as a big market with no flight, a strong airline at both ends, or a flight that is always half empty. Today's picks learn from every past year whose two-year outcome is already known. Each pick on this site lists the reasons that pushed it up, and the same model runs in your browser for the Route Checker.</p>
+  <p>To estimate how many people would fly a new route, a demand model compares every pair of airports: bigger cities and shorter distances mean more travel. Two effects were then measured from real history, by comparing airport pairs that gained a flight with similar pairs that did not:</p>
   <ul>
-    <li>When a pair gets its first nonstop, travel between the two airports grows by about ${fmtPct(Math.expm1(m.effects.stimulation.effect))} more than on similar pairs (90% range ${fmtPct(Math.expm1(m.effects.stimulation.lo))}–${fmtPct(Math.expm1(m.effects.stimulation.hi))}, ${fmtInt(m.effects.stimulation.n_treated)} pairs).</li>
-    <li>When one more airline joins a route, travel grows by ${fmtPct(Math.expm1(m.effects.entry_pax_any.effect))} and average fares fall by ${fmtPct(-Math.expm1(m.effects.entry_fares_any.effect))} (${fmtPct(-Math.expm1(m.effects.entry_fares_low_cost.effect))} when the newcomer is a low-cost airline, ${fmtPct(-Math.expm1(m.effects.entry_fares_network.effect))} for a network airline).</li>
+    <li>A first nonstop flight: travel between the two airports grows by about <b>${fmtPct(Math.expm1(e.stimulation.effect))}</b> (likely range ${fmtPct(Math.expm1(e.stimulation.lo))}–${fmtPct(Math.expm1(e.stimulation.hi))}, from ${fmtInt(e.stimulation.n_treated)} real cases).</li>
+    <li>One more airline on a route: travel grows ${fmtPct(Math.expm1(e.entry_pax_any.effect))} and fares fall about ${fmtPct(-Math.expm1(e.entry_fares_any.effect))}.</li>
   </ul>
-  <p>These are associations corrected for size and distance, not experiments: airlines choose where to fly. They were kept because they made the estimates more accurate on real launches. Tested on the ${fmtInt(m.sizing_backtest.plain.n)} routes airlines launched after the ${esc(m.windows.test || "")} window, the plain model put passengers ${fmtPct(-Math.expm1(-m.sizing_backtest.plain.median_log_err))} too low on the median route; with the two effects, ${fmtPct(Math.abs(Math.expm1(-m.sizing_backtest[m.sizing_backtest.chosen].median_log_err)))} ${m.sizing_backtest[m.sizing_backtest.chosen].median_log_err > 0 ? "too low" : "too high"}. Single routes vary a lot: only ${fmtPct(m.sizing_backtest[m.sizing_backtest.chosen].within_1_5x)} of estimates were within 1.5× of what the route carried. Routes estimated to make money did so ${fmtPct(m.sizing_backtest[m.sizing_backtest.chosen].profitable_when_predicted)} of the time, against ${fmtPct(m.sizing_backtest[m.sizing_backtest.chosen].profitable_when_not_predicted)} for routes estimated to lose. The <b>chance it makes money</b> shown for each new route is measured, not simulated: a curve fitted on those launches gives the share of routes with a similar estimated margin that made money (from ${fmtPct(m.profit_calibration.bands[0].made_money)} for the most negative estimates to ${fmtPct(m.profit_calibration.bands.at(-1).made_money)} for the most positive).</p>
-  <p>A new nonstop also takes travellers who today connect on the same airline. Their connecting tickets are counted as lost from its other flights, with half of the freed seats assumed resold (${fmtPct(m.recapture_resale)}, an assumption), and the best-new-routes list only keeps routes that still make money after that. Routes are also ranked by <b>margin per airborne hour</b>, because aircraft time, not seats, is what an airline is short of when it chooses where to fly. LaGuardia (1,500 miles, Denver excepted) and Reagan National (1,250 miles) have federal perimeter rules, so routes beyond them are never suggested. JFK, LaGuardia and Reagan National are slot-controlled; the cost of buying or moving slots is not included.</p>
-  <h3>Which routes to cut</h3>
-  <p>Each flown route gets one action: Keep, Trim (profitable over the year, loses money in some months), Reprice (fills well but the fare is too low), Watch, Cut or EAS (federally subsidized). A route is marked Cut only if it loses money every month it flies, needs far more seats sold than it fills, its connecting revenue does not cover the loss, its cut score is in the airline's top quarter, and all of that still holds under four ways of splitting overhead costs: the airline's own expense lines, everything by seats, everything by passengers and everything by seat-miles. Routes that fail under only some of them are marked Watch.</p>
-  <h3>Timing</h3>
-  <p>For routes flown today, monthly passengers, seats and costs show which months lose money. For new routes, Route Radar combines the monthly demand pattern at both airports.</p>
-  <h3>Limits</h3>
+  <p>These are patterns, not experiments, because airlines choose where to fly. They are used because they made the estimates closer to what really happened.</p>
+
+  <h3>3. How sure is each estimate?</h3>
+  <p>We sized the ${fmtInt(sb.n)} routes airlines really launched after ${esc(m.windows.test)} and compared with what they carried. On a typical route the estimate was close (${fmtPct(Math.abs(Math.expm1(-sb.median_log_err)))} ${sb.median_log_err > 0 ? "too low" : "too high"}), but single routes vary a lot: only ${fmtPct(sb.within_1_5x)} landed within 50% of the real number. Routes we said would make money did so ${fmtPct(sb.profitable_when_predicted)} of the time; routes we said would lose money made money only ${fmtPct(sb.profitable_when_not_predicted)} of the time.</p>
+  <p>That is why each new route shows a <b>chance it makes money</b>. It is read off those real launches: among routes with a similar estimated margin, how many made money (from ${fmtPct(m.profit_calibration.bands[0].made_money)} for the weakest to ${fmtPct(m.profit_calibration.bands.at(-1).made_money)} for the strongest). Trust that number more than the dollar figure.</p>
+
+  <h3>What it suggests</h3>
   <ul>
-    <li>Flying cost uses each airline's reported cost per hour for each aircraft type; overheads are airline-wide rates. Airport-specific fees and crew bases are not modelled.</li>
-    <li>Slot, gate and aircraft-availability limits are not priced (perimeter rules are applied).</li>
-    <li>Estimates for a single new route are uncertain: see the backtest above. Use the chance of profit, not the margin alone.</li>
-    <li>International checks use observed traffic and aircraft range only.</li>
-    <li>Essential Air Service subsidies are matched to the contracted airport and hub. Contracts flown by commuter airlines outside the 13 airlines here (Cape Air under its own contracts, Contour, Southern, the Alaska bush carriers) are not modelled.</li>
-    <li>Connecting revenue assumes connecting passengers would be lost with the route. Some would rebook on another flight of the same airline, so it is an upper bound.</li>
-    <li>New routes are costed on at least ${D.meta.min_weekly_rt} round trips a week on the airline's average-size aircraft, so thin markets carry the cost of their empty seats.</li>
+    <li><b>New routes:</b> the routes an airline is most likely to start that should still make money after counting what it loses elsewhere. A nonstop pulls in travellers who today connect on the same airline, so those connecting tickets are subtracted (assuming half the freed seats are resold). Routes are also ranked by profit per hour in the air, because planes, not seats, are what airlines run short of.</li>
+    <li><b>Routes flown today:</b> one action each. <b>Keep</b>. <b>Trim</b>: makes money over the year but loses it in some months. <b>Reprice</b>: full flights, fare too low. <b>Watch</b>: loses money but doesn't pass every cut test. <b>Cut</b>: loses money every month, can't fill enough seats, its connecting revenue doesn't cover the loss, and that holds however overhead costs are shared out. <b>Subsidized</b>: kept flying by the federal Essential Air Service program.</li>
+    <li><b>When to fly:</b> month-by-month results show which months lose money, so a route can be cut back seasonally instead of dropped.</li>
   </ul>
-  <h3>Database</h3>
-  <p>Every table behind this site (monthly traffic, route economics, candidates, recommendations, backtest) is in one DuckDB file you can open from Python, R or SQL. See the repository README.</p>`;
+
+  <h3>What it doesn't know</h3>
+  <ul>
+    <li>Airport-specific fees, crew bases, gate and slot costs, and whether a spare plane exists. Federal distance limits at LaGuardia and Reagan National are applied.</li>
+    <li>Ticket data comes out about a year late, so today's routes are priced with fares from a year earlier, then matched to what each airline reported.</li>
+    <li>International checks use traffic and aircraft range only: there is no public fare data for them.</li>
+    <li>Connecting revenue assumes those passengers would be lost with the route. Some would rebook with the same airline, so the real figure is lower.</li>
+    <li>New routes are costed at ${D.meta.min_weekly_rt} or more round trips a week, so small markets pay for their empty seats.</li>
+  </ul>
+
+  <details><summary>Data sources and technical detail</summary>
+  <ul class="small">
+    <li><b>Flights:</b> BTS T-100 Domestic Segment, monthly since January 2019 (seats, passengers, departures). Regional partners such as SkyWest are credited to the airline that sells their seats. International: T-100 International Segment.</li>
+    <li><b>Tickets and fares:</b> BTS DB1B, a 10% sample of domestic tickets, giving true origin-to-destination demand.</li>
+    <li><b>Costs and revenue:</b> Form 41 Schedule P-1.2 (quarterly profit and loss) and P-5.2 (aircraft operating cost and airborne hours by type). Aircraft sizes an airline doesn't fly use a cost curve fitted across ${fmtInt(m.cost_curve.n_types)} types.</li>
+    <li><b>Subsidies:</b> DOT Essential Air Service reports (November 2026). Airports: OurAirports.</li>
+    <li><b>Models:</b> launch and cut are logistic regressions, backtested ${m.folds.length} times on data frozen at each test date. Demand is a Poisson gravity model with airport fixed effects; pairs with a nonstop carry about ${Math.exp(g.nonstop_share).toFixed(1)} times as much traffic as similar pairs without (an association, used as one input). Effects are difference-in-differences over ${esc(e.spans.join(", ").replaceAll("->", "→"))}; fare effect ${fmtPct(-Math.expm1(e.entry_fares_low_cost.effect))} for low-cost and ${fmtPct(-Math.expm1(e.entry_fares_network.effect))} for network newcomers.</li>
+    <li><b>Fares:</b> market fares in the Route Checker are moved to today's prices with the airline-fare CPI (×${m.fare_cpi.factor.toFixed(3)}). Cut tests are repeated under four overhead splits (the airline's own expense lines, all by seats, all by passengers, all by seat-miles).</li>
+    <li><b>Database:</b> every table is in one DuckDB file you can open from Python, R or SQL. See the repository README.</li>
+  </ul></details>`;
 }
 
 (async function main() {

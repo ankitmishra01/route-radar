@@ -68,7 +68,7 @@ function checkDomestic(D, A, B, dist) {
   if (best && best.margin < 0) r.cons.unshift(`estimated to lose ${fmtMoney(-best.margin)} a year at ${best.prof.name} cost levels`);
   if (best && best.margin > 0) r.pros.unshift(`estimated operating profit of ${fmtMoney(best.margin)} a year`);
   if (best && best.cann > 0 && best.netMargin < best.margin * 0.9)
-    r.cons.unshift(`${best.prof.name} already sells ${fmtMoney(best.cann)} a year of connecting tickets here; about half of that moves onto the new flight`);
+    r.cons.unshift(`${best.prof.name} already earns ${fmtMoney(best.cann)} a year flying these travellers on connecting flights. About half of them would switch to the nonstop, so that money stops paying for those connecting flights: profit after this is ${fmtMoney(best.netMargin)} a year, not ${fmtMoney(best.margin)}`);
   if (!p || !p.od) {
     r.pros = r.pros.filter((x) => x !== LAUNCH_PHRASES.nonstop_share[1]);
     r.cons.unshift("almost no one buys tickets between these airports today");
@@ -179,7 +179,13 @@ function checkInternational(D, A, B, dist) {
   } else if (countryPax >= need3x) {
     kind = "warn"; label = "Marginal";
     pros.push(`${fmtInt(countryPax)} passengers a year fly nonstop between the US and ${countryName}`);
-    cons.push(`a new route would split that traffic with existing flights`);
+    // the passengers are real but already flown: say who carries them and what share a new flight must win
+    const routesNow = d3.rollups(rows, (v) => d3.sum(v, (r) => r[4]), (r) => `${r[0]}–${r[1]}`).sort((x, y) => y[1] - x[1]);
+    const share = need3x / countryPax;
+    cons.push(`those passengers already have ${fmtInt(routesNow.length)} nonstop route${routesNow.length === 1 ? "" : "s"} to choose from (busiest: ${routesNow[0][0]}, ${fmtInt(routesNow[0][1])} a year)`);
+    cons.push(share >= 0.15
+      ? `just to fill 3 round trips a week, ${us.i}–${fx.i} would have to win ${fmtPct(share)} of all US–${countryName} travellers, most of them from flights they use today; the airlines on those routes can cut fares to keep them`
+      : `3 round trips a week need ${fmtInt(need3x)} passengers a year, ${fmtPct(share)} of all US–${countryName} travellers, but they would all have to start their trip near ${us.i}; public data doesn't show how many do, and today they fly from other airports`);
   } else {
     kind = "bad"; label = "Not viable";
     cons.push(`only ${fmtInt(countryPax)} passengers a year fly nonstop between the US and ${countryName}, short of the ~${fmtInt(need3x)} a 3-times-weekly flight needs`);

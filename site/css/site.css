@@ -270,7 +270,7 @@ button.btn-quiet:hover { background: var(--water); }
 /* calibration chart */
 .calib { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; }
 @media (max-width: 760px) { .calib { grid-template-columns: 1fr; } }
-.calib svg { width: 100%; height: auto; overflow: visible; }
+.calib svg { width: 100%; max-width: 420px; height: auto; overflow: visible; }
 .calib .axis text { font: 12px var(--font); fill: var(--ink-2); }
 .calib .axis path, .calib .axis line { stroke: var(--rule); }
 .calib .grid line { stroke: #e7edf1; }
