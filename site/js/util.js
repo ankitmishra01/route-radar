@@ -15,7 +15,7 @@ export function fmtMoney(x) {
 }
 export const fmtPct = (x, d = 0) => (x == null || !isFinite(x) ? "–" : `${(x * 100).toFixed(d)}%`);
 export const fmtSignedPct = (x) => (x == null || !isFinite(x) ? "–" : `${x >= 0 ? "+" : "−"}${Math.abs(x * 100).toFixed(0)}%`);
-export const fmtMi = (x) => `${fmtInt(x)} mi`;
+export const fmtMi = (x) => `${fmtInt(x)}\u00a0mi`;
 
 export function haversine(a, b) {
   const r = Math.PI / 180;

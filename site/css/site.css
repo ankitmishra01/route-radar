@@ -47,7 +47,7 @@ h3 { font-size: 19px; }
 .sub, .lede { color: var(--ink-2); max-width: 68ch; margin: 8px 0 0; }
 
 /* left rail: section navigation; a scrollable strip on narrow screens */
-:root { --rail: 216px; }
+:root { --rail: 216px; --gutter: clamp(22px, 4vw, 48px); }
 body { padding-left: var(--rail); }
 .rail {
   position: fixed; inset: 0 auto 0 0; width: var(--rail); z-index: 40;
@@ -220,7 +220,8 @@ button.ghost:hover { background: var(--water); }
 .bar-mini { height: 6px; background: var(--launch); border-radius: 0 3px 3px 0; display: block; }
 
 /* airlines */
-.airlines, .backtest, .method { padding: 56px clamp(16px, 3vw, 40px); }
+.airlines, .national, .backtest, .method { padding: 56px var(--gutter); }
+.national { border-top: 1px solid var(--rule); }
 .section-head { margin-bottom: 20px; }
 .picker { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 18px; }
 .picker button { background: var(--paper); color: var(--ink); border: 1px solid var(--rule); font-size: 15px; padding: 7px 12px; }
@@ -297,7 +298,7 @@ button.ghost:hover { background: var(--water); }
 .method-toc a:hover, .method-toc a:focus-visible { color: var(--ink); text-decoration: underline; }
 .prose h3[id] { scroll-margin-top: 76px; }
 @media (max-width: 960px) {
-  .bt-more, .method-grid { grid-template-columns: 1fr; }
+  .bt-more, .method-grid { grid-template-columns: minmax(0, 1fr); }
   .method-toc { display: none; }
   .hit-row { grid-template-columns: 1fr; gap: 6px; }
 }
@@ -306,10 +307,10 @@ button.ghost:hover { background: var(--water); }
 .prose { max-width: 72ch; }
 .prose h3 { margin: 26px 0 6px; }
 .prose p, .prose li { color: #24385a; }
-.prose table { border-collapse: collapse; font-size: 14px; margin: 10px 0; }
+.prose table { border-collapse: collapse; font-size: 14px; margin: 10px 0; display: block; max-width: 100%; overflow-x: auto; }
 .prose td, .prose th { border-bottom: 1px solid var(--rule); padding: 5px 10px 5px 0; text-align: left; }
 
-.foot { padding: 28px clamp(16px, 3vw, 40px); color: var(--ink-2); font-size: 14px; background: var(--water); }
+.foot { padding: 28px var(--gutter); color: var(--ink-2); font-size: 14px; background: var(--water); }
 
 .tooltip {
   position: fixed; pointer-events: none; z-index: 40; background: var(--paper); color: var(--ink);
@@ -403,18 +404,18 @@ button.btn-quiet:hover { background: var(--water); }
 
 /* proof strip under the opening map */
 .proof { background: var(--paper); border-bottom: 1px solid var(--rule); }
-.proof ul { list-style: none; margin: 0 auto; padding: 22px 40px; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 28px; max-width: 1360px; }
+.proof ul { list-style: none; margin: 0 auto; padding: 22px var(--gutter); display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 28px; max-width: 1360px; }
 @media (max-width: 1180px) { .proof ul { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .proof a { display: block; color: inherit; text-decoration: none; border-left: 3px solid var(--course); padding-left: 14px; }
 .proof a:hover b, .proof a:focus-visible b { text-decoration: underline; }
 .proof b { display: block; font: 700 30px/1.1 var(--font-cond); color: var(--ink); margin-bottom: 4px; }
 .proof span { font-size: 15px; color: var(--ink-2); line-height: 1.4; }
-@media (max-width: 760px) { .proof ul { grid-template-columns: minmax(0, 1fr); gap: 16px; padding: 18px 20px; } }
+@media (max-width: 760px) { .proof ul { grid-template-columns: minmax(0, 1fr); gap: 16px; padding: 18px var(--gutter); } }
 .foot p + p { margin-top: 6px; }
 .prose table td + td, .prose table th + th { text-align: right; padding-left: 14px; }
 
 /* Canada–US */
-.canada, .ultra { padding: 56px clamp(16px, 3vw, 40px); border-top: 1px solid var(--rule); }
+.canada, .ultra { padding: 56px var(--gutter); border-top: 1px solid var(--rule); }
 .ultra #ultra-body > p { max-width: 72ch; }
 .cb-top { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 24px; margin: 4px 0 28px; }
 .cb-stat { display: flex; flex-direction: column; gap: 6px; border-left: 3px solid var(--course); padding-left: 14px; color: var(--ink-2); font-size: 14px; line-height: 1.4; }
@@ -473,7 +474,7 @@ button.btn-quiet:hover { background: var(--water); }
 .chip.idea .idea-k { font: 500 11.5px var(--font); color: var(--ink-2); }
 .try-label { margin-right: 2px; }
 /* region-by-region lists */
-.regions { padding: 56px clamp(16px, 3vw, 40px); border-top: 1px solid var(--rule); }
+.regions { padding: 56px var(--gutter); border-top: 1px solid var(--rule); }
 .region-table { max-width: 980px; margin-top: 14px; }
 .region-table tbody tr { cursor: pointer; }
 .region-table tbody tr:hover, .region-table tbody tr:focus-visible { background: var(--water); outline: none; }

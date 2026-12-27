@@ -284,7 +284,7 @@ async function initProof(D) {
     `<li><a href="${href}"><b>${esc(big)}</b><span>${esc(txt)}</span></a></li>`).join("");
 }
 
-const fmtMiles = (m) => `${fmtInt(m)} mi`;
+const fmtMiles = (m) => `${fmtInt(m)}\u00a0mi`;
 
 /** Route cards under the search and the region-by-region lists, from data/global/ideas.json. */
 async function initIdeas(D, pickRoute) {
