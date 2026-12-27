@@ -24,9 +24,10 @@ def test_launch_rule():
     assert _launched(con, "monthly", "a", "b", "AAA", "ZZZ", 201801) is None
 
 
-def test_global_ledger_frozen_and_scored(tmp_path):
-    """World picks are written once, stay pending until a later year exists, then count real routes."""
+def test_global_ledger_frozen_and_scored(tmp_path, monkeypatch):
+    """World picks are written once (only on purpose), stay pending until a later year exists, then count real routes."""
     import json
+    monkeypatch.setenv("FREEZE_WORLD_LIST", "1")
     from route_radar.ledger import run_global
     g = tmp_path / "global"
     g.mkdir()
@@ -66,3 +67,33 @@ def test_global_withdrawn_pick_not_counted(tmp_path):
     b = run_global(tmp_path)["books"][0]
     assert b["n"] == 1 and b["n_withdrawn"] == 1 and b["hits"] == 0
     assert all("withdrawn" in p for r in b["regions"] for p in r["picks"] if p["b"] == "CPT" and p["a"] == "CDG")
+
+
+def test_global_ledger_not_frozen_by_accident(tmp_path, monkeypatch):
+    """A new data year alone does not publish a new world list."""
+    import json
+    from route_radar.ledger import run_global
+    monkeypatch.delenv("FREEZE_WORLD_LIST", raising=False)
+    g = tmp_path / "global"; g.mkdir()
+    (g / "ideas.json").write_text(json.dumps({"year": 2026, "regions": []}))
+    (g / "observed.json").write_text(json.dumps({"year": 2026, "cols": ["a", "b", "pax", "src"], "rows": []}))
+    run_global(tmp_path)
+    assert not (tmp_path / "ledger" / "global-2026.json").exists()
+
+
+def test_global_ledger_old_window_cannot_score(tmp_path):
+    """A count from a window that starts in the base year (Eurostat 2024) is not a hit; a newer one is."""
+    import json
+    from route_radar.ledger import run_global
+    led = tmp_path / "ledger"; led.mkdir()
+    g = tmp_path / "global"; g.mkdir()
+    (led / "global-2024.json").write_text(json.dumps({"data_year": 2024, "published": "2026-12-27", "rule": "r",
+        "regions": [{"key": "eu", "name": "Europe", "picks": [{"a": "AYT", "b": "FCO", "pax_est": 1, "p": 0.5},
+                                                               {"a": "DEL", "b": "BER", "pax_est": 1, "p": 0.5}]}]}))
+    (g / "ideas.json").write_text(json.dumps({"year": 2026, "regions": []}))
+    (g / "observed.json").write_text(json.dumps({"year": 2026, "cols": ["a", "b", "pax", "src"],
+        "windows": {"ESTAT": {"start": 202401, "end": 202412, "months": 12},
+                    "DGCA": {"intl": {"start": 202501, "end": 202512, "months": 12}}},
+        "rows": [["AYT", "FCO", 50000, "ESTAT"], ["BER", "DEL", 30000, "DGCA"]]}))
+    b = run_global(tmp_path)["books"][0]
+    assert b["hits"] == 1 and b["pending"] and b["sources_behind"] == ["ESTAT"]

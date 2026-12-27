@@ -84,7 +84,7 @@ def estat_airports() -> set:
     global _ESTAT_APTS
     if _ESTAT_APTS is None:
         from .sources.eurostat import reporting_airports
-        _ESTAT_APTS = reporting_airports(observed.YEAR)
+        _ESTAT_APTS = reporting_airports(observed.build().attrs["windows"]["Eurostat"]["end"] // 100)
     return _ESTAT_APTS
 
 

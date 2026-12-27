@@ -503,6 +503,7 @@ export function checkRoute(D, A, B) {
 
 /** The source that would count this pair if it flew: one end in a country whose statistics list
  * every route touching it (Australia's and Taiwan's: international routes only). */
+const CC_SRC = { US: "T100", GB: "CAA", IN: "DGCA", BR: "ANAC", AU: "BITRE", TW: "TWCAA" };
 const COUNTRY_SRC = { US: "US DOT T-100", GB: "the UK Civil Aviation Authority", IN: "India's DGCA", BR: "Brazil's ANAC", AU: "Australia's BITRE", TW: "Taiwan's Civil Aeronautics Administration" };
 export function coveringSource(G, A, B) {
   // Sources that list every route touching their country. Eurostat is not one: it lists each
@@ -523,7 +524,10 @@ export function coveringSource(G, A, B) {
 }
 
 // Airports a source counts together with a neighbour, so "no flights" there would be wrong
-const SHARED = { GOX: { with: "GOI", note: "India's DGCA counts Goa's two airports, Dabolim (GOI) and Mopa (GOX), together under GOI" } };
+// (international pairs only: DGCA's domestic tables have counted them apart since 2025)
+const SHARED_IN = { GOX: { with: "GOI", note: "India's DGCA counts Goa's two airports, Dabolim (GOI) and Mopa (GOX), together under GOI on international routes" },
+  NMI: { with: "BOM", note: "India's DGCA counts Mumbai's two airports, Chhatrapati Shivaji (BOM) and Navi Mumbai (NMI), together under BOM on international routes" } };
+const sharedFor = (X, A, B) => (A.cc !== B.cc ? SHARED_IN[X.iata] : null);
 
 const fmtMonth = (iso) => new Date(iso + "T12:00:00").toLocaleDateString("en-US", { month: "long", year: "numeric" });
 const UNLIKE = 0.02; // below this share of comparable pairs with a nonstop, the passenger figure is a sketch
@@ -546,9 +550,9 @@ async function checkGlobal(D, A, B, dist) {
   let html;
   if (e.observed) {
     const o = e.observed;
-    html = header(A, B, dist, badge("good", o.src === "BITRE" ? `Flown in ${G.obsYear} (nonstop or one stop)` : `Flown in ${G.obsYear}`));
-    html += figures([[fmtInt(o.pax), `passengers in ${G.obsYear}, both directions`], [SRC_NAME[o.src] || o.src, "source"]]);
-    html += `<p class="confidence">Observed, not estimated: ${esc(SRC_NAME[o.src] || o.src)} counts every passenger ${SHARED[e.A.iata] || SHARED[e.B.iata] ? "between these two cities (all of a city's airports together)" : "on this airport pair"}. ${o.pax < G.model.min_pax ? "Under 10,000 a year usually means occasional or charter flights rather than a regular route." : ""}</p>`;
+    html = header(A, B, dist, badge("good", o.src === "BITRE" ? "Flown (nonstop or one stop)" : "Flown"));
+    html += figures([[fmtInt(o.pax), `passengers in ${G.when(o.src, e.A.iata, e.B.iata)}, both directions`], [SRC_NAME[o.src] || o.src, "source"]]);
+    html += `<p class="confidence">Observed, not estimated: ${esc(SRC_NAME[o.src] || o.src)} counts every passenger ${sharedFor(e.A, e.A, e.B) || sharedFor(e.B, e.A, e.B) ? "between these two cities (all of a city's airports together)" : "on this airport pair"}. ${o.pax < G.model.min_pax ? "Under 10,000 a year usually means occasional or charter flights rather than a regular route." : ""}</p>`;
     // BITRE names foreign ports by city: the figure covers the city's other airports too
     if (o.src === "BITRE") html += `<p class="small">Australia's BITRE counts passengers where they board and leave the plane, so this pair may be served by a flight that stops on the way (Istanbul–Melbourne stops in Singapore). It cannot be told from a nonstop in BITRE's passenger table.</p>`;
     if (o.src === "BITRE") {
@@ -583,18 +587,18 @@ async function checkGlobal(D, A, B, dist) {
         [odds, "comparable pairs with a nonstop"]]);
     const seen = sch || lap ? null : coveringSource(G, e.A, e.B);
     const schedDate = G.schedRead ? fmtMonth(G.schedRead) : "recently";
-    if (sch) html += `<p class="confidence"><b>Flown now${sch.seasonal ? ", in season" : ""}.</b> The Wikipedia pages for these airports list ${sch.seasonal ? "seasonal" : ""} flights between them (read ${esc(schedDate)}; crowd-edited timetables, not a passenger count). These are almost always nonstop, but the tables also list some flights that stop on the way under one flight number. ${lap ? `${esc(SRC_NAME[lap.src] || lap.src)} last counted ${fmtInt(lap.pax)} passengers on it in ${lap.year} and published no figure for ${G.obsYear}.` : `No published source counts passengers on this pair for ${G.obsYear}.`} The first two figures are the model's estimate for a regular year-round nonstop${sch.seasonal ? ", so a seasonal service carries fewer" : ""}.</p>`;
-    else if (lap) html += `<p class="confidence"><b>Counted before, not in ${G.obsYear}.</b> ${esc(SRC_NAME[lap.src] || lap.src)} counted ${fmtInt(lap.pax)} passengers on this pair in ${lap.year} and publishes no figure for ${G.obsYear}. ${[e.A.cc, e.B.cc].includes("RU") && [e.A.cc, e.B.cc].some((c) => c !== "RU") ? "Most flights between Russia and Europe, the US and Canada stopped in 2022 under the airspace bans after the invasion of Ukraine." : "The route may have stopped, or the source may have left it out."} The first two figures are what a regular nonstop would carry.</p>`;
-    const shared = SHARED[e.A.iata] || SHARED[e.B.iata];
+    if (sch) html += `<p class="confidence"><b>Flown now${sch.seasonal ? ", in season" : ""}.</b> The Wikipedia pages for these airports list ${sch.seasonal ? "seasonal" : ""} flights between them (read ${esc(schedDate)}; crowd-edited timetables, not a passenger count). These are almost always nonstop, but the tables also list some flights that stop on the way under one flight number. ${lap ? `${esc(SRC_NAME[lap.src] || lap.src)} last counted ${fmtInt(lap.pax)} passengers on it in ${lap.year} and published no figure since.` : `No published source counts passengers on this pair in ${G.latest}.`} The first two figures are the model's estimate for a regular year-round nonstop${sch.seasonal ? ", so a seasonal service carries fewer" : ""}.</p>`;
+    else if (lap) html += `<p class="confidence"><b>Counted before, not now.</b> ${esc(SRC_NAME[lap.src] || lap.src)} counted ${fmtInt(lap.pax)} passengers on this pair in ${lap.year} and publishes no figure for ${G.when(lap.src)}. ${[e.A.cc, e.B.cc].includes("RU") && [e.A.cc, e.B.cc].some((c) => c !== "RU") ? "Most flights between Russia and Europe, the US and Canada stopped in 2022 under the airspace bans after the invasion of Ukraine." : "The route may have stopped, or the source may have left it out."} The first two figures are what a regular nonstop would carry.</p>`;
+    const shared = sharedFor(e.A, e.A, e.B) || sharedFor(e.B, e.A, e.B);
     const nb = servedNearby(G, e.A, e.B);
-    if (nb && !shared && !sch) html += `<p class="confidence"><b>The two cities are already linked.</b> ${esc(nb.a)}–${esc(nb.b)}, between airports within 80 km of these two, carried ${fmtInt(nb.pax)} passengers in ${G.obsYear} (${esc(SRC_NAME[nb.src] || nb.src)}). A nonstop on this exact pair would mostly split that traffic.</p>`;
+    if (nb && !shared && !sch) html += `<p class="confidence"><b>The two cities are already linked.</b> ${esc(nb.a)}–${esc(nb.b)}, between airports within 80 km of these two, carried ${fmtInt(nb.pax)} passengers in ${G.when(nb.src, nb.a, nb.b)} (${esc(SRC_NAME[nb.src] || nb.src)}). A nonstop on this exact pair would mostly split that traffic.</p>`;
     if ((seen || sch) && shared) html += `<p class="confidence"><b>Not counted separately.</b> ${esc(shared.note)}; check the pair with ${esc(shared.with)} for the published figure. The first two figures are what a regular nonstop would carry.</p>`;
-    else if (seen && seen.both) html += `<p class="confidence"><b>No regular nonstop in ${G.obsYear}.</b> Both airports report their routes to Eurostat, which shows none between them (or fewer than 1,000 passengers in the year), and neither airport's Wikipedia page lists a nonstop. The first two figures are what a regular nonstop would carry.</p>`;
-    else if (seen) html += `<p class="confidence"><b>No regular nonstop in ${G.obsYear}.</b> ${esc(seen.name)} counts passengers on every route to and from ${esc(D.countryName[seen.cc] || seen.cc)} and shows none on this pair (or fewer than 1,000 in the year). The first two figures are what a regular nonstop would carry.</p>`;
+    else if (seen && seen.both) html += `<p class="confidence"><b>No regular nonstop in ${G.when("ESTAT")}.</b> Both airports report their routes to Eurostat (its newest route figures), which shows none between them (or fewer than 1,000 passengers in the year), and neither airport's Wikipedia page lists a nonstop. The first two figures are what a regular nonstop would carry.</p>`;
+    else if (seen) html += `<p class="confidence"><b>No regular nonstop in ${G.when(CC_SRC[seen.cc], e.A.iata, e.B.iata)}.</b> ${esc(seen.name)} counts passengers on every route to and from ${esc(D.countryName[seen.cc] || seen.cc)} and shows none on this pair (or fewer than 1,000 in the year). The first two figures are what a regular nonstop would carry.</p>`;
     const ioCc = (G.model.intl_only || []).includes(e.A.cc) && e.A.cc === e.B.cc ? e.A.cc : null;
     const why = sch ? "Estimated:" : ioCc ? `Estimated: ${esc(D.countryName[ioCc] || ioCc)} publishes passengers on its international routes only${ioCc === "NO" ? " (Eurostat marks its domestic routes confidential)" : ""}, so a nonstop may already fly.`
       : `Estimated: no published source counts passengers on this pair, and neither airport's Wikipedia timetable lists a nonstop between them (read ${esc(schedDate)}). Those timetables are crowd-edited, so check the airlines before relying on it.`;
-    html += `<p class="confidence">${seen ? "How the estimate works:" : why} Learned from ${fmtInt(G.acc.training_routes)} routes flown in ${G.obsYear} in the US, UK, Europe, Brazil, Australia, India and Taiwan (population near each airport, income, airport size, distance, how many reporting countries each airport already reaches, and how many are within its reach). The likely range is set so that, on regions the model never saw, 8 in 10 real routes fell inside it. Passengers are both directions, including people connecting onward.</p>`;
+    html += `<p class="confidence">${seen ? "How the estimate works:" : why} Learned from ${fmtInt(G.acc.training_routes)} routes flown in ${G.latest} in the US, UK, Europe, Brazil, Australia, India and Taiwan (population near each airport, income, airport size, distance, how many reporting countries each airport already reaches, and how many are within its reach). The likely range is set so that, on regions the model never saw, 8 in 10 real routes fell inside it. Passengers are both directions, including people connecting onward.</p>`;
     const notes = [];
     if (!sch) notes.push(`Travel today: without a nonstop, people still make this trip by changing planes. A first nonstop grows travel between two airports by about ${fmtPct(grow)} (${fmtPct(Math.exp(st.lo) - 1)}–${fmtPct(Math.exp(st.hi) - 1)}, measured on ${fmtInt(st.n_treated)} US airport pairs that gained one), so about ${fmtInt(today[0])} a year (${fmtInt(today[1])}–${fmtInt(today[2])}) likely travel it today. This is the nonstop figure with that growth taken out, not a count: no free source counts connecting trips between these airports, and the ${fmtPct(grow)} comes from US routes.${unlike ? " Few pairs like this one have a nonstop, so this is an upper bound too." : ""}${nb ? ` Some of these travellers already fly ${nb.a}–${nb.b} nearby.` : ""}`);
     if (e.remote && !sch) notes.push(`Neither airport's country publishes route statistics, so the "comparable pairs" figure is corrected upward by how far the model fell short when whole regions were hidden from it (Asia, Africa, Latin America and Oceania together). For the most isolated places it may still be low.`);
@@ -605,7 +609,7 @@ async function checkGlobal(D, A, B, dist) {
     }
     const thru = G.through.get(A.i < B.i ? `${A.i}-${B.i}` : `${B.i}-${A.i}`);
     const thruSrc = SRC_NAME[G.throughSrc.get(A.i < B.i ? `${A.i}-${B.i}` : `${B.i}-${A.i}`)] || "A published source";
-    if (thru) notes.push(`Demand already exists: ${thruSrc} counted ${fmtInt(thru)} passengers in ${G.obsYear} who boarded at one of these airports and left the plane at the other, on flights that stop on the way (no nonstop flown in ${G.obsYear} is this long). That is the market a nonstop would first win.`);
+    if (thru) notes.push(`Demand already exists: ${thruSrc} counted ${fmtInt(thru)} passengers in ${G.when(G.throughSrc.get(A.i < B.i ? `${A.i}-${B.i}` : `${B.i}-${A.i}`) || "BITRE")} who boarded at one of these airports and left the plane at the other, on flights that stop on the way (no nonstop flown in that period is this long). That is the market a nonstop would first win.`);
     if (notes.length) html += `<ul class="facts">${notes.map((n) => `<li>${esc(n)}</li>`).join("")}</ul>`;
   }
   const hoursFor = (d) => D.meta.airtime.c + D.meta.airtime.k * d;
@@ -617,7 +621,7 @@ async function checkGlobal(D, A, B, dist) {
     const reach = Math.max(...D.meta.aircraft.map(usable));
     const opts = oneStop(G, A.i, B.i, reach, hoursFor);
     if (opts.length) {
-      const leg = (l) => `${esc(l.from)}–${esc(l.to)} ${fmtMi(l.dist)} (${l.observed != null ? `flown: ${fmtInt(l.observed)} passengers in ${G.obsYear}` : `${l.p >= 0.1 ? Math.round(l.p * 100) : l.p >= 0.01 ? (l.p * 100).toFixed(0) : "under 1"} in 100 comparable pairs have a nonstop`})`;
+      const leg = (l) => `${esc(l.from)}–${esc(l.to)} ${fmtMi(l.dist)} (${l.observed != null ? `flown: ${fmtInt(l.observed)} passengers a year` : `${l.p >= 0.1 ? Math.round(l.p * 100) : l.p >= 0.01 ? (l.p * 100).toFixed(0) : "under 1"} in 100 comparable pairs have a nonstop`})`;
       html += `<h3>Ways to make the trip with one stop</h3><ul class="facts">${opts.map((o) => `<li><b>Via ${esc(o.hub.iata)}</b> (${esc(o.hub.city || o.hub.name)}): ${leg(o.legs[0])}, then ${leg(o.legs[1])}. About ${o.hours.toFixed(0)} hours in the air, ${fmtPct(o.dist / dist - 1)} longer than the straight line.</li>`).join("")}</ul>
         <p class="small">Hubs where both legs are within an airliner's reach and the detour is under 40%, best-evidenced first. "Flown" means a source counts passengers on that leg; other legs show how often comparable pairs have a nonstop. Real schedules may differ: no global timetable is used.</p>`;
     }
@@ -628,7 +632,7 @@ async function checkGlobal(D, A, B, dist) {
   html += canadaTravelBlock(D, G, A, B);
   if (A.co === "CA" || B.co === "CA") html += canadaSectorBlock(D, A, B);
   html += aircraftBlock(D, dist, A, B);
-  html += `<p class="small">Sources: ${G.obsYear} traffic from US DOT T-100, UK CAA airport data (Tables 12.1 and 12.2), Brazil ANAC open data${G.sources?.includes("BITRE") ? ", Australia BITRE" : ""}, India DGCA, Taiwan CAA and Eurostat (avia_par); scheduled nonstops from the destination tables of English Wikipedia's airport pages (CC BY-SA 4.0)${G.schedRead ? `, read ${esc(fmtMonth(G.schedRead))}` : ""}; population within 100 km from GeoNames; GDP per person from the World Bank${[e.A, e.B].some((x) => x.cc === "TW") ? " (Taiwan from the Maddison Project, scaled to World Bank dollars)" : ""}; airport sizes from Wikidata where published.</p>`;
+  html += `<p class="small">Sources: traffic for ${G.latest} (US ${esc(G.when("T100"))}, UK ${esc(G.when("CAA"))}, Brazil ${esc(G.when("ANAC"))}, Australia ${esc(G.when("BITRE"))}, India international ${esc(G.when("DGCA"))} and domestic ${esc(G.when("DGCA", "DEL", "BOM"))}, Taiwan ${esc(G.when("TWCAA"))}, Eurostat ${esc(G.when("ESTAT"))}, its newest route figures) from US DOT T-100, UK CAA airport data (Tables 12.1 and 12.2), Brazil ANAC open data${G.sources?.includes("BITRE") ? ", Australia BITRE" : ""}, India DGCA, Taiwan CAA and Eurostat (avia_par); scheduled nonstops from the destination tables of English Wikipedia's airport pages (CC BY-SA 4.0)${G.schedRead ? `, read ${esc(fmtMonth(G.schedRead))}` : ""}; population within 100 km from GeoNames; GDP per person from the World Bank${[e.A, e.B].some((x) => x.cc === "TW") ? " (Taiwan from the Maddison Project, scaled to World Bank dollars)" : ""}; airport sizes from Wikidata where published.</p>`;
   return html;
 }
 
@@ -716,6 +720,7 @@ export async function exploreGlobal(D, apt) {
   if (!A) return [];
   const reach = Math.max(...D.meta.aircraft.map(usable));
   D.obsYear = G.obsYear;
+  D.latest = G.latest;
   const io = G.model.intl_only || ["AU", "TW"];
   const cov = new Set(G.model.covered.filter((c) => !io.includes(c)));
   // only airports with evidence of flights in the year: counted by a source, or (where no
@@ -724,7 +729,7 @@ export async function exploreGlobal(D, apt) {
   const out = [];
   const nearA = nearActive(G, A);
   for (const B of G.apt.values()) {
-    if (B.iata === A.iata || SHARED[B.iata] || !(B.large || B.conn >= 1) || !flying(B)) continue;
+    if (B.iata === A.iata || sharedFor(B, A, B) || sharedFor(A, A, B) || !(B.large || B.conn >= 1) || !flying(B)) continue;
     const d = distMi(A, B);
     if (d < 150 || d > reach) continue;
     const e = estimate(G, A.iata, B.iata);
@@ -748,10 +753,10 @@ export function exploreGlobalHtml(D, apt, recs) {
   const place = [apt.c, D.countryName[apt.co]].filter(Boolean).join(", ");
   if (!recs.length) return `<div class="route-name">${esc(apt.i)}</div><p>No likely new nonstop from ${esc(apt.i)} was found within an airliner's reach.</p>`;
   return `<div class="route-name">Likeliest new nonstops from ${esc(apt.i)}</div>
-    <div class="route-sub">${esc(place)} · pairs a published source covers, with no flights in ${esc(String(D.obsYear))}</div>
+    <div class="route-sub">${esc(place)} · pairs a published source covers, with no flights in ${esc(D.latest)}</div>
     <table class="carrier-table"><thead><tr><th>Route</th><th class="n">Passengers a year</th><th class="n">Comparable pairs with a nonstop</th></tr></thead><tbody>
     ${recs.map((r) => `<tr><td><b>${esc(apt.i)}–${esc(r.other)}</b><br><span class="small">${esc([r.apt.c, D.countryName[r.apt.co]].filter(Boolean).join(", "))} · ${fmtMi(r.dist)}</span></td><td class="n">${fmtInt(roundPax(r.pax))}</td><td class="n">${oddsText(r.p)}</td></tr>`).join("")}
-    </tbody></table><p class="small">Estimated by the global model: passengers a regular nonstop would carry, ranked by that figure times how often comparable pairs have one. Each pair has one end in a country whose statistics list every route (the US, UK, Europe, India, Brazil, or Australia and Taiwan internationally), and those statistics show no regular flights in ${esc(String(D.obsYear))}. Pairs no source covers are left out, because they may already fly. Check any pair with the form for the full verdict.</p>`;
+    </tbody></table><p class="small">Estimated by the global model: passengers a regular nonstop would carry, ranked by that figure times how often comparable pairs have one. Each pair has one end in a country whose statistics list every route (the US, UK, Europe, India, Brazil, or Australia and Taiwan internationally), and those statistics show no regular flights in their latest 12 months (Eurostat: 2024, its newest route figures). Pairs no source covers are left out, because they may already fly. Check any pair with the form for the full verdict.</p>`;
 }
 
 export function exploreGlobalTip(D, apt) {

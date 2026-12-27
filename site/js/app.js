@@ -7,7 +7,26 @@ import { initAirlines } from "./airlines.js";
 import { initNational } from "./national.js";
 import { initCanada } from "./canada.js";
 import { initUltra } from "./ultra.js";
+import { periodText, fmtYm } from "./global.js";
 import { esc, fmtInt, fmtMoney, fmtPct, hideTip, showTip, getJSON } from "./util.js";
+
+/** The months behind a source's count in a file with "windows" (India: domestic or international). */
+function whenOf(D, obj, src, a, b) {
+  let w = obj.windows?.[src];
+  if (w && !("start" in w)) w = D.apt.get(a)?.co === "IN" && D.apt.get(b)?.co === "IN" ? w.dom : w.intl;
+  return periodText(w, obj.year);
+}
+const LATEST = "the latest 12 months each source has published";
+const WIN_NAME = { T100: "US", CAA: "UK", ANAC: "Brazil", BITRE: "Australia", TWCAA: "Taiwan", ESTAT: "Eurostat" };
+/** " (US: the 12 months to Sep 2026; ...)" from meta.global.windows; refreshed every six months. */
+function winList(D) {
+  const w = D.meta.global?.windows;
+  if (!w) return "";
+  const parts = Object.entries(WIN_NAME).filter(([k]) => w[k]).map(([k, n]) => `${n}: ${periodText(w[k])}${k === "ESTAT" ? ", its newest route tables" : ""}`);
+  if (w.DGCA?.intl) parts.push(`India international: ${periodText(w.DGCA.intl)}`);
+  if (w.DGCA?.dom) parts.push(`India domestic: ${periodText(w.DGCA.dom)}`);
+  return ` (${parts.join("; ")}; refreshed every January and July)`;
+}
 
 const brandCache = new Map();
 const loadBrand = (b) => {
@@ -156,7 +175,7 @@ async function initChecker(D) {
       const head = `<b>${esc(a)}–${esc(b)}</b><br>${place(l.A)} to ${place(l.B)}`;
       const body = kind === "est"
         ? `<br><span class="tip-est">Estimated</span>: no published passenger count covers this pair, so the model puts it at ${lo != null ? `${roundPax(lo)}–${roundPax(hi)}` : `about ${roundPax(pax)}`} passengers a year. Many of these routes already fly.`
-        : `<br>${fmtInt(pax)} passengers in ${esc(String(net.year))}, counted by ${esc(SRC_NAME[x] || x)}.`;
+        : `<br>${fmtInt(pax)} passengers in ${esc(whenOf(D, net, x, a, b))}, counted by ${esc(SRC_NAME[x] || x)}.`;
       showTip(e, `${head}${body}<br><span class="tip-act">Click to check this route</span>`);
     },
     arcClick: (l) => { hideTip(); checkPair(l.row[0], l.row[1]); },
@@ -186,7 +205,7 @@ function legend(net, explore, D_) {
   const best = new Map();
   for (const [c, p] of [...tot].sort((x, y) => y[1] - x[1])) { const a = apt(c); if (a && !best.has(region(a))) best.set(region(a), c); }
   const top = [...best].sort((x, y) => x[0] - y[0]).map(([, c]) => c);
-  el.innerHTML = `<p class="lg-title">Busiest routes, ${esc(String(net.year))}</p>
+  el.innerHTML = `<p class="lg-title">Busiest routes, latest 12 months</p>
     <p><svg width="28" height="8" aria-hidden="true"><line x1="1" y1="4" x2="27" y2="4" class="lg-pub"/></svg><span>${fmtInt(net.n_published)} with published passenger counts (US, UK, Europe, India, Brazil, Australia, Taiwan)</span></p>
     <p><svg width="28" height="8" aria-hidden="true"><line x1="1" y1="4" x2="27" y2="4" class="lg-est"/></svg><span>${fmtInt(net.n_estimated)} estimated, where no country publishes route data</span></p>
     <p class="lg-hint">${matchMedia("(hover: none)").matches ? "Tap a line to check the route, or an airport for its best new routes" : "Hover a line for its passengers; click it to check the route, or click an airport for its best new routes"}:
@@ -233,7 +252,7 @@ async function worldBooks() {
         : `<span class="pick${(p.pax_seen || 0) >= 10000 ? " hit" : ""}" title="${esc(`${fmtPct(p.p, 0)} chance comparable pairs have a nonstop; about ${fmtInt(p.pax_est)} passengers a year estimated${p.pax_seen != null ? `; ${fmtInt(p.pax_seen)} counted` : ""}`)}">${esc(`${p.a}–${p.b}`)}</span>`).join("")}</span></div>`).join("");
     const wd = b.withdrawn || [];
     const head = b.pending
-      ? `<b>${fmtInt(b.n)} world picks</b>${b.n_withdrawn ? ` (${fmtInt(b.n_withdrawn)} withdrawn)` : ""}, frozen ${esc(fmtDate(b.published))} from ${b.data_year} counts. They are checked when the statistics agencies publish ${b.data_year + 1} totals.`
+      ? `<b>${fmtInt(b.n)} world picks</b>${b.n_withdrawn ? ` (${fmtInt(b.n_withdrawn)} withdrawn)` : ""}, frozen ${esc(fmtDate(b.published))} from ${b.data_year} counts. ${b.hits ? `So far ${fmtInt(b.hits)} ${b.hits === 1 ? "has" : "have"} been counted at 10,000+ passengers in a source's newest 12 months (all after ${b.data_year}). ` : ""}${(b.sources_behind || []).length ? `The final score waits for ${esc(b.sources_behind.map((k) => SRC_NAME[k] || k).join(" and "))}, whose route figures still end in ${b.data_year}.` : `They are checked when the statistics agencies publish ${b.data_year + 1} totals.`}`
       : `<b>${fmtInt(b.hits)} of ${fmtInt(b.n)}</b> world picks launched, checked against ${b.observed_year} counts. Frozen ${esc(fmtDate(b.published))}.`;
     const wdNote = wd.length ? `<p class="small">Withdrawn (struck through, not counted), ${esc(fmtDate(wd[0].date))}: ${wd.map((w) => `${esc(`${w.a}–${w.b}`)} (${esc(w.why)})`).join("; ")}</p>` : "";
     return `<div class="track-book"><p class="track-head">${head}</p>${rows}${wdNote}<p class="small">A world pick counts when ${esc(b.rule)}. A pair listed in two regions counts once.</p></div>`;
@@ -271,7 +290,7 @@ async function initProof(D) {
   const auc = d3.median(acc.exists_holdout, (r) => r.auc);
   const items = [
     [fmtInt(D.airports.length), `airports anywhere in the world can be checked against each other, by city, airport or code`, "#checker"],
-    [fmtInt(wn.n_published_all), `routes with ${wn.year} passenger counts from ${agencies} official sources (aviation regulators, transport bureaus and Eurostat)${chk ? `, with ${fmtInt(chk.n)} automated data checks on every build` : ""}`, "#method"],
+    [fmtInt(wn.n_published_all), `routes with passenger counts for ${LATEST} (to ${esc(fmtYm(Math.max(...Object.values(wn.windows || {}).flatMap((w) => ("end" in w ? [w.end] : Object.values(w).filter(Boolean).map((v) => v.end))))))}) from ${agencies} official sources (aviation regulators, transport bureaus and Eurostat)${chk ? `, with ${fmtInt(chk.n)} automated data checks on every build` : ""}`, "#method"],
     [`${Math.round(auc * 100)} in 100`, `times the model ranked a real route above a pair nobody flies, tested on whole regions it never saw (${acc.exists_holdout.map((r) => r.region.replace(/ \(.*\)/, "")).join(", ")})`, "#method"],
   ];
   const us = L && L.books.length ? L.books[L.books.length - 1] : null;  // the oldest list is scored first
@@ -296,11 +315,10 @@ async function initIdeas(D, pickRoute) {
   const A = (c) => D.apt.get(c) || { i: c, c };
   // the city people know: the metro name where the airport's town is a suburb, without "(district)"
   const city = (c) => esc(METRO[c] || String(A(c).c || c).replace(/\s*\(.*\)\s*$/, ""));
-  const yr = esc(String(I.year));
   const text = {
-    gap: (k) => ["Biggest gap", `No nonstop in ${yr}; about ${fmtInt(k.pax)} passengers a year if one ran (${oddsText(k.p)} comparable pairs have one)`],
-    busiest: (k) => ["Busiest route counted", `${fmtInt(k.pax)} passengers in ${yr} (${SRC_NAME[k.src] || k.src})`],
-    longest: (k) => ["Longest route counted", `${fmtMiles(k.dist)}, ${fmtInt(k.pax)} passengers in ${yr}`],
+    gap: (k) => ["Biggest gap", `No nonstop in the latest data; about ${fmtInt(k.pax)} passengers a year if one ran (${oddsText(k.p)} comparable pairs have one)`],
+    busiest: (k) => ["Busiest route counted", `${fmtInt(k.pax)} passengers in ${esc(whenOf(D, I, k.src, k.a, k.b))} (${SRC_NAME[k.src] || k.src})`],
+    longest: (k) => ["Longest route counted", `${fmtMiles(k.dist)}, ${fmtInt(k.pax)} passengers in ${esc(whenOf(D, I, k.src, k.a, k.b))}`],
     estimated: (k) => ["Busiest route nobody publishes", `Estimated ${fmtInt(roundEst(k.lo))}–${fmtInt(roundEst(k.hi))} passengers a year`],
   };
   const tryEl = document.querySelector(".try");
@@ -311,7 +329,7 @@ async function initIdeas(D, pickRoute) {
 
   // region tabs
   const tabs = document.getElementById("region-tabs"), body = document.getElementById("region-body");
-  document.getElementById("regions-sub").textContent = `Pairs with no regular nonstop in ${I.year} that an official source would count if they flew (so we know they don't) and that no airport's timetable lists today, ranked by the passengers a nonstop would carry times how often comparable pairs have one. Pairs no agency covers are left out, because they may already fly. Click a route for the full check.`;
+  document.getElementById("regions-sub").textContent = `Pairs with no regular nonstop in ${LATEST} that an official source would count if they flew (so we know they don't) and that no airport's timetable lists today, ranked by the passengers a nonstop would carry times how often comparable pairs have one. Pairs no agency covers are left out, because they may already fly. Click a route for the full check.`;
   const show = (key) => {
     const R = I.regions.find((r) => r.key === key);
     tabs.querySelectorAll("button").forEach((b) => b.setAttribute("aria-selected", b.dataset.key === key ? "true" : "false"));
@@ -472,7 +490,7 @@ function initMethod(D) {
     <li>Airport-specific fees, crew bases, gate and slot costs, and whether a spare plane exists. Federal distance limits at LaGuardia and Reagan National are applied.</li>
     <li>Ticket data comes out about a year late, so today's routes are priced with fares from a year earlier, then matched to what each airline reported.</li>
     <li>International checks use traffic and aircraft range only: there is no public fare data for them. Canada–US gets its own launch model and traffic tables, but no margins: Canadian airlines publish no route costs.</li>
-    <li><b>Anywhere else in the world:</b> pairs with no US airport show 2024 passenger counts where the UK Civil Aviation Authority, Brazil's ANAC, Australia's BITRE, India's DGCA, Taiwan's CAA or Eurostat publishes them. Otherwise they get an estimate of yearly passengers if a regular nonstop ran, learned from ${fmtInt(D.meta.global.training_routes)} real routes flown in ${D.meta.global.year} in those places, with a likely range. Tested on whole regions the model never saw (${esc(D.meta.global.regions.join("; "))}), the range is set so 8 in 10 real routes fell inside it. Fares outside the US are estimated from US airlines' own average international fares at the same trip length, and costs can be scaled to another airline's published cost per seat-km: both are estimates, labelled where they appear. Estimates for pairs far from any region with route data (Africa, much of Asia) rest on comparisons with routes elsewhere.</li>
+    <li><b>Anywhere else in the world:</b> pairs with no US airport show passenger counts for ${LATEST} where the UK Civil Aviation Authority, Brazil's ANAC, Australia's BITRE, India's DGCA, Taiwan's CAA or Eurostat publishes them${winList(D)}. Otherwise they get an estimate of yearly passengers if a regular nonstop ran, learned from ${fmtInt(D.meta.global.training_routes)} real routes flown in those months in those places, with a likely range. Tested on whole regions the model never saw (${esc(D.meta.global.regions.join("; "))}), the range is set so 8 in 10 real routes fell inside it. Fares outside the US are estimated from US airlines' own average international fares at the same trip length, and costs can be scaled to another airline's published cost per seat-km: both are estimates, labelled where they appear. Estimates for pairs far from any region with route data (Africa, much of Asia) rest on comparisons with routes elsewhere.</li>
     <li>Canada publishes no traffic by route except to the US. Pairs with a Canadian airport add Statistics Canada's visitor counts by airport and country (table 24-10-0055) and Canadians' trips abroad (24-10-0081), plus each airport's traffic (23-10-0253). Statistics Canada's Canada–US city-pair trip counts stop at 2018.</li>
     <li>Airport rules are applied: LaGuardia's and Reagan National's distance limits, and Toronto City (YTZ), where only turboprops may fly.</li>
     <li>Connecting revenue assumes those passengers would be lost with the route. Some would rebook with the same airline, so the real figure is lower.</li>

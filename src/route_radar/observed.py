@@ -8,7 +8,9 @@ Priority when a pair is reported by several sources:
   5. India DGCA for any pair with an Indian airport (international and domestic);
   6. Taiwan CAA for any pair with a Taiwanese airport (international and cross-strait);
   7. Eurostat otherwise (the larger figure when both reporting countries list the pair).
-Year: calendar 2024 for every source, so all pairs are comparable.
+Period: each source's latest twelve months (build()); a source that has published nothing newer
+keeps its latest year, and attrs["windows"] records every source's months. build_year(y) gives one
+calendar year for every source (used for history and the frozen forecast's base year 2024).
 """
 from __future__ import annotations
 
@@ -21,16 +23,28 @@ from .sources.airport_codes import IATA_FIX
 from .sources import anac, bitre, dgca, eurostat, taiwan_caa, uk_caa
 from .sources.names import airports
 
-YEAR = 2024
+YEAR = 2024  # base year of the frozen world forecast and of the calendar-year view
 
 
-def _t100(con, table_glob: str, intl: bool) -> pd.DataFrame:
+def _ym_back(ym: int, n: int) -> int:
+    y, m = divmod(ym, 100)
+    t = y * 12 + m - 1 - n
+    return (t // 12) * 100 + t % 12 + 1
+
+
+def _t100(con, table_glob, intl: bool, lo: int, hi: int) -> pd.DataFrame:
+    """Passengers per pair over months lo..hi (YYYYMM)."""
     extra = "AND (ORIGIN_COUNTRY = 'US') <> (DEST_COUNTRY = 'US')" if intl else ""
+    files = table_glob if isinstance(table_glob, list) else [table_glob]
     return con.execute(f"""
         SELECT least(ORIGIN, DEST) a, greatest(ORIGIN, DEST) b, sum(CAST(PASSENGERS AS DOUBLE)) pax
-        FROM read_parquet('{table_glob}', union_by_name=true)
-        WHERE CAST(YEAR AS INT) = {YEAR} AND CLASS IN ('F', 'L') {extra}
+        FROM read_parquet({[str(f) for f in files]}, union_by_name=true)
+        WHERE CAST(YEAR AS INT) * 100 + CAST(MONTH AS INT) BETWEEN {lo} AND {hi} AND CLASS IN ('F', 'L') {extra}
         GROUP BY ALL HAVING sum(CAST(PASSENGERS AS DOUBLE)) > 0""").df()
+
+
+def _t100_last(con, files) -> int:
+    return int(con.execute(f"SELECT max(CAST(YEAR AS INT) * 100 + CAST(MONTH AS INT)) FROM read_parquet({[str(f) for f in files]}, union_by_name=true)").fetchone()[0])
 
 
 _CACHE: dict = {}
@@ -43,38 +57,75 @@ STALE_IATA = {"DIA": "DOH", "ISL": "IST", "LYN": "LYS"}
 
 
 def build() -> pd.DataFrame:
-    """Cached per process: several steps need it and the Brazil file is large."""
+    """Each source's latest twelve months. Cached per process: several steps need it and the Brazil
+    file is large."""
     if "obs" not in _CACHE:
-        _CACHE["obs"] = _build()
+        _CACHE["obs"] = _build(None)
     return _CACHE["obs"].copy()
 
 
-def _optional(load, label: str, keep: list | None = None) -> pd.DataFrame:
+def build_year(year: int) -> pd.DataFrame:
+    """One calendar year for every source that has it."""
+    k = f"obs{year}"
+    if k not in _CACHE:
+        _CACHE[k] = _build(year)
+    return _CACHE[k].copy()
+
+
+def _optional(load, label: str, year, windows: dict, keep: list | None = None) -> pd.DataFrame:
     try:
-        d = load(YEAR)
+        d = load(year) if year else load(trailing=12)
     except FileNotFoundError:
         return pd.DataFrame()
     except Exception as e:  # a changed file format must not pass silently: verify reports it
         print(f"observed: {label} skipped: {e}")
         return pd.DataFrame()
+    w = d.attrs.get("window") if not year else {"start": year * 100 + 1, "end": year * 100 + 12, "months": 12}
+    if w:
+        windows[label] = w
     return d.assign(source=label)[["a", "b", "pax", "source"] + (keep or [])] if len(d) else pd.DataFrame()
 
 
-def _build() -> pd.DataFrame:
+def _build(year: int | None) -> pd.DataFrame:
     con = duckdb.connect()
-    us_i = _t100(con, str(PROCESSED / f"intl_{YEAR}.parquet"), True).assign(source="US DOT T-100 International")
-    dom = sorted(PROCESSED.glob(f"*t100*{YEAR}*.parquet")) + sorted(PROCESSED.glob(f"segment*{YEAR}*.parquet"))
-    us_d = (_t100(con, str(dom[0]), False).assign(source="US DOT T-100 Domestic") if dom else pd.DataFrame())
-    uk = uk_caa.load()
-    uk = uk[uk.year == YEAR].assign(source="UK CAA")[["a", "b", "pax", "source"]]
+    windows: dict = {}
+    ifiles = sorted(PROCESSED.glob("intl_20[0-9][0-9].parquet"))
+    dfiles = sorted(PROCESSED.glob("t100_20[0-9][0-9].parquet"))
+    if year:
+        lo, hi = year * 100 + 1, year * 100 + 12
+    else:
+        hi = min(_t100_last(con, ifiles[-2:]), _t100_last(con, dfiles[-2:]))
+        lo = _ym_back(hi, 11)
+    us_i = _t100(con, ifiles[-3:], True, lo, hi).assign(source="US DOT T-100 International")
+    us_d = _t100(con, dfiles[-3:], False, lo, hi).assign(source="US DOT T-100 Domestic")
+    windows["US DOT T-100 International"] = windows["US DOT T-100 Domestic"] = {"start": lo, "end": hi, "months": 12}
+    if year:
+        uk = uk_caa.load()
+        uk = uk[uk.year == year].assign(source="UK CAA")[["a", "b", "pax", "source"]]
+        windows["UK CAA"] = {"start": year * 100 + 1, "end": year * 100 + 12, "months": 12}
+    else:
+        try:
+            uk, w = uk_caa.load_window()
+            windows["UK CAA"] = w
+        except FileNotFoundError as e:  # monthly tables missing: the newest annual table instead
+            print(f"observed: UK CAA monthly unavailable ({e}); using the newest annual table")
+            a_ = uk_caa.load()
+            y_ = int(a_.year.max())
+            uk = a_[a_.year == y_]
+            windows["UK CAA"] = {"start": y_ * 100 + 1, "end": y_ * 100 + 12, "months": 12}
+        uk = uk.assign(source="UK CAA")[["a", "b", "pax", "source"]]
     eu = eurostat.load()
-    eu = eu[eu.year == YEAR].groupby(["a", "b"], as_index=False).pax.max().assign(source="Eurostat")
-    br = _optional(anac.load, "Brazil ANAC")
-    au = _optional(bitre.load, "Australia BITRE", keep=["through"])
+    ey = year or int(eu.year.max())  # Eurostat's route tables lag: the newest year it has published
+    eu = eu[eu.year == ey].groupby(["a", "b"], as_index=False).pax.max().assign(source="Eurostat")
+    windows["Eurostat"] = {"start": ey * 100 + 1, "end": ey * 100 + 12, "months": 12}
+    br = _optional(anac.load, "Brazil ANAC", year, windows)
+    au = _optional(bitre.load, "Australia BITRE", year, windows, keep=["through"])
     through = au[au.through] if len(au) else pd.DataFrame(columns=["a", "b", "pax"])
     au = au[~au.through].drop(columns="through") if len(au) else au
-    ind = _optional(dgca.load, "India DGCA")
-    tw = _optional(taiwan_caa.load, "Taiwan CAA")
+    ind = _optional(dgca.load, "India DGCA", year, windows)
+    if "India DGCA" in windows and "intl" in windows["India DGCA"]:  # two windows: international, domestic
+        windows["India DGCA"] = {k: v for k, v in windows["India DGCA"].items() if v}
+    tw = _optional(taiwan_caa.load, "Taiwan CAA", year, windows)
     ctry = airports().drop_duplicates("iata_code").set_index("iata_code").iso_country
     parts, moved = [], {}
     for df in (us_i, us_d, uk, br, au, ind, tw, eu):
@@ -131,4 +182,6 @@ def _build() -> pd.DataFrame:
     out.attrs["unknown_country"] = int(out.ca.isna().sum() + out.cb.isna().sum())
     out.attrs["stale_moved"] = moved
     out.attrs["through"] = th.reset_index(drop=True)
+    out.attrs["windows"] = windows
+    out.attrs["year"] = year or max(w["end"] if "end" in w else max(v["end"] for v in w.values()) for w in windows.values()) // 100
     return out.reset_index(drop=True)

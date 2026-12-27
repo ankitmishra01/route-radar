@@ -22,9 +22,11 @@ def fetch(force: bool = False) -> None:
     DIR.mkdir(parents=True, exist_ok=True)
     if FILE.exists() and not force and FILE.stat().st_size > 300e6:
         return
+    part = FILE.with_suffix(FILE.suffix + ".part")  # the old file stays until the new one is whole
     for _ in range(4):
-        r = subprocess.run(["curl", "-sS", "-C", "-", "--max-time", "1200", "-o", str(FILE), URL])
-        if r.returncode == 0:
+        r = subprocess.run(["curl", "-sS", "-C", "-", "--max-time", "1200", "-o", str(part), URL])
+        if r.returncode == 0 and part.stat().st_size > 300e6:
+            part.replace(FILE)
             return
     raise RuntimeError("ANAC download did not complete")
 
@@ -40,16 +42,25 @@ def _icao_to_iata() -> dict:
     return m
 
 
-def load(year: int | None = None) -> pd.DataFrame:
-    """Yearly passengers per airport pair (a < b, IATA), scheduled flights. attrs: unmatched share."""
+def load(year: int | None = None, trailing: int | None = None) -> pd.DataFrame:
+    """Yearly passengers per airport pair (a < b, IATA), scheduled flights. attrs: unmatched share.
+    trailing=12: the latest 12 months in the file instead of a calendar year (year = the end month's
+    year; attrs["window"] gives the months)."""
     con = duckdb.connect()
     where = f"AND ANO = '{year}'" if year else ""
     d = con.execute(f"""
-        SELECT CAST(ANO AS INT) AS year, AEROPORTO_DE_ORIGEM_SIGLA o, AEROPORTO_DE_DESTINO_SIGLA d, NATUREZA nat,
+        SELECT CAST(ANO AS INT) AS year, CAST(ANO AS INT) * 100 + CAST(MES AS INT) AS ym, AEROPORTO_DE_ORIGEM_SIGLA o, AEROPORTO_DE_DESTINO_SIGLA d, NATUREZA nat,
           sum(coalesce(TRY_CAST(PASSAGEIROS_PAGOS AS DOUBLE), 0) + coalesce(TRY_CAST(PASSAGEIROS_GRATIS AS DOUBLE), 0)) pax
         FROM read_csv('{FILE}', delim=';', skip=1, header=true, all_varchar=true, quote='"')
         WHERE GRUPO_DE_VOO = 'REGULAR' {where}
         GROUP BY ALL HAVING pax > 0""").df()
+    window = None
+    if trailing:
+        yms = sorted(d.ym.unique())[-trailing:]
+        d = d[d.ym.isin(yms)].copy()
+        window = {"start": int(yms[0]), "end": int(yms[-1]), "months": len(yms)}
+        d["year"] = int(yms[-1]) // 100
+    d = d.groupby(["year", "o", "d", "nat"], as_index=False).pax.sum()
     m = _icao_to_iata()
     d["ia"], d["ib"] = d.o.map(m), d.d.map(m)
     bad = d.ia.isna() | d.ib.isna()
@@ -61,4 +72,5 @@ def load(year: int | None = None) -> pd.DataFrame:
     out = d[d.a != d.b].groupby(["year", "a", "b"], as_index=False).agg(pax=("pax", "sum"), nat=("nat", "first"))
     out.attrs["unmatched_by_year"] = lost.fillna(0).round(5).to_dict()
     out.attrs["unmatched_codes"] = top_missing
+    out.attrs["window"] = window
     return out

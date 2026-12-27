@@ -110,7 +110,9 @@ def run_global(site_data: Path) -> dict:
     obs = json.loads((site_data / "global" / "observed.json").read_text())
     year = ideas["year"]
     path = led / f"global-{year}.json"
-    if not path.exists():
+    # A new world list is frozen only on purpose (FREEZE_WORLD_LIST=1), not whenever the data year moves.
+    import os
+    if not path.exists() and os.environ.get("FREEZE_WORLD_LIST") == "1":
         path.write_text(json.dumps({
             "data_year": year, "published": dt.date.today().isoformat(),
             "rule": f"a covering source counts at least {GLOBAL_MIN_PAX:,} passengers a year on the pair, "
@@ -120,22 +122,36 @@ def run_global(site_data: Path) -> dict:
                                    for a, b, pax, p, _ in r["rows"][:GLOBAL_PER_REGION]]}
                         for r in ideas["regions"]]}, indent=1))
     ci = {c: i for i, c in enumerate(obs["cols"])}
-    seen = {tuple(sorted((r[ci["a"]], r[ci["b"]]))): r[ci["pax"]] for r in obs["rows"]}
+    win = obs.get("windows", {})
+
+    def _start_year(src: str) -> int:  # the first calendar year in a source's window
+        w = win.get(src)
+        if not w:
+            return obs["year"]
+        return min(v["start"] for v in w.values() if v) // 100 if "start" not in w else w["start"] // 100
+
+    rows = [(tuple(sorted((r[ci["a"]], r[ci["b"]]))), r[ci["pax"]], _start_year(r[ci["src"]])) for r in obs["rows"]]
     books = []
     for f in sorted(led.glob("global-[0-9][0-9][0-9][0-9].json")):
         s = json.loads(f.read_text())
-        pending = obs["year"] <= s["data_year"]
+        # a count is "in a year after" the base year only when its whole window is: Eurostat's 2024 or
+        # a window starting in 2024 cannot score a 2024 list
+        seen = {k: v for k, v, y0 in rows if y0 > s["data_year"]}
+        # final scoring waits until every source has a window after the base year (Eurostat lags);
+        # until then a pick counted at the threshold in a newer window is already a hit
+        behind = sorted(k for k in win if _start_year(k) <= s["data_year"])
+        pending = bool(behind) or not seen
         # picks found after publishing to fly already are marked, kept and not counted
         wd = {tuple(sorted((w["a"], w["b"]))): w for w in _withdrawn(f, s)}
-        regions = [{**r, "picks": [{**p, "pax_seen": None if pending else seen.get(tuple(sorted((p["a"], p["b"])))),
+        regions = [{**r, "picks": [{**p, "pax_seen": seen.get(tuple(sorted((p["a"], p["b"])))),
                                     **({"withdrawn": wd[tuple(sorted((p["a"], p["b"])))]} if tuple(sorted((p["a"], p["b"]))) in wd else {})}
                                    for p in r["picks"]]} for r in s["regions"]]
         live = [p for r in regions for p in r["picks"] if "withdrawn" not in p]
         n_wd = len({tuple(sorted((p["a"], p["b"]))) for r in regions for p in r["picks"] if "withdrawn" in p})
         n = len({tuple(sorted((p["a"], p["b"]))) for p in live})
-        hits = 0 if pending else len({tuple(sorted((p["a"], p["b"]))) for p in live if (p["pax_seen"] or 0) >= GLOBAL_MIN_PAX})
+        hits = len({tuple(sorted((p["a"], p["b"]))) for p in live if (p["pax_seen"] or 0) >= GLOBAL_MIN_PAX})
         books.append({"file": f.name, "data_year": s["data_year"], "published": s["published"], "rule": s["rule"],
-                      "observed_year": obs["year"], "pending": pending, "n": n, "n_withdrawn": n_wd, "hits": hits,
+                      "observed_year": obs["year"], "pending": pending, "sources_behind": behind, "n": n, "n_withdrawn": n_wd, "hits": hits,
                       "withdrawn": _withdrawn(f, s), "regions": regions})
     index = {"books": books[::-1]}
     (led / "global-index.json").write_text(json.dumps(index, separators=(",", ":")))

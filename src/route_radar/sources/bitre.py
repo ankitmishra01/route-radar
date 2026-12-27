@@ -6,6 +6,8 @@ A copy saved by hand into data/raw/bitre/ also works. Until a file is there this
 skipped and verify says so."""
 from __future__ import annotations
 
+import re
+
 import numpy as np
 import pandas as pd
 
@@ -73,12 +75,16 @@ def _code(name: str, table: dict, iso: str | None = None) -> str | None:
     return table.get(n) or table.get(n.title()) or match(n, iso)
 
 
-def load(year: int | None = None) -> pd.DataFrame:
+def load(year: int | None = None, trailing: int | None = None) -> pd.DataFrame:
     """The "Data" sheet of BITRE's International_airline_activity_CityPairs workbook (Table 5 of
     International Scheduled Air Transport): month, Australian port, foreign port, country,
     passengers in and out. Calendar years from the month column (its Year column is a
     pivot-dependent year, not always calendar). Yearly passengers per pair, a < b."""
-    files = sorted(DIR.glob("*[Cc]ity[Pp]airs*.xlsx"))
+    # newest edition by its MMYY suffix (_0626 = June 2026), not by name order (_1225 sorts after _0626)
+    def _ed(f):
+        m = re.search(r"_(\d{2})(\d{2})\.xlsx$", f.name)
+        return (int(m.group(2)), int(m.group(1))) if m else (0, 0)
+    files = sorted(DIR.glob("*[Cc]ity[Pp]airs*.xlsx"), key=_ed)
     if not files:
         raise FileNotFoundError("no BITRE city-pairs workbook in data/raw/bitre")
     d = pd.read_excel(files[-1], sheet_name="Data")
@@ -87,7 +93,15 @@ def load(year: int | None = None) -> pd.DataFrame:
         raise ValueError(f"BITRE Data sheet columns changed: {sorted(d.columns)[:12]}")
     d["year"] = pd.to_datetime(d.Month, errors="coerce").dt.year
     d["TotalPax"] = pd.to_numeric(d.TotalPax, errors="coerce").fillna(0)  # a few cells hold notes
-    if year:
+    window = None
+    if trailing:  # the latest `trailing` months in the workbook, labelled with the end month's year
+        mo = pd.to_datetime(d.Month, errors="coerce")
+        d["ym"] = mo.dt.year * 100 + mo.dt.month
+        yms = sorted(d.ym.dropna().unique())[-trailing:]
+        d = d[d.ym.isin(yms)].copy()
+        window = {"start": int(yms[0]), "end": int(yms[-1]), "months": len(yms)}
+        d["year"] = int(yms[-1]) // 100
+    elif year:
         d = d[d.year == year]
     d = d.groupby(["year", "AustralianPort", "ForeignPort", "Country"], as_index=False).TotalPax.sum()
     iso = {c: country(c) for c in d.Country.unique()}
@@ -112,4 +126,5 @@ def load(year: int | None = None) -> pd.DataFrame:
     out.attrs["unmatched_share"] = float(lost.TotalPax.sum() / tot) if tot else 0.0
     out.attrs["unmatched_top"] = lost.groupby(["AustralianPort", "ForeignPort"]).TotalPax.sum().nlargest(10).to_dict()
     out.attrs["file"] = files[-1].name
+    out.attrs["window"] = window
     return out

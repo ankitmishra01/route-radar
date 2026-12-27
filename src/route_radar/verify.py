@@ -578,6 +578,39 @@ def run() -> int:
         rec("8", "Global observed pairs: one source per pair", "PASS" if len(keys) == len(set(keys)) and all(a < b for a, b in keys) else "CHECK",
             f"{len(keys):,} pairs with 1,000+ passengers in {o['year']}; US DOT for US pairs, UK CAA for UK pairs, ANAC for Brazil, "
             f"BITRE for Australia, DGCA for India, CAA for Taiwan, else Eurostat (larger of two reports); {len(o.get('through', []))} through-flight pairs listed apart")
+        # (9) freshness: each source's window ends recently enough. Limits = the source's usual
+        # publication lag + the six months between world refreshes + slack. Eurostat's route tables
+        # lag years and are labelled on the site, so they are reported, not failed.
+        FRESH = {"T100": 12, "T100I": 12, "CAA": 12, "ANAC": 12, "BITRE": 15, "DGCA.intl": 21, "DGCA.dom": 12, "TWCAA": 25}
+        today = dt.date.today()
+        age = lambda ym: (today.year * 12 + today.month) - ((ym // 100) * 12 + ym % 100)
+        win = o.get("windows", {})
+        flat = {}
+        for k, w in win.items():
+            for sub, v in ((("", w),) if "start" in w else w.items()):
+                if v:
+                    flat[k + (f".{sub}" if sub else "")] = v
+        stale = [f"{k} ends {v['end']} ({age(v['end'])} months old, limit {FRESH[k]})" for k, v in flat.items()
+                 if k in FRESH and age(v["end"]) > FRESH[k]]
+        missing_w = sorted(set(FRESH) - set(flat))
+        rec("9", "World sources: latest 12 months, within each freshness limit",
+            "PASS" if not stale and not missing_w else "CHECK",
+            "; ".join(f"{k} {v['start']}–{v['end']}" + (" scaled to a year" if v.get("scaled") else "") for k, v in sorted(flat.items()))
+            + (f". STALE: {stale}" if stale else "") + (f". NO WINDOW: {missing_w}" if missing_w else ""))
+        short = [k for k, v in flat.items() if v["months"] < 12 and not v.get("scaled")]
+        rec("9", "World windows are 12 months (a shorter run only when scaled and labelled)",
+            "PASS" if not short and all(v["months"] >= 9 for v in flat.values()) else "CHECK", f"short: {short or 'none'}")
+        ey = flat.get("ESTAT", {}).get("end", 0) // 100
+        from .sources import eurostat as _es
+        newest_es = int(_es.load().year.max())
+        rec("9", "Eurostat: newest route year it has published is the one used", "PASS" if ey == newest_es else "CHECK",
+            f"used {ey}, newest in the files {newest_es}; route tables (avia_par) lag the airport totals, so the site labels Eurostat's year")
+        # (14) every surface shows the same windows: observed, network, ideas, meta
+        surf = {"network": json.loads((gdir / "network.json").read_text()).get("windows"),
+                "ideas": json.loads((gdir / "ideas.json").read_text()).get("windows"),
+                "meta": json.loads((SITE_DATA / "meta.json").read_text()).get("global", {}).get("windows")}
+        rec("14", "Same source windows on every world file", "PASS" if all(v == win for v in surf.values()) else "CHECK",
+            ", ".join(f"{k} {'same' if v == win else 'DIFFERS'}" for k, v in surf.items()))
         # (8) airport codes: nothing counted at an airport that was closed or not yet open in the year
         from .observed import STALE_IATA
         from .sources.names import NOT_OPEN
@@ -738,7 +771,7 @@ def run() -> int:
                 continue
             with _gz.open(fp, "rt") as fh:
                 hdr = fh.readline().rstrip("\n").split("\t")
-                col = [h.strip() for h in hdr].index(str(o["year"]))
+                col = [h.strip() for h in hdr].index(str(o.get("windows", {}).get("ESTAT", {}).get("end", o["year"] * 100) // 100))
                 vals = [float(ln.split("\t")[col].strip().split(" ")[0]) for ln in fh
                         if ln.startswith("A,PAS,PAS_CRD,") and ln.split("\t")[0].split(",")[3] in rowkeys
                         and ln.split("\t")[col].strip()[:1].isdigit()]

@@ -3,10 +3,18 @@ name: Monthly data refresh
 # BTS publishes a new month of T-100 around mid-month. Re-pull the newest year of each
 # source (older years come from the cache), rebuild, verify, and publish only if every
 # verifier check passes (`route-radar verify` exits non-zero on any CHECK).
+# Every six months (the January and July runs) it also re-downloads every non-US source
+# (UK CAA, Brazil ANAC, Australia BITRE, India DGCA, Taiwan CAA) so the world layer moves to
+# each source's latest 12 months; verify's freshness check fails if any window is too old.
 on:
   schedule:
     - cron: "17 11 18 * *"  # 18th of each month, 11:17 UTC
   workflow_dispatch:
+    inputs:
+      world:
+        description: "Also run the six-monthly world refresh now"
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -34,8 +42,17 @@ jobs:
             data/processed
           key: data-${{ github.run_id }}
           restore-keys: data-
-      - name: Ingest (newest year again; full download on a cache miss)
-        run: uv run route-radar ingest --refresh
+      - name: Ingest (newest year again; full download on a cache miss; world sources in Jan and Jul)
+        env:
+          WORLD_INPUT: ${{ inputs.world }}
+        run: |
+          m=$(date -u +%m)
+          if [ "$m" = "01" ] || [ "$m" = "07" ] || [ "$WORLD_INPUT" = "true" ]; then
+            uv run route-radar ingest --refresh --world
+            cat data/raw/world_refresh.json
+          else
+            uv run route-radar ingest --refresh
+          fi
       - name: Save data cache
         if: always()
         uses: actions/cache/save@v4

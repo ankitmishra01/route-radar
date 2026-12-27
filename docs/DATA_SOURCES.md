@@ -3,7 +3,22 @@
 Every number on the site comes from one of these. Licences and attribution notes are listed where
 the publisher asks for them.
 
-## Route traffic (observed, 2024)
+## Route traffic (observed: each source's latest 12 months)
+
+Each source contributes its newest 12 consecutive months, and the site labels the months beside every
+count. As of the December 2026 build: US T-100 Oct 2025–Sep 2026; UK CAA Nov 2025–Oct 2026 (monthly
+Tables 12.1 and 12.2); Brazil ANAC Dec 2025–Nov 2026; Australia BITRE Jul 2025–Jun 2026; India DGCA
+international calendar 2025 (no 2026 first quarter published) and domestic Jan–Nov 2026 scaled to a
+year (Oct–Dec 2025 not published); Taiwan CAA calendar 2025 (its route table is annual, posted each
+May); Eurostat 2024, the newest year of its route tables (avia_par), which lag its airport totals.
+
+**Refresh.** The monthly GitHub Action (`refresh.yml`) re-downloads every non-US source in its
+January and July runs (`route-radar ingest --refresh --world`; new DGCA files, CAA months, BITRE
+editions and Taiwan years are found automatically). `route-radar verify` then fails, and nothing
+publishes, if any source's window is older than its limit (US, UK, Brazil, India domestic 12 months;
+Australia 15; India international 21; Taiwan 25) or if Eurostat has published a newer route year
+than the one used. The frozen world forecast (from 2024 counts) is only scored on windows that start
+after 2024.
 
 | Source | Covers | Basis | Licence / attribution |
 |---|---|---|---|
@@ -11,13 +26,13 @@ the publisher asks for them.
 | UK Civil Aviation Authority, airport data Tables 12.1 (international) and 12.2 (domestic) | every pair with a UK airport | international: passengers between the UK airport and the foreign airport of the flight; domestic: passengers on each UK route, listed once | Contains CAA data, reproduced under the CAA's terms; attribution required |
 | Brazil ANAC, Dados Estatísticos do Transporte Aéreo | every scheduled stage to, from and within Brazil, all airlines | passengers (paid + free) per flight stage | Brazilian open data (dados abertos), attribution to ANAC |
 | Australia BITRE, International airline activity, city pairs (Table 5) | international pairs with an Australian airport | passengers by port of boarding and leaving the aircraft | Commonwealth of Australia, CC BY 4.0, attribution to BITRE |
-| India DGCA, international city pairs (Table 4, quarterly) and domestic city pairs (monthly) | every scheduled pair with an Indian airport | by flight: city names mapped to the main airport (London → LHR, Tokyo → HND, Goa → GOI) | Government of India open data, attribution to DGCA |
+| India DGCA, international city pairs (Table 4, quarterly) and domestic city pairs (monthly) | every scheduled pair with an Indian airport | by flight: city names mapped to the main airport (London → LHR, Tokyo → HND); since 2025 the domestic tables name each airport (Mumbai vs Navi Mumbai, Goa Dabolim vs Mopa), the international tables still file them under the city | Government of India open data, attribution to DGCA |
 | Taiwan CAA, Table 53 traffic by route and airline | international and cross-strait pairs with a Taiwanese airport | flight stage (the table's note: last stop before / first stop after the Taiwan airport) | Taiwan government open data (Open Government Data License), attribution to the CAA |
 | Eurostat avia_par_* | pairs reported by EU/EFTA airports | passengers carried between reporting airport and partner | Eurostat, reuse with acknowledgement |
 
 **BITRE caveats.**
 - BITRE counts passengers where they board and where they leave the aircraft, so a flight that stops on the way also creates a pair: Sydney–Singapore–London adds a Sydney–London pair.
-- Pairs longer than any nonstop flown in 2024 (9,600 mi) are kept apart as *through-flight* demand. The site shows them as "on one-stop flights today".
+- Pairs longer than any nonstop flown (9,600 mi) are kept apart as *through-flight* demand. The site shows them as "on one-stop flights today".
 - Through pairs shorter than 9,600 mi cannot be told apart from nonstops.
 
 **City-level ports.** BITRE names each foreign port by city ("Tokyo", "Seoul", "Beijing", "Bangkok"), and Route Radar files it under the main airport. So an Australian pair with Haneda, Gimpo, Daxing, Hongqiao, Don Mueang, Halim or Itami (or Melbourne Avalon on the Australian side) is not visible to BITRE. It is treated as unknown, never as unflown, and is left out of the model's training. The verdict for Sydney–Narita says its figure also includes Haneda (`global_model.CITY_MERGED`).
@@ -64,15 +79,15 @@ Sources name airports in their own ways, so a few corrections are applied before
 - **The Orkney islands:** the CAA's "WESTRAY" is Westray (WRY), not Papa Westray (PPW).
 
 ## The opening world map
-- **Solid lines:** the busiest 1,800 routes any source counts (10,000+ passengers in 2024).
+- **Solid lines:** the busiest 1,800 routes any source counts (10,000+ passengers in the latest 12 months).
 - **Dashed lines:** estimated routes, drawn only where no source used here would count them: neither airport in a country whose source lists every route, not both airports reporting to Eurostat, and Australian, Taiwanese and Norwegian domestic pairs. BITRE and Taiwan's CAA do publish domestic route data; Route Radar does not read it yet, and Eurostat keeps Norwegian domestic routes confidential. Many dashed routes already fly. Hovering shows the model's 10th–90th percentile range, never a bare figure. These are the busiest likely routes in each region, by the global model's passengers × odds of a nonstop.
   - The number per region is set in `export_global.EST_QUOTA`, so no single country fills the map.
-  - Both airports must show 2024 flights: a route to a reporting country, or a published airport passenger total.
+  - Both airports must show flights in the latest 12 months: a route to a reporting country, or a published airport passenger total.
 
 ## Route cards and "new routes by region"
 Both come from `global/ideas.json` (`export_global.ideas`) and are checked in `verify.py`. A pair is listed only if all of these hold:
-- **Known to be unflown:** a source would count it if it flew (one end in a covered country, or an international pair touching Australia, Taiwan or Norway), and it shows no traffic in 2024.
-- **Both airports busy:** each has 2024 flights and at least 1M passengers a year (from counted routes or a published total). An almost unused airport beside a big city, such as San Bernardino, is not a gap airlines have missed.
+- **Known to be unflown:** a source would count it if it flew (one end in a covered country, or an international pair touching Australia, Taiwan or Norway), and it shows no traffic in its latest 12 months.
+- **Both airports busy:** each has flights in the latest 12 months and at least 1M passengers a year (from counted routes or a published total). An almost unused airport beside a big city, such as San Bernardino, is not a gap airlines have missed.
 - **Not already linked:** no regular route (10,000+ passengers) joins airports within 80 km of each end. Barcelona–Tenerife South is left out because Barcelona–Tenerife North flies.
 - **Not a rail market:** in countries with fast trains (IT, ES, FR, DE, GB, NL, BE, AT, CH, JP, CN, KR, TW), a domestic pair must be at least 450 mi apart.
 - **No barred airports:** Osaka Itami, which by rule has no international flights, is excluded from international pairs.

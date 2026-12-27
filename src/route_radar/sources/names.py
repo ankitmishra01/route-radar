@@ -68,7 +68,8 @@ PRIMARY = {("TR", "istanbul"): "IST", ("IT", "venice"): "VCE", ("IT", "milan"): 
            ("DE", "berlin"): "BER", ("PL", "warsaw"): "WAW", ("RO", "bucharest"): "OTP", ("IR", "tehran"): "IKA",
            ("EG", "cairo"): "CAI", ("NG", "lagos"): "LOS", ("MA", "casablanca"): "CMN"}
 # Airports that opened after the data year: a 2024 figure can't be theirs
-NOT_OPEN = {"NMI", "WSI"}
+# not open to passengers in the data (Navi Mumbai, NMI, opened Dec 2025 and DGCA counts it from then)
+NOT_OPEN = {"WSI"}
 
 
 def match(name: str, iso: str | None) -> str | None:

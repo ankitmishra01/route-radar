@@ -452,6 +452,31 @@ def refresh_latest() -> None:
             f.unlink()
 
 
+def refresh_world() -> dict:
+    """Every six months (January and July): download each non-US source again so the world layer
+    moves to its latest 12 months. A source that fails keeps its previous files and the run goes
+    on; verify's freshness check then fails if any window is too old, so nothing stale publishes
+    unnoticed. Returns {source: "ok" | error text}."""
+    from .sources import anac, bitre, dgca, taiwan_caa, uk_caa
+    out = {}
+    for name, fn in (("UK CAA monthly tables", lambda: uk_caa.fetch_months(force=True)),
+                     ("UK CAA annual tables", lambda: uk_caa.fetch(force=True)),
+                     ("Brazil ANAC", lambda: anac.fetch(force=True)),
+                     ("Australia BITRE", lambda: bitre.fetch(force=True)),
+                     ("India DGCA", lambda: dgca.fetch()),  # always refetches the last two years
+                     ("Taiwan CAA", lambda: taiwan_caa.fetch(force=True))):
+        _log(f"world refresh: {name}")
+        try:
+            fn()
+            out[name] = "ok"
+        except Exception as e:  # keep the old files; verify judges freshness
+            out[name] = f"failed: {e}"[:300]
+            _log(f"world refresh: {name} failed: {e}")
+    (RAW / "world_refresh.json").write_text(__import__("json").dumps(
+        {"date": __import__("datetime").date.today().isoformat(), "sources": out}, indent=1))
+    return out
+
+
 def run_all(force: bool = False) -> None:
     PROCESSED.mkdir(parents=True, exist_ok=True)
     airports(force)
@@ -478,7 +503,7 @@ def global_sources(force: bool = False) -> None:
         c.write_bytes(requests.get("https://davidmegginson.github.io/ourairports-data/countries.csv", timeout=120).content)
     for name, fn in (("eurostat", eurostat.fetch), ("uk_caa", uk_caa.fetch), ("statcan_travel", statcan_travel.fetch),
                      ("features", features_global.fetch), ("anac", anac.fetch), ("bitre", bitre.fetch),
-                     ("dgca", dgca.fetch), ("taiwan_caa", taiwan_caa.fetch)):
+                     ("dgca", dgca.fetch), ("taiwan_caa", taiwan_caa.fetch), ("uk_caa monthly", uk_caa.fetch_months)):
         _log(f"global: {name}")
         fn(force)
     from .sources import wiki_routes

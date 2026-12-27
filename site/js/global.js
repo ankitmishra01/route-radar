@@ -1,5 +1,5 @@
 // Global layer: any pair of the world's large and medium airports. Two models, trained in
-// Python on every observed 2024 route (US DOT, UK CAA, Eurostat) and shipped as decision trees:
+// Python on every observed route (each source's latest 12 months) and shipped as decision trees:
 // "exists" = how often comparable pairs have a regular nonstop; "pax" = yearly passengers a
 // regular nonstop carries on comparable routes. Both evaluated here, bit-for-bit like sklearn.
 
@@ -33,9 +33,30 @@ export async function loadGlobal() {
   const sched = new Map((obs.scheduled || []).map(([a, b, s]) => [`${a}-${b}`, { seasonal: !!s }]));
   const lapsed = new Map((obs.lapsed || []).map(([a, b, year, pax, src]) => [`${a}-${b}`, { year, pax, src }]));
   const estat = new Set(model.estat_airports || []);
+  const win = obs.windows || {};
+  // the months behind a source's figure: "2024", or "the 12 months to Oct 2026"; India has separate
+  // international and domestic windows (a, b: the pair, to tell which applies)
+  const when = (src, a, b) => {
+    let w = win[src];
+    if (w && !("start" in w)) w = a && b && apt.get(a)?.cc === "IN" && apt.get(b)?.cc === "IN" ? w.dom : w.intl;
+    return periodText(w, obs.year);
+  };
   G = { apt, model, pairs, through, throughSrc, activeList, sources, active, obsYear: obs.year, acc, ca,
-    sched, lapsed, schedRead: obs.scheduled_read, estat };
+    sched, lapsed, schedRead: obs.scheduled_read, estat, windows: win, when,
+    latest: "the latest 12 months each source has published" };
   return G;
+}
+
+const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+export const fmtYm = (ym) => `${MON[(ym % 100) - 1]} ${Math.floor(ym / 100)}`;
+
+/** A source window as words: a calendar year as "2024", else "the 12 months to Oct 2026". */
+export function periodText(w, fallback) {
+  if (!w) return String(fallback);
+  const y0 = Math.floor(w.start / 100), y1 = Math.floor(w.end / 100);
+  if (w.start % 100 === 1 && w.end % 100 === 12 && y0 === y1) return String(y1);
+  if (w.scaled) return `${fmtYm(w.start)}–${fmtYm(w.end)} (scaled to a year)`;
+  return `the ${w.months} months to ${fmtYm(w.end)}`;
 }
 
 export function distMi(A, B) {

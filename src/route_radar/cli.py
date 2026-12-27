@@ -10,6 +10,8 @@ def main() -> None:
     p.add_argument("--force", action="store_true", help="re-download / rebuild")
     p.add_argument("--refresh", action="store_true",
                    help="re-download the latest year of each source (monthly refresh) and keep the rest")
+    p.add_argument("--world", action="store_true",
+                   help="also re-download every non-US source (the six-monthly world refresh)")
     a = p.parse_args()
 
     if a.step in ("ingest", "all"):
@@ -17,6 +19,8 @@ def main() -> None:
 
         if a.refresh:
             ingest.refresh_latest()
+        if a.world:
+            ingest.refresh_world()
         ingest.run_all(a.force)
     if a.step in ("build", "all"):
         from . import pipeline

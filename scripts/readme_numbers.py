@@ -12,6 +12,19 @@ import duckdb
 ROOT = Path(__file__).resolve().parents[1]
 
 
+
+MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+
+
+def g_when(w: dict) -> str:
+    """'Latest-12-month (to Nov 2026; Eurostat 2024)': how the README names the world data period."""
+    ends = [v["end"] for x in w.values() for v in ((x,) if "start" in x else [v for v in x.values() if v])]
+    if not ends:
+        return "Recent"
+    e = max(ends)
+    es = w.get("ESTAT", {}).get("end")
+    return f"Latest-12-month (to {MON[e % 100 - 1]} {e // 100}{f'; Eurostat route tables {es // 100}' if es else ''})"
+
 def pct(x: float, d: int = 1) -> str:
     return f"{100 * x:.{d}f}%"
 
@@ -69,7 +82,7 @@ def main() -> None:
         tb_p20=pct(tb["folds"][-1]["p_at_20_model"], 0), tb_base=pct(tb["folds"][-1]["p_at_20_baseline"], 0),
         pc_lo=pct(min(b["made_money"] for b in m["profit_calibration"]["bands"]), 0),
         pc_hi=pct(max(b["made_money"] for b in m["profit_calibration"]["bands"]), 0),
-        g_routes=f"{m['global']['training_routes']:,}", g_year=str(m["global"]["year"]),
+        g_routes=f"{m['global']['training_routes']:,}", g_year=g_when(m["global"].get("windows", {})),
         g_within=pct(m["global"]["bands"]["far"]["within_band"], 0),
         g_lo=f"{m['global']['bands']['far']['p10']:.2f}", g_hi=f"{m['global']['bands']['far']['p90']:.2f}",
     )
@@ -85,7 +98,9 @@ def main() -> None:
         fr_us_status=(f"{sum(1 for x in scored if x['launched'])} of {len(scored)} scored picks have launched"
                       if scored else f"no months of data after {b0['data_through_label']} yet, so none is scored"),
         fr_g_n=str(g0["n"]) + (f" ({g0['n_withdrawn']} more withdrawn because they fly now or flew recently, kept with the reason)" if g0.get("n_withdrawn") else ""), fr_g_pub=g0["published"], fr_g_year=str(g0["data_year"]), fr_g_rule=g0["rule"],
-        fr_g_status=("waiting for sources to publish totals after " + str(g0["data_year"]) if g0["pending"]
+        fr_g_status=((f"{g0['hits']} counted at 10,000+ so far in sources' newest 12 months; " if g0["hits"] else "")
+                     + ("final score waits for " + " and ".join(g0.get("sources_behind") or ["sources"]) + f", whose route figures still end in {g0['data_year']}"
+                        if g0.get("sources_behind") else "waiting for sources to publish totals after " + str(g0["data_year"])) if g0["pending"]
                      else f"{g0['hits']} of {g0['n']} have reached that level"),
     )
     tpl = (ROOT / "docs/templates/README.md").read_text()

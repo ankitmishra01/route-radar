@@ -86,6 +86,22 @@ def _score(apt, a, b, mp, me, obs, covered, shift):
 
 
 LAPSE_FROM, LAPSE_MIN = 2017, 10000
+INTL_MERGED_IN = ["GOX", "NMI"]
+SHORT = {"US DOT T-100 Domestic": "T100", "US DOT T-100 International": "T100I", "UK CAA": "CAA", "Eurostat": "ESTAT",
+         "Brazil ANAC": "ANAC", "Australia BITRE": "BITRE", "India DGCA": "DGCA", "Taiwan CAA": "TWCAA"}
+
+
+_WIN: dict = {}  # set in run(): filtered copies of the table may drop .attrs
+
+
+def windows(obs: pd.DataFrame) -> dict:
+    """Each source's months, by its short code: {"start": YYYYMM, "end": YYYYMM, "months": n} (India
+    has "intl" and "dom" windows; "scaled": a short run scaled to a year)."""
+    return {SHORT[k]: v for k, v in (obs.attrs.get("windows") or _WIN.get("windows", {})).items()}
+
+
+def obs_year(obs: pd.DataFrame) -> int:
+    return int(obs.attrs.get("year") or _WIN.get("year") or observed.YEAR)
 
 
 def lapsed(o: pd.DataFrame) -> list:
@@ -95,7 +111,8 @@ def lapsed(o: pd.DataFrame) -> list:
     now = set(zip(o.a, o.b))
     out = []
     for name, src, df in (("Eurostat", "ESTAT", eurostat.load()), ("UK CAA", "CAA", uk_caa.load())):
-        y = df[(df.year >= LAPSE_FROM) & (df.year < observed.YEAR)].groupby(["a", "b", "year"], as_index=False).pax.max()
+        # any year since LAPSE_FROM: a pair still counted in the current table is excluded below
+        y = df[df.year >= LAPSE_FROM].groupby(["a", "b", "year"], as_index=False).pax.max()
         y = y[y.pax >= LAPSE_MIN].sort_values("year").groupby(["a", "b"]).tail(1)
         out += [[a, b, int(yr), int(px), src] for a, b, yr, px in y[["a", "b", "year", "pax"]].itertuples(index=False)
                 if (a, b) not in now]
@@ -149,7 +166,7 @@ def world_network(apt, mp, me, obs, covered: set, shift: float, bands: dict) -> 
     E["hi"] = [p * bands[k]["p90"] for p, k in zip(E.pax, bk)]
     est = [[a, b, int(round(p, -2)), "est", round(float(e), 3), int(round(lo, -2)), int(round(hi, -2))]
            for a, b, p, e, lo, hi in E[["a", "b", "pax", "p", "lo", "hi"]].itertuples(index=False)]
-    return {"year": observed.YEAR, "cols": ["a", "b", "pax", "kind", "src_or_p", "lo", "hi"], "rows": pub + est,
+    return {"year": obs_year(obs), "windows": windows(obs), "cols": ["a", "b", "pax", "kind", "src_or_p", "lo", "hi"], "rows": pub + est,
             "n_published": len(pub), "n_estimated": len(est), "n_published_all": int(len(o)),
             "sources": sorted({short[x] for x in obs.source.unique()}),
             "n_blind_pairs": n_blind, "est_min_p": EST_MIN_P, "est_quota": EST_QUOTA,
@@ -235,7 +252,10 @@ def ideas(apt, mp, me, obs, covered: set, shift: float, wn: dict, through: set) 
     sched = wiki_routes.load()
     gone = {(r[0], r[1]) for r in lapsed(o1k)}
     flown |= {k for k in sched} | {(b_, a_) for a_, b_ in sched} | gone | {(b_, a_) for a_, b_ in gone}
-    keep = seen & np.array([(x, y) not in flown and (x, y) not in served for x, y in zip(a, b)]) & ~np.isin(a, ["GOX"]) & ~np.isin(b, ["GOX"])
+    keep = seen & np.array([(x, y) not in flown and (x, y) not in served for x, y in zip(a, b)]) 
+    # DGCA's international tables file Mopa (GOX) under Goa and Navi Mumbai (NMI) under Mumbai, so an
+    # international pair at either is not proven unflown (its domestic tables count them apart)
+    keep &= ~((np.isin(a, INTL_MERGED_IN) | np.isin(b, INTL_MERGED_IN)) & (ca != cb))
     keep &= ~((np.isin(a, list(DOMESTIC_ONLY)) | np.isin(b, list(DOMESTIC_ONLY))) & (ca != cb))
     a, b = a[keep], b[keep]
     dist, pax, ex = _score(apt, a, b, mp, me, obs, covered, shift)
@@ -275,7 +295,7 @@ def ideas(apt, mp, me, obs, covered: set, shift: float, wn: dict, through: set) 
         {"kind": "longest", "a": longest[0], "b": longest[1], "pax": longest[2], "src": longest[4], "dist": round(mi(longest[0], longest[1]))},
         {"kind": "estimated", "a": est[0], "b": est[1], "pax": est[2], "lo": est[5], "hi": est[6], "dist": round(mi(est[0], est[1]))},
     ]
-    return {"year": observed.YEAR, "cards": cards, "regions": regions, "min_mi": IDEA_MIN_MI, "rail_min_mi": RAIL_MIN_MI,
+    return {"year": obs_year(obs), "windows": windows(obs), "cards": cards, "regions": regions, "min_mi": IDEA_MIN_MI, "rail_min_mi": RAIL_MIN_MI,
             "rail_countries": sorted(RAIL_COUNTRIES), "domestic_only": sorted(DOMESTIC_ONLY), "min_traffic": 1_000_000, "near_km": NEAR_KM,
             "n_candidates": int(len(I))}
 
@@ -305,6 +325,7 @@ def run() -> dict:
     sz = airports().drop_duplicates("iata_code").set_index("iata_code")["size"]
     apt["size"] = sz.reindex(apt.index)
     obs = observed.build()
+    _WIN.update(windows=obs.attrs["windows"], year=obs.attrs["year"])
     df = g.training(apt)
     P = g.all_pairs(apt, obs)
 
@@ -340,7 +361,7 @@ def run() -> dict:
     short = {"US DOT T-100 Domestic": "T100", "US DOT T-100 International": "T100I", "UK CAA": "CAA", "Eurostat": "ESTAT",
              "Brazil ANAC": "ANAC", "Australia BITRE": "BITRE", "India DGCA": "DGCA", "Taiwan CAA": "TWCAA"}
     (OUT / "observed.json").write_text(json.dumps(
-        {"year": observed.YEAR, "cols": ["a", "b", "pax", "src"],
+        {"year": obs_year(obs), "windows": windows(obs), "cols": ["a", "b", "pax", "src"],
          "rows": [[a, b, int(p), short[s]] for a, b, p, s in zip(o.a, o.b, o.pax, o.source)],
          # passengers on flights that stop on the way (BITRE counts where they board and leave)
          "through": [[a, b, int(p), short[s]] for a, b, p, s in obs.attrs.get("through", pd.DataFrame(columns=["a", "b", "pax", "source"]))[["a", "b", "pax", "source"]].itertuples(index=False)],
@@ -384,12 +405,12 @@ def run() -> dict:
 
     acc = {"samples": samples, "pax_holdout": h_pax.round(3).to_dict("records"), "exists_holdout": h_ex.round(3).to_dict("records"),
            "bands": bands, "training_routes": int(len(df)), "pairs_scored": int(len(P)),
-           "sources": df.source.value_counts().to_dict(), "year": observed.YEAR}
+           "sources": df.source.value_counts().to_dict(), "year": obs_year(obs), "windows": windows(obs)}
     (OUT / "accuracy.json").write_text(json.dumps(acc, indent=1))
     # the page's text quotes these, so they come from here, not typed by hand
     meta_f = ROOT / "site" / "data" / "meta.json"
     meta = json.loads(meta_f.read_text())
-    meta["global"] = {"training_routes": acc["training_routes"], "year": acc["year"], "bands": bands,
+    meta["global"] = {"training_routes": acc["training_routes"], "year": acc["year"], "bands": bands, "windows": windows(obs),
                       "regions": [h["region"] for h in acc["pax_holdout"]]}
     meta["global"]["econ"] = econ_meta(meta)
     meta_f.write_text(json.dumps(meta, separators=(",", ":"), allow_nan=False))
