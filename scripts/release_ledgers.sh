@@ -10,7 +10,7 @@ for f in site/data/ledger/*.json; do
   tag="ledger-$name"
   if gh release view "$tag" >/dev/null 2>&1; then continue; fi
   sha=$(shasum -a 256 "$f" | cut -d' ' -f1)
-  gh release create "$tag" "$f" --title "Forecast list $name" --target "$(git rev-parse HEAD)" \
+  gh release create "$tag" "$f" --latest=false --title "Forecast list $name" --target "$(git rev-parse HEAD)" \
     --notes "Frozen Route Radar forecast list \`$name.json\`, published before the outcome data exists.
 
 SHA-256: \`$sha\`
