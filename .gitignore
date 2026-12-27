@@ -11,3 +11,4 @@ data/route_radar.duckdb.wal
 data/tables/
 *.tmp
 *.log
+data/stress_failures.json

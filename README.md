@@ -158,6 +158,8 @@ uv run route-radar build    # networks, economics, effects, models, backtests ->
 uv run route-radar export   # site/data/*.json
 uv run route-radar verify   # 77 data-quality checks; any CHECK stops a publish
 uv run pytest
+node scripts/stress_pairs.mjs --core     # every airport pair (10M+) through the model: finite, in range
+node scripts/stress_pairs.mjs --strata   # full Route Checker pages: every airport, busy pairs, every country pair
 cd site && python3 -m http.server 8791
 ```
 
