@@ -1,0 +1,66 @@
+{
+ "list": "global-2024.json",
+ "note": "Picks withdrawn after publishing, with date and reason. The frozen list itself never changes; entries here are only ever added.",
+ "withdrawn": [
+  {
+   "a": "CDG",
+   "b": "CPT",
+   "date": "2026-12-27",
+   "why": "Air France flies it in season; Eurostat counted 81,264 passengers in 2019 and published no figure after, which the list read as no route."
+  },
+  {
+   "a": "ACC",
+   "b": "CDG",
+   "date": "2026-12-27",
+   "why": "Air France flew it until October 2024 (route trackers); Eurostat never listed the pair, which the list read as no route."
+  },
+  {
+   "a": "IST",
+   "b": "TLV",
+   "date": "2026-12-27",
+   "why": "Eurostat counted 858,491 passengers in 2023: a suspended route, not a new one."
+  },
+  {
+   "a": "DXB",
+   "b": "HEL",
+   "date": "2026-12-27",
+   "why": "Eurostat counted 25,544 passengers in 2021, and airport timetables list it now: not a new route."
+  },
+  {
+   "a": "JNB",
+   "b": "MAD",
+   "date": "2026-12-27",
+   "why": "Airport timetables (Wikipedia, read 27 Dec 2026) list a nonstop, and no source could have shown it unflown in 2024: Eurostat lists each reporting airport's main partner airports only, so this may never have been a new route."
+  },
+  {
+   "a": "CDG",
+   "b": "HRG",
+   "date": "2026-12-27",
+   "why": "Airport timetables (Wikipedia, read 27 Dec 2026) list a nonstop, and no source could have shown it unflown in 2024: Eurostat lists each reporting airport's main partner airports only, so this may never have been a new route."
+  },
+  {
+   "a": "BER",
+   "b": "DXB",
+   "date": "2026-12-27",
+   "why": "Airport timetables (Wikipedia, read 27 Dec 2026) list a nonstop, and no source could have shown it unflown in 2024: Eurostat lists each reporting airport's main partner airports only, so this may never have been a new route."
+  },
+  {
+   "a": "AYT",
+   "b": "DXB",
+   "date": "2026-12-27",
+   "why": "Airport timetables (Wikipedia, read 27 Dec 2026) list a nonstop, and no source could have shown it unflown in 2024: Eurostat lists each reporting airport's main partner airports only, so this may never have been a new route."
+  },
+  {
+   "a": "AYT",
+   "b": "DOH",
+   "date": "2026-12-27",
+   "why": "Airport timetables (Wikipedia, read 27 Dec 2026) list a nonstop, and no source could have shown it unflown in 2024: Eurostat lists each reporting airport's main partner airports only, so this may never have been a new route."
+  },
+  {
+   "a": "BKK",
+   "b": "FCO",
+   "date": "2026-12-27",
+   "why": "Airport timetables (Wikipedia, read 27 Dec 2026) list a nonstop, and no source could have shown it unflown in 2024: Eurostat lists each reporting airport's main partner airports only, so this may never have been a new route."
+  }
+ ]
+}

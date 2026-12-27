@@ -8,22 +8,30 @@ export async function initUltra(D, pickRoute) {
   if (!body) return;
   const [G, U] = await Promise.all([loadGlobal(), fetch("data/global/ulh.json").then((r) => r.json())]);
   const ci = Object.fromEntries(U.cols.map((c, i) => [c, i]));
-  const covered = new Set(G.model.covered);
+  // a source would count the pair if it flew: one end in a country whose source lists every route
+  // (US, UK, Brazil, India), an international pair with Australia or Taiwan, or both airports reporting
+  // to Eurostat (it lists each airport's main partners only)
+  const complete = new Set(G.model.complete || ["US", "GB", "BR", "IN"]);
+  const sees = (A, B) => complete.has(A.cc) || complete.has(B.cc) ||
+    (A.cc !== B.cc && (["AU", "TW"].some((c) => G.model.covered.includes(c) && (A.cc === c || B.cc === c)))) ||
+    (G.estat.has(A.iata) && G.estat.has(B.iata));
   const perWeek = (pax) => pax / (U.seats * 2 * 52 * 0.8);
   const rows = U.rows.map((r) => {
     const A = G.apt.get(r[ci.a]), B = G.apt.get(r[ci.b]);
-    const known = covered.has(A.cc) || covered.has(B.cc);
-    return { r, A, B, known, flown: r[ci.observed] >= 1000 };
+    const k = r[ci.a] < r[ci.b] ? `${r[ci.a]}-${r[ci.b]}` : `${r[ci.b]}-${r[ci.a]}`;
+    return { r, A, B, known: sees(A, B), sched: G.sched.get(k), lapsed: G.lapsed.get(k), flown: r[ci.observed] >= 1000 };
   });
   const flownTop = rows.slice(0, 20).filter((x) => x.flown).length;
   const sun = D.meta.aircraft.find((a) => a.cabins?.F);
   const prem = sun ? sun.seats - (sun.cabins.Y || 0) : 0;
   const name = (x) => `${esc(x.city || x.name)}, ${esc(D.countryName[x.cc] || x.cc)}`;
   const status = (x) => x.flown ? `Flown: ${fmtInt(x.r[ci.observed])} passengers in ${G.obsYear}`
-    : x.known ? `Not flown in ${G.obsYear}` : "No source covers this pair";
+    : x.sched ? `On airport timetables now${x.sched.seasonal ? " (seasonal)" : ""}; no ${G.obsYear} count`
+    : x.lapsed ? `Counted ${fmtInt(x.lapsed.pax)} in ${x.lapsed.year}; none in ${G.obsYear}`
+    : x.known ? `Not flown in ${G.obsYear}` : "No source counts this pair";
   const draw = () => {
     const only = document.getElementById("ul-new").checked;
-    const list = rows.filter((x) => !only || !x.flown).slice(0, 40);
+    const list = rows.filter((x) => !only || (!x.flown && !x.sched)).slice(0, 40);
     document.getElementById("ul-table").innerHTML = `<table class="carrier-table ul"><thead><tr><th>Route</th><th class="n">Distance</th>
       <th class="n">Comparable pairs with a nonstop</th><th class="n">Passengers a year if flown (likely range)</th>
       <th class="n">238-seat round trips a week that fills</th><th>Status</th></tr></thead><tbody>${list.map((x) => {
@@ -36,10 +44,10 @@ export async function initUltra(D, pickRoute) {
   };
   document.getElementById("ultra-sub").textContent = `${fmtInt(U.pairs)} pairs of large airports are ${fmtInt(U.min_mi)}–${fmtInt(U.max_mi)} miles apart. Ranked by how often pairs like each one have a regular nonstop.`;
   body.innerHTML = `<p>An ultra-long nonstop pays when enough people will pay premium fares, every day, to save the hours a connection costs. Qantas' Project Sunrise (from October 2027) shows the recipe: an Airbus A350-1000 with ${U.seats} seats instead of about 350, an extra fuel tank, and ${fmtPct(prem / U.seats)} of seats in premium cabins. A daily ${U.seats}-seat flight, 80% full, needs about ${fmtInt(U.need_daily)} passengers a year.</p>
-    <p>Of the top 20 pairs below, ${flownTop} are flown today according to the US, UK or EU statistics, which is a check that the ranking finds real routes. The others are the candidates. Pairs touching Oceania, Africa or Asia with no US or European end rank lower than they should: the model has the most route data where one end is in the US or Europe (it misses Perth–London, which is flown). Click a route to see its costs, break-even fares and one-stop alternatives.</p>
-    <label class="ul-toggle"><input type="checkbox" id="ul-new"> Show only pairs not flown in ${G.obsYear} by the sources' count</label>
+    <p>Of the top 20 pairs below, ${flownTop} were counted in ${G.obsYear} by an official source, which is a check that the ranking finds real routes. The others are the candidates. Pairs touching Oceania, Africa or Asia with no US or European end rank lower than they should: the model has the most route data where one end is in the US or Europe (it misses Perth–London, which is flown). Click a route to see its costs, break-even fares and one-stop alternatives.</p>
+    <label class="ul-toggle"><input type="checkbox" id="ul-new"> Show only pairs with no ${G.obsYear} count and no nonstop on airport timetables</label>
     <div id="ul-table" class="table-scroll"></div>
-    <p class="small">"Comparable pairs with a nonstop" comes from a model trained on every pair touching a US, UK or EU airport (does a regular route with 10,000+ passengers a year exist?). Passengers if flown come from ${fmtInt(G.acc.training_routes)} flown routes. Tested on regions it never saw, 8 in 10 real routes fell inside the likely range. "Not flown" means the US, UK or EU statistics list no passengers on that pair in ${G.obsYear}.</p>`;
+    <p class="small">"Comparable pairs with a nonstop" comes from a model trained on every pair a published source would count (does a regular route with 10,000+ passengers a year exist?). Passengers if flown come from ${fmtInt(G.acc.training_routes)} flown routes. The likely range is set so that, on regions the model never saw, 8 in 10 real routes fell inside it. "Not flown" means a source that would count the pair lists no passengers on it in ${G.obsYear} and no airport timetable (Wikipedia, read ${esc(G.schedRead || "recently")}) lists it. Timetables can include flights that stop on the way under one flight number.</p>`;
   document.getElementById("ul-new").addEventListener("change", draw);
   const go = (e) => { const tr = e.target.closest("tr[data-pair]"); if (!tr) return; const [a, b] = tr.dataset.pair.split("-"); pickRoute(a, b); };
   body.addEventListener("click", go);

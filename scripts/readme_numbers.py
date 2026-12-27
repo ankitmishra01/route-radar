@@ -67,8 +67,8 @@ def main() -> None:
         tb_pax=f"{tb['totals']['pax_live'] / 1e6:.1f} million",
         tb_chg=f"{'+' if tb['totals']['pax_live'] >= tb['totals']['pax_before'] else '−'}{pct(abs(tb['totals']['pax_live'] / tb['totals']['pax_before'] - 1), 0)}",
         tb_p20=pct(tb["folds"][-1]["p_at_20_model"], 0), tb_base=pct(tb["folds"][-1]["p_at_20_baseline"], 0),
-        pc_lo=pct(m["profit_calibration"]["bands"][0]["made_money"], 0),
-        pc_hi=pct(m["profit_calibration"]["bands"][-1]["made_money"], 0),
+        pc_lo=pct(min(b["made_money"] for b in m["profit_calibration"]["bands"]), 0),
+        pc_hi=pct(max(b["made_money"] for b in m["profit_calibration"]["bands"]), 0),
         g_routes=f"{m['global']['training_routes']:,}", g_year=str(m["global"]["year"]),
         g_within=pct(m["global"]["bands"]["far"]["within_band"], 0),
         g_lo=f"{m['global']['bands']['far']['p10']:.2f}", g_hi=f"{m['global']['bands']['far']['p90']:.2f}",
@@ -84,7 +84,7 @@ def main() -> None:
         fr_us_rule=b0["rule"],
         fr_us_status=(f"{sum(1 for x in scored if x['launched'])} of {len(scored)} scored picks have launched"
                       if scored else f"no months of data after {b0['data_through_label']} yet, so none is scored"),
-        fr_g_n=str(g0["n"]) + (f" ({g0['n_withdrawn']} more withdrawn because they already fly, kept with the reason)" if g0.get("n_withdrawn") else ""), fr_g_pub=g0["published"], fr_g_year=str(g0["data_year"]), fr_g_rule=g0["rule"],
+        fr_g_n=str(g0["n"]) + (f" ({g0['n_withdrawn']} more withdrawn because they fly now or flew recently, kept with the reason)" if g0.get("n_withdrawn") else ""), fr_g_pub=g0["published"], fr_g_year=str(g0["data_year"]), fr_g_rule=g0["rule"],
         fr_g_status=("waiting for sources to publish totals after " + str(g0["data_year"]) if g0["pending"]
                      else f"{g0['hits']} of {g0['n']} have reached that level"),
     )

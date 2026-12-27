@@ -60,8 +60,8 @@ export function initCanada(D, onPick) {
       </div>
       <div>
         <h3>Most likely next routes</h3>
-        <p class="small">Airport pairs with no regular flight today, ranked by a model trained on which Canada–US routes airlines actually started. Last flown = passengers a year when it was last flown regularly; 2018 trips = Statistics Canada's count for the two cities. Click a route for the full check.</p>
-        <div class="nat-table"><table><thead><tr><th class="n">#</th><th>Route</th><th>Best placed</th><th class="n">Last flown</th><th class="n">2018 trips</th></tr></thead><tbody>${pickRows}</tbody></table></div>
+        <p class="small">Airport pairs with no regular flight today, ranked by a model trained on which Canada–US routes airlines actually started. Last flown = passengers a year when it was last flown regularly; 2018 city trips = Statistics Canada's count for the two metro areas, all airports together (the same figure appears on every airport pair in those cities). Click a route for the full check.</p>
+        <div class="nat-table"><table><thead><tr><th class="n">#</th><th>Route</th><th>Best placed</th><th class="n">Last flown</th><th class="n">2018 city trips</th></tr></thead><tbody>${pickRows}</tbody></table></div>
       </div>
       <div>
         <h3>Biggest routes today</h3>

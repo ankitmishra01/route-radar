@@ -67,9 +67,14 @@ def load() -> pd.DataFrame:
         long["b"] = long[["a0", "b0"]].max(axis=1)
         long["year"] = long.year.str.strip().astype(int)
         long["reporter"] = rep
-        rows.append(long[["a", "b", "year", "pax", "reporter"]])
+        long["side"] = long.a0  # the reporting airport (first in airp_pr)
+        rows.append(long[["a", "b", "year", "pax", "reporter", "side"]])
     out = pd.concat(rows)
-    out = out.groupby(["a", "b", "year", "reporter"], as_index=False).pax.sum()
+    # A domestic pair is reported by BOTH its airports in the same country file (ES_LEMD_ES_LEBL and
+    # ES_LEBL_ES_LEMD); each row already counts both directions (PAS_CRD = arrivals + departures).
+    # Sum within one reporting airport, then take the larger side: adding the sides double-counts.
+    out = out.groupby(["a", "b", "year", "reporter", "side"], as_index=False).pax.sum()
+    out = out.groupby(["a", "b", "year", "reporter"], as_index=False).pax.max()
     out["source"] = "Eurostat"
     out.attrs["unmapped"] = dict(sorted(missing.items(), key=lambda kv: -kv[1]))
     out.attrs["unmapped_by_year"] = lost_by_year  # passengers on rows with an unmapped end

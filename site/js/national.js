@@ -29,7 +29,7 @@ export function initNational(D, onPick) {
       launch: { rows: launch, sort: ["prob", -1], cols: [
         ["Airline", (r) => esc(name(r.brand)), "brand"], ["Route", (r) => `${r.a}–${r.b}`, "a"],
         ["Fit", (r) => fmtPct(r.prob, 1), "prob", 1], ["Fare", (r) => fmtMoney(r.fare), "fare", 1],
-        ["Must fill", (r) => (r.be_lf > 1 ? "&gt;100%" : fmtPct(r.be_lf)), "be_lf", 1],
+        ["Must fill", (r) => (r.be_lf > 1 || r.be_lf < 0 ? "&gt;100%" : fmtPct(r.be_lf)), "be_lf", 1],
         ["Est. margin", (r) => fmtMoney(r.margin), "margin", 1],
         ["Chance of profit", (r) => (r.p_profit == null ? "–" : fmtPct(r.p_profit)), "p_profit", 1],
         ["Per air hour", (r) => fmtMoney(r.mph), "mph", 1]] },
@@ -37,7 +37,7 @@ export function initNational(D, onPick) {
         ["Airline", (r) => esc(name(r.brand)), "brand"], ["Route", (r) => `${r.a}–${r.b}`, "a"],
         ["Action", (r) => `<span class="act act-${r.action}">${r.action}</span>`, "action"],
         ["Margin", (r) => fmtMoney(r.margin), "margin", 1], ["Filled", (r) => fmtPct(r.lf), "lf", 1],
-        ["Break-even", (r) => (r.be_lf > 1 ? "&gt;100%" : fmtPct(r.be_lf)), "be_lf", 1],
+        ["Break-even", (r) => (r.be_lf > 1 || r.be_lf < 0 ? "&gt;100%" : fmtPct(r.be_lf)), "be_lf", 1],
         ["Per air hour", (r) => fmtMoney(r.mph), "mph", 1],
         ["Subsidy", (r) => (r.sub ? fmtMoney(r.sub) : ""), "sub", 1]] },
       airports: { rows: N.airports.map((r) => Object.fromEntries(N.airport_cols.map((c, i) => [c, r[i]]))), sort: ["od", -1], cols: [

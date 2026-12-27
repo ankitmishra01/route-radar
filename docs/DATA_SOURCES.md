@@ -65,7 +65,7 @@ Sources name airports in their own ways, so a few corrections are applied before
 
 ## The opening world map
 - **Solid lines:** the busiest 1,800 routes any source counts (10,000+ passengers in 2024).
-- **Dashed lines:** estimated routes, drawn only where no source can see them (neither airport in a reporting country; Australian, Taiwanese and Norwegian domestic pairs). Hovering shows the model's 10th–90th percentile range, never a bare figure. These are the busiest likely routes in each region, by the global model's passengers × odds of a nonstop.
+- **Dashed lines:** estimated routes, drawn only where no source used here would count them: neither airport in a country whose source lists every route, not both airports reporting to Eurostat, and Australian, Taiwanese and Norwegian domestic pairs. BITRE and Taiwan's CAA do publish domestic route data; Route Radar does not read it yet, and Eurostat keeps Norwegian domestic routes confidential. Many dashed routes already fly. Hovering shows the model's 10th–90th percentile range, never a bare figure. These are the busiest likely routes in each region, by the global model's passengers × odds of a nonstop.
   - The number per region is set in `export_global.EST_QUOTA`, so no single country fills the map.
   - Both airports must show 2024 flights: a route to a reporting country, or a published airport passenger total.
 

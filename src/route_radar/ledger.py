@@ -3,7 +3,8 @@
 Every time the data reaches a new month, the top picks are written to
 site/data/ledger/<data-through YYYY-MM>.json and never rewritten (an existing file is left
 alone; verify checks it matches git). A pick found to be impossible after publishing is
-marked "withdrawn" in the file, with the date and reason, and is not counted; it is never deleted. Each export then scores every frozen pick against
+marked "withdrawn" (with the date and reason) in <name>.withdrawn.json beside it, and is not counted; it is never deleted, and the
+frozen file itself is never edited, so it keeps the SHA-256 in its GitHub release (site/data/ledger/hashes.json). Each export then scores every frozen pick against
 the months that came after it, with the same "regular" rule as the backtest: at least
 REG_MONTHLY_DEPS departures a month for at least REG_MIN_MONTHS months.
 """
@@ -19,6 +20,13 @@ from .config import REG_MIN_MONTHS, REG_MONTHLY_DEPS
 
 N_PICKS = 20  # Canada–US picks
 PER_AIRLINE = 2  # US picks per airline
+
+
+def _withdrawn(f: Path, s: dict) -> list:
+    """Withdrawals for a frozen list: any inside the file (the 2026-09 list, released with them) plus
+    the side file <name>.withdrawn.json, which only ever gains entries."""
+    side = f.with_name(f.stem + ".withdrawn.json")
+    return s.get("withdrawn", []) + (json.loads(side.read_text())["withdrawn"] if side.exists() else [])
 
 
 def _ym_label(ym: int) -> str:
@@ -69,7 +77,7 @@ def run(con: duckdb.DuckDBPyConnection, site_data: Path, national: dict, tb: dic
             by_any = by_brand or _launched(con, "monthly", "a", "b", a, b, t)
             us.append({**p, "launched": by_brand, "launched_any": by_any})
         # picks withdrawn after publishing stay in the file, marked, and are not counted
-        wd = {(w["us"], w["ca"]): w for w in s.get("withdrawn", [])}
+        wd = {(w["us"], w["ca"]): w for w in _withdrawn(f, s)}
         ca = [{**p, "launched": _launched(con, "transborder_monthly", "us", "ca", p["us"], p["ca"], t),
                **({"withdrawn": wd[(p["us"], p["ca"])]} if (p["us"], p["ca"]) in wd else {})}
               for p in s["canada"]]
@@ -118,7 +126,7 @@ def run_global(site_data: Path) -> dict:
         s = json.loads(f.read_text())
         pending = obs["year"] <= s["data_year"]
         # picks found after publishing to fly already are marked, kept and not counted
-        wd = {tuple(sorted((w["a"], w["b"]))): w for w in s.get("withdrawn", [])}
+        wd = {tuple(sorted((w["a"], w["b"]))): w for w in _withdrawn(f, s)}
         regions = [{**r, "picks": [{**p, "pax_seen": None if pending else seen.get(tuple(sorted((p["a"], p["b"])))),
                                     **({"withdrawn": wd[tuple(sorted((p["a"], p["b"])))]} if tuple(sorted((p["a"], p["b"]))) in wd else {})}
                                    for p in r["picks"]]} for r in s["regions"]]
@@ -128,7 +136,7 @@ def run_global(site_data: Path) -> dict:
         hits = 0 if pending else len({tuple(sorted((p["a"], p["b"]))) for p in live if (p["pax_seen"] or 0) >= GLOBAL_MIN_PAX})
         books.append({"file": f.name, "data_year": s["data_year"], "published": s["published"], "rule": s["rule"],
                       "observed_year": obs["year"], "pending": pending, "n": n, "n_withdrawn": n_wd, "hits": hits,
-                      "withdrawn": s.get("withdrawn", []), "regions": regions})
+                      "withdrawn": _withdrawn(f, s), "regions": regions})
     index = {"books": books[::-1]}
     (led / "global-index.json").write_text(json.dumps(index, separators=(",", ":")))
     return index

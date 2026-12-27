@@ -1,0 +1,7 @@
+{
+ "note": "SHA-256 of each frozen list as attached to its GitHub release (ledger-<name>). verify check 14 fails if a list stops matching or an entry here changes.",
+ "sha256": {
+  "global-2024.json": "f480ced01e2ad91360d9d3d3371439f5ed9b073751903bb4c7b3e4f3c8e16331",
+  "2026-09.json": "a5643e9745e55484c05ddd3e1f2cf1c21d4bd61eae1a49e9c2117029f44ddca5"
+ }
+}

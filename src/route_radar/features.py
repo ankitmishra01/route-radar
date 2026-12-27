@@ -41,7 +41,10 @@ def launch_candidates(
     geo = airports.set_index("iata").reindex(active_apts)[["lat", "lon"]].dropna()
     comp = _pair_competition(routes)
     growth = _brand_growth(routes, prev1)
-    served = routes[~routes.absent][["brand", "a", "b"]].assign(served=True)
+    served = routes[~routes.absent][["brand", "a", "b"]]
+    from .config import MERGED_INTO
+    served = pd.concat([served, served[served.brand.isin(list(MERGED_INTO))].assign(brand=lambda d: d.brand.map(MERGED_INTO))])
+    served = served.drop_duplicates().assign(served=True)
     prev_reg = pd.concat([prev1[prev1.regular], prev2[prev2.regular]])[["brand", "a", "b"]].drop_duplicates()
     prev_reg["prev_served"] = 1
 

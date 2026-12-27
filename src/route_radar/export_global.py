@@ -257,7 +257,12 @@ def ideas(apt, mp, me, obs, covered: set, shift: float, wn: dict, through: set) 
         return float(3958.8 * 2 * np.arcsin(np.sqrt(np.sin((p2 - p1) / 2) ** 2 + np.cos(p1) * np.cos(p2) * np.sin(dl / 2) ** 2)))
     pub = [r for r in wn["rows"] if r[3] == "pub"]
     busiest = pub[0]
-    big = [r for r in pub if r[0] in apt.index and r[1] in apt.index and (r[0], r[1]) not in through]
+    # every regular counted route, not only the busiest drawn on the map (Singapore-New York carried
+    # 152,564 but is not among the 1,800 busiest)
+    short = {"US DOT T-100 Domestic": "T100", "US DOT T-100 International": "T100I", "UK CAA": "CAA", "Eurostat": "ESTAT",
+             "Brazil ANAC": "ANAC", "Australia BITRE": "BITRE", "India DGCA": "DGCA", "Taiwan CAA": "TWCAA"}
+    big = [[a, b, int(p_), "pub", short[s_]] for a, b, p_, s_ in obs[obs.pax >= g.MIN_PAX][["a", "b", "pax", "source"]].itertuples(index=False)
+           if a in apt.index and b in apt.index and (a, b) not in through]
     longest = max(big, key=lambda r: (mi(r[0], r[1]), r[0], r[1]))
     # the busiest estimate outside fast-rail domestic corridors (Tokyo-Osaka is a bullet-train market)
     cc = apt["iso_country"]

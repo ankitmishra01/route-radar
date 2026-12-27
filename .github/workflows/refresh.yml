@@ -68,7 +68,13 @@ jobs:
         if: steps.commit.outputs.changed == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: scripts/release_ledgers.sh
+        run: |
+          scripts/release_ledgers.sh
+          git add site/data/ledger/hashes.json
+          if ! git diff --cached --quiet; then
+            git commit -m "Record release hashes of new forecast lists"
+            git push
+          fi
 
   deploy:
     needs: refresh

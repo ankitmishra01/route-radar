@@ -1,6 +1,6 @@
 # Route Radar
 
-**Which airline routes should exist, anywhere in the world, and would they pay?** An open, tested route planner built on public data: deep models for US airlines and Canada–US, and estimates for any pair of airports on Earth.
+**Which airline routes should exist, anywhere in the world, and would they pay?** Route Radar checks any pair of airports against official passenger counts (US DOT, UK CAA, Eurostat, India's DGCA, Brazil's ANAC, Australia's BITRE, Taiwan's CAA) and current airport timetables, estimates the routes no source counts with a model tested on regions it never saw, and works out what every US airline route earns and costs from the airlines' own reports to the US government. Its predictions are frozen in public before the outcome data exists, and {n_checks} automated checks run on every build.
 
 [![Live site](https://img.shields.io/badge/live%20site-open-b0136f)](https://ankitmishra01.github.io/route-radar/)
 [![Tests](https://github.com/ankitmishra01/route-radar/actions/workflows/ci.yml/badge.svg)](https://github.com/ankitmishra01/route-radar/actions/workflows/ci.yml)
@@ -11,14 +11,14 @@
 
 [![Route Radar: the busiest routes in the world, and a search for any pair of airports](docs/img/hero.png)](https://ankitmishra01.github.io/route-radar/)
 
-**Try it:** [Sydney–London](https://ankitmishra01.github.io/route-radar/#check=SYD-LHR) (Qantas' 22-hour Project Sunrise: what makes it pay) · [Tokyo–Santiago](https://ankitmishra01.github.io/route-radar/#check=NRT-SCL) (beyond every airliner's reach: the one-stop options) · [Cape Town–Taipei](https://ankitmishra01.github.io/route-radar/#check=CPT-TPE) (an estimate with its tested range) · [Boston–Austin](https://ankitmishra01.github.io/route-radar/#check=BOS-AUS) (a route three airlines already fight over) · [New Orleans–Louisville](https://ankitmishra01.github.io/route-radar/#check=MSY-SDF) (a route nobody flies that the model likes) · [Hartford–Toronto](https://ankitmishra01.github.io/route-radar/#check=BDL-YYZ) (the top Canada–US pick) · [New York–Mauritius](https://ankitmishra01.github.io/route-radar/#check=JFK-MRU) (an international pair, lower confidence)
+**Try it:** [Sydney–London](https://ankitmishra01.github.io/route-radar/#check=SYD-LHR) (Qantas' 22-hour Project Sunrise: what makes it pay) · [Tokyo–Santiago](https://ankitmishra01.github.io/route-radar/#check=NRT-SCL) (beyond every airliner's reach: the one-stop options) · [Cape Town–Taipei](https://ankitmishra01.github.io/route-radar/#check=CPT-TPE) (an estimate with its tested range) · [Boston–Austin](https://ankitmishra01.github.io/route-radar/#check=BOS-AUS) (a route three airlines already fight over) · [New Orleans–Louisville](https://ankitmishra01.github.io/route-radar/#check=MSY-SDF) (a route nobody flies that the model likes) · [Hartford–Toronto](https://ankitmishra01.github.io/route-radar/#check=BDL-YYZ) (the top pick in the frozen Canada–US list) · [New York–Mauritius](https://ankitmishra01.github.io/route-radar/#check=JFK-MRU) (an international pair, lower confidence)
 
 ## Highlights
 
 - **Any pair of airports, worldwide.** Search any city or airport code (Hyderabad to Addis Ababa, Mumbai to Nairobi). {g_year} passenger counts where the US DOT, the UK Civil Aviation Authority, Eurostat, India's DGCA, Brazil's ANAC, Australia's BITRE or Taiwan's CAA publish them; whether a nonstop is scheduled now, from the destination tables on English Wikipedia's airport pages (crowd-edited, read monthly, CC BY-SA 4.0), so a route no agency counts (Jakarta–Bali) or one Eurostat stopped listing (Paris–Cape Town) is never called unflown; elsewhere an estimate learned from {g_routes} flown routes, with a likely range that held {g_within} of real routes in regions the model never saw ({g_lo}x–{g_hi}x the estimate). Plus the chance comparable pairs have a nonstop, one-stop alternatives, and a break-even panel (aircraft, flights, seats filled, fares by cabin) that prints every step of its sums. An ultra-long-haul list ranks every pair 7,500–10,580 miles apart.
-- **It is tested against what airlines really did.** Trained only on data from {hl_window}, each airline's top 20 launch picks came true {hl_launch} of the time by {hl_outcome}, against {hl_launch_base} for a simple baseline. Top 20 cut picks: {hl_cut} vs {hl_cut_base}.
-- **The money adds up.** Revenue and cost for every route sum to what each airline reported to the US Department of Transportation (Form 41), to the dollar.
-- **Its uncertainty is measured, not guessed.** Each new route carries a chance of making money read off past launches: from {pc_lo} for the weakest estimates to {pc_hi} for the strongest.
+- **It is tested against what airlines really did.** Scored on {hl_window} with a model that saw only earlier years, each airline's top 20 launch picks came true {hl_launch} of the time by {hl_outcome}, against {hl_launch_base} for a simple baseline. Top 20 cut picks: {hl_cut} vs {hl_cut_base}.
+- **The money adds up.** Revenue and cost for every scheduled route in the database sum to what each airline reported to the US Department of Transportation (Form 41), to the dollar. The airline pages show regular routes only, so their totals fall a little short.
+- **Its uncertainty is measured, not guessed.** Each new route carries a chance of making money read off past launches: from {pc_lo} in the lowest band to {pc_hi} in the highest.
 - **Market effects come from the data.** Measured on real entries, not assumed: a first nonstop grows travel between two airports by {stim}, and one more airline cuts average fares by {fare} (difference-in-differences).
 - **Canada–US too.** Every airline on both sides of the border (Air Canada, WestJet, Porter, Flair and the US airlines): {tb_pax} passengers a year, {tb_chg} on before COVID, plus a launch model whose top 20 picks came true {tb_p20} of the time in the latest test, against {tb_base} for a rule of thumb. Statistics Canada's city-pair trip counts feed the model.
 - **Everything is checked on every build.** {n_checks} automated data checks run before publishing; {n_pairs} airport pairs across {n_airlines} airlines, refreshed monthly by a GitHub Action.
@@ -83,7 +83,7 @@ The models were tested twice, each time trained only on what was known at the te
 
 ### Forecast record
 
-Backtests can be tuned after the fact, so Route Radar also publishes picks *before* the outcome is known and scores them later. Each list is frozen in `site/data/ledger/`, attached to a GitHub release with its SHA-256 when published, and `route-radar verify` fails if a published list ever changes.
+Backtests can be tuned after the fact, so Route Radar also publishes picks *before* the outcome is known and scores them later. Each list is frozen in `site/data/ledger/` and attached to a GitHub release with its SHA-256 (the release can come a day after the list's commit; the commit date is the timestamp). `site/data/ledger/hashes.json` records each released hash, and `route-radar verify` fails unless every list is byte-identical to it. Withdrawals made after publishing go in a separate `<list>.withdrawn.json` file, so the frozen list itself never changes.
 
 | List | Published | Picks | Counts as a hit when | Status |
 |---|---|---|---|---|
@@ -164,11 +164,11 @@ A GitHub Action refreshes the data monthly and only publishes if every check pas
 - Estimates for a single new route are uncertain (see above): use the chance of making money, not the margin alone.
 - Fares lag traffic: BTS publishes the ticket sample about a year late (latest: {db1b_latest}).
 - Hawaiian (merged into Alaska) stops reporting after Dec 2025 and Spirit after May 2026; both are left out of live picks.
-- Subsidy contracts flown by commuter airlines outside the 13 airlines here (Cape Air, Contour, Southern, Alaska bush carriers) are not modelled.
+- Subsidy contracts flown by commuter airlines outside the 11 airlines here (Cape Air, Contour, Southern, Alaska bush carriers) are not modelled.
 - International checks use observed traffic, aircraft range and a rough cost per seat; there is no public international fare data. Canada–US has traffic and a launch model but no margins (Canadian airlines publish no route costs); flights within Canada and from Canada to other countries get only a partial check (each airport's traffic from Statistics Canada table 23-10-0253, plus the range check).
 - Eurostat lists each reporting airport's main partner airports only, so a missing Eurostat pair counts as "no route" only when both airports report to it and no airport timetable lists the pair. Timetables come from Wikipedia, so a route can be missing there or listed after it stopped; they carry no passenger numbers.
 - Estimates for research and teaching, not airline guidance.
 
 ## License
 
-Code: MIT. Data: US government public domain (BTS, DOT, BLS); OurAirports public domain.
+Code: MIT. Data: US government public domain (BTS, DOT, BLS); OurAirports public domain; UK CAA, Eurostat, BITRE, GeoNames and World Bank data under their attribution licences (see DATA_SOURCES.md); airport timetables from Wikipedia under CC BY-SA 4.0.

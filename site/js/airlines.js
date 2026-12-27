@@ -28,7 +28,8 @@ export async function initAirlines(data, loader) {
   const ended = Object.keys(D.meta.ended_brands || {});
   document.getElementById("airlines-sub").textContent =
     `Based on every domestic flight from ${D.meta.windows.live}. Launch and cut picks come from a model trained on what airlines actually did two years after each snapshot.` +
-    (ended.length ? ` ${ended.map((b) => ({ HA: "Hawaiian (merged into Alaska)", NK: "Spirit" }[b] || b)).join(" and ")} stopped reporting flights during the window, so they have no picks.` : "");
+    (ended.length ? ` ${ended.map((b) => ({ HA: "Hawaiian (merged into Alaska)", NK: "Spirit" }[b] || b)).join(" and ")} stopped reporting flights during the window, so they have no picks.` : "") +
+    (ended.includes("HA") ? " Hawaiian's own flights up to Dec 2025 are not on Alaska's page (Alaska's Form 41 leaves them out too), so former Hawaiian routes show about 9 months, not 12." : "");
   await select(airlines[0].brand);
 }
 

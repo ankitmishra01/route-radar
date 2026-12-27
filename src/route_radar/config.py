@@ -11,6 +11,14 @@ SITE_DATA = ROOT / "site" / "data"
 
 T100_YEARS = list(range(2018, 2027))  # 2018 gives the 2021 backtest window two full prior years
 
+# Operators credited to a brand from DB1B tickets are capacity-purchase (contract) regionals only.
+# Independent airlines that sell seats through a codeshare (Cape Air 9K with JetBlue, Silver 3M,
+# Boutique 4B) keep their own flying: their routes and costs are not the brand's.
+CONTRACT_REGIONALS = ("9E", "MQ", "OO", "OH", "YX", "QX", "YV", "C5", "G7", "PT", "ZW", "EM", "CP", "EV", "AX", "KS")
+# A brand merged into another: its routes were already the acquirer's network, so the acquirer
+# flying them later is not a launch (Hawaiian's routes under the Alaska code from Jan 2026).
+MERGED_INTO = {"HA": "AS"}
+
 # Carriers we publish recommendations for ("brands"). Regional operators are
 # re-attributed to the brand that sells their seats (see network.attribute_regionals).
 BRANDS = {

@@ -367,6 +367,16 @@ def run() -> int:
     books = sorted(led_dir.glob("[0-9][0-9][0-9][0-9]-[0-9][0-9].json")) if led_dir.exists() else []
     gbooks = sorted(led_dir.glob("global-[0-9][0-9][0-9][0-9].json")) if led_dir.exists() else []
     changed = []
+    import hashlib
+
+    def _side_w(f):  # withdrawals moved to <list>.withdrawn.json still count as kept
+        sp = f.with_name(f.stem + ".withdrawn.json")
+        return json.loads(sp.read_text())["withdrawn"] if sp.exists() else []
+    hp = led_dir / "hashes.json"
+    hashes = json.loads(hp.read_text())["sha256"] if hp.exists() else {}
+    old_h = subprocess.run(["git", "show", "HEAD:site/data/ledger/hashes.json"], cwd=SITE_DATA.parents[1], capture_output=True, text=True)
+    if old_h.returncode == 0 and any(hashes.get(k) != v for k, v in json.loads(old_h.stdout)["sha256"].items()):
+        changed.append("hashes.json (a released hash was edited)")
     for f in books + gbooks:
         rel = str(f.relative_to(SITE_DATA.parents[1]))
         tracked = subprocess.run(["git", "ls-files", "--error-unmatch", rel], cwd=SITE_DATA.parents[1], capture_output=True).returncode == 0
@@ -377,8 +387,20 @@ def run() -> int:
             frozen = ("regions", "published", "data_year", "rule") if f.name.startswith("global-") else \
                 ("us", "canada", "published", "data_through", "rule")
             if any(old.get(k) != new.get(k) for k in frozen) or \
-                    any(w not in new.get("withdrawn", []) for w in old.get("withdrawn", [])):
+                    any(w not in new.get("withdrawn", []) + _side_w(f) for w in old.get("withdrawn", [])):
                 changed.append(f.name)
+            # the bytes must still equal the SHA-256 published in the list's GitHub release
+            want = hashes.get(f.name)
+            have = hashlib.sha256(f.read_bytes()).hexdigest()
+            if want is None or want != have:
+                changed.append(f"{f.name} (sha {have[:8]} vs released {str(want)[:8]})")
+            side = f.with_name(f.stem + ".withdrawn.json")
+            rel_s = str(side.relative_to(SITE_DATA.parents[1]))
+            old_s = subprocess.run(["git", "show", f"HEAD:{rel_s}"], cwd=SITE_DATA.parents[1], capture_output=True, text=True)
+            if old_s.returncode == 0:  # withdrawals are only ever added
+                cur_w = json.loads(side.read_text())["withdrawn"] if side.exists() else []
+                if any(w not in cur_w for w in json.loads(old_s.stdout)["withdrawn"]):
+                    changed.append(side.name)
     idx = json.loads((led_dir / "index.json").read_text()) if (led_dir / "index.json").exists() else {"books": []}
     same = all(len(b["us"]) == len(json.loads((led_dir / b["file"]).read_text())["us"]) and
                [(p["a"], p["b"]) for p in b["us"]] == [(p["a"], p["b"]) for p in json.loads((led_dir / b["file"]).read_text())["us"]]
@@ -390,7 +412,7 @@ def run() -> int:
         for b in gidx["books"])
     rec("14", "Track record: frozen pick lists unchanged in git, site scores read from them",
         "PASS" if books and gbooks and not changed and same and gsame and len(idx["books"]) == len(books) else "CHECK",
-        f"{len(books)} US/Canada list(s) and {len(gbooks)} world list(s); changed after publishing: {changed or 'none'}; "
+        f"{len(books)} US/Canada list(s) and {len(gbooks)} world list(s), each byte-identical to the SHA-256 in its GitHub release; changed after publishing: {changed or 'none'}; "
         f"index matches files: {same and gsame}")
 
     # (11, 17) Statistics Canada airport traffic: matched by name to the right codes, drops listed
@@ -652,7 +674,10 @@ def run() -> int:
                 return 3958.8 * 2 * math.asin(math.sqrt(math.sin((p2 - p1) / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2))
             pubmap = {(r[0], r[1]): r for r in pub}
             okc = (pubmap.get((k["busiest"]["a"], k["busiest"]["b"])) == pub[0]
-                   and (k["longest"]["a"], k["longest"]["b"]) in pubmap and (k["longest"]["a"], k["longest"]["b"]) not in through
+                   and (k["longest"]["a"], k["longest"]["b"]) not in through
+                   # the longest of ALL regular counted routes, not of the busiest drawn on the map
+                   and round(dmi(k["longest"]["a"], k["longest"]["b"])) == round(max(
+                       dmi(r[0], r[1]) for r in o["rows"] if r[2] >= 10_000 and r[0] in A and r[1] in A and (r[0], r[1]) not in through))
                    and [k["estimated"]["a"], k["estimated"]["b"]] == next(
                        r[:2] for r in est if not (A[r[0]][gi["cc"]] == A[r[1]][gi["cc"]] and A[r[0]][gi["cc"]] in I.get("rail_countries", [])
                                                   and dmi(r[0], r[1]) < I.get("rail_min_mi", 0)))
@@ -702,6 +727,29 @@ def run() -> int:
             f"{n_s:,} scheduled nonstops from airport timetables read {sr} ({age} days ago); {', '.join(f'{a}-{b}' for a, b in known)} "
             f"each counted or scheduled; {len(o.get('lapsed', [])):,} pairs counted at 10,000+ since 2017 with no {o['year']} figure are flagged, not called unflown"
             if okk else f"missing: {miss}; scheduled rows {n_s}; read {sr} ({age} days ago, limit 45)")
+        # (8b) published counts equal ONE raw source row: Eurostat lists a domestic pair once from each airport
+        # (both rows already count both directions), so adding them doubles it. Recompute from the raw TSVs.
+        import gzip as _gz
+        raw = {}
+        for cc_, rowkeys in {"es": ("ES_LEMD_ES_LEBL", "ES_LEBL_ES_LEMD"), "fr": ("FR_LFPO_FR_LFMN", "FR_LFMN_FR_LFPO"),
+                             "it": ("IT_LIRF_IT_LIML", "IT_LIML_IT_LIRF")}.items():
+            fp = ROOT / "data" / "raw" / "eurostat" / f"avia_par_{cc_}.tsv.gz"
+            if not fp.exists():
+                continue
+            with _gz.open(fp, "rt") as fh:
+                hdr = fh.readline().rstrip("\n").split("\t")
+                col = [h.strip() for h in hdr].index(str(o["year"]))
+                vals = [float(ln.split("\t")[col].strip().split(" ")[0]) for ln in fh
+                        if ln.startswith("A,PAS,PAS_CRD,") and ln.split("\t")[0].split(",")[3] in rowkeys
+                        and ln.split("\t")[col].strip()[:1].isdigit()]
+            raw[rowkeys[0]] = max(vals) if vals else None
+        pairs_ = {"ES_LEMD_ES_LEBL": ("BCN", "MAD"), "FR_LFPO_FR_LFMN": ("NCE", "ORY"), "IT_LIRF_IT_LIML": ("FCO", "LIN")}
+        pub = {(r[0], r[1]): r[2] for r in o["rows"]}
+        bad = [f"{a}-{b}: {pub.get((a, b))} vs raw {raw.get(k)}" for k, (a, b) in pairs_.items()
+               if k in raw and (raw[k] is None or pub.get((a, b)) is None or abs(pub[(a, b)] - raw[k]) > 1)]
+        rec("8b", "Domestic Eurostat pairs counted once, not once per airport", "PASS" if raw and not bad else "CHECK",
+            f"Madrid-Barcelona, Paris Orly-Nice and Rome-Milan Linate each equal the larger of the two airports' raw rows "
+            f"({', '.join(f'{v:,.0f}' for v in raw.values() if v)})" if raw and not bad else f"{bad or 'raw files missing'}")
         # (17) search: every airport found by its code, common city names give the main airport
         try:
             r = subprocess.run(["node", str(ROOT / "scripts" / "check_search.mjs")], capture_output=True, text=True)

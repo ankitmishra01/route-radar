@@ -206,7 +206,7 @@ async function initTrack(D) {
     const n = b.us.length + b.canada.length - (b.n_withdrawn || 0), hits = b.hits_us + b.hits_canada;
     const wd = b.canada.filter((p) => p.withdrawn);
     const wait = b.months_of_new_data === 0
-      ? `No newer data yet: the US DOT publishes each month about three months later, so the first check comes with the ${esc(nextLabel(b.data_through))} data.`
+      ? `No newer data yet: the US DOT publishes each month about three months later, so newer months start with the ${esc(nextLabel(b.data_through))} data; a pick needs three of them, so the earliest it can count is with the ${esc(ymLabel(b.data_through % 100 > 9 ? b.data_through + 91 : b.data_through + 3))} data.`
       : `${fmtInt(b.months_of_new_data)} month${b.months_of_new_data === 1 ? "" : "s"} of newer data checked, through ${esc(L.latest_data_label)}.`;
     const us = b.us.map((p) => chip(`${p.a}–${p.b}`, `${names[p.brand] || p.brand}, ${fmtPct(p.prob, 0)} launch score${p.launched ? `; launched ${ymLabel(p.launched)}` : p.launched_any ? "; started by another airline" : ""}`, p.launched)).join("");
     const ca = b.canada.map((p) => p.withdrawn
@@ -271,7 +271,7 @@ async function initProof(D) {
   const auc = d3.median(acc.exists_holdout, (r) => r.auc);
   const items = [
     [fmtInt(D.airports.length), `airports anywhere in the world can be checked against each other, by city, airport or code`, "#checker"],
-    [fmtInt(wn.n_published_all), `routes with ${wn.year} passenger counts from ${agencies} national statistics agencies${chk ? `, with ${fmtInt(chk.n)} automated data checks on every build` : ""}`, "#method"],
+    [fmtInt(wn.n_published_all), `routes with ${wn.year} passenger counts from ${agencies} official sources (aviation regulators, transport bureaus and Eurostat)${chk ? `, with ${fmtInt(chk.n)} automated data checks on every build` : ""}`, "#method"],
     [`${Math.round(auc * 100)} in 100`, `times the model ranked a real route above a pair nobody flies, tested on whole regions it never saw (${acc.exists_holdout.map((r) => r.region.replace(/ \(.*\)/, "")).join(", ")})`, "#method"],
   ];
   const us = L && L.books.length ? L.books[L.books.length - 1] : null;  // the oldest list is scored first
@@ -282,7 +282,7 @@ async function initProof(D) {
     const first = us.data_through % 100 > 9 ? us.data_through + 91 : us.data_through + 3;  // three months of newer data
     items.push([fmtInt(n), hits || us.months_of_new_data >= 3
       ? `predictions frozen in public since ${fmtDate(us.published)}; ${fmtInt(hits)} have come true so far`
-      : `route predictions frozen in public on ${fmtDate(us.published)} and scored as new data arrives; the first check comes with the ${ymLabel(first)} data`, "#track"]);
+      : `route predictions frozen in public (US and Canada on ${fmtDate(us.published)}${G && G.books.length ? `, world on ${fmtDate(G.books[0].published)}` : ""}) and scored as new data arrives; US picks can first count with the ${ymLabel(first)} data${G && G.books.length ? `, world picks when agencies publish ${G.books[0].data_year + 1} totals` : ""}`, "#track"]);
   }
   document.getElementById("proof-list").innerHTML = items.map(([big, txt, href]) =>
     `<li><a href="${href}"><b>${esc(big)}</b><span>${esc(txt)}</span></a></li>`).join("");
@@ -311,7 +311,7 @@ async function initIdeas(D, pickRoute) {
 
   // region tabs
   const tabs = document.getElementById("region-tabs"), body = document.getElementById("region-body");
-  document.getElementById("regions-sub").textContent = `Pairs with no regular nonstop in ${I.year} that a national statistics agency would count if they flew (so we know they don't) and that no airport's timetable lists today, ranked by the passengers a nonstop would carry times how often comparable pairs have one. Pairs no agency covers are left out, because they may already fly. Click a route for the full check.`;
+  document.getElementById("regions-sub").textContent = `Pairs with no regular nonstop in ${I.year} that an official source would count if they flew (so we know they don't) and that no airport's timetable lists today, ranked by the passengers a nonstop would carry times how often comparable pairs have one. Pairs no agency covers are left out, because they may already fly. Click a route for the full check.`;
   const show = (key) => {
     const R = I.regions.find((r) => r.key === key);
     tabs.querySelectorAll("button").forEach((b) => b.setAttribute("aria-selected", b.dataset.key === key ? "true" : "false"));
@@ -433,7 +433,7 @@ function initMethod(D) {
     return `<tr><td>${esc(a.name)}</td><td>${fmtInt(a.routes)}</td><td>${(a.casm).toFixed(1)}¢</td><td>${fmtPct(rep / a.reported_rev, 1)}</td><td>${fmtPct(est / a.rev, 1)}</td></tr>`;
   }).join("");
   document.getElementById("method-body").innerHTML = `
-  <p>Route Radar works in three steps. It works out what every US route earns and costs today. It learns from past years which routes airlines tend to start and which they drop. Then it applies both to every route an airline could fly. Everything comes from public US Department of Transportation data, plus Statistics Canada for Canada–US trips.</p>
+  <p>Route Radar works in three steps. It works out what every US route earns and costs today. It learns from past years which routes airlines tend to start and which they drop. Then it applies both to every route an airline could fly. US routes come from public US Department of Transportation data, plus Statistics Canada for Canada–US trips; the world map adds the official counts and timetables listed under Data sources.</p>
 
   <h3 id="m-money">1. What every route earns and costs</h3>
   <p><b>Money in.</b> Passengers on the route times the average fare they paid. Travellers who connect pay one ticket for several flights, so their fare is split across the flights by distance.</p>
@@ -444,7 +444,7 @@ function initMethod(D) {
   </ul>
   <p><b>The check.</b> Because every dollar of each airline's reported revenue and cost is shared out, the routes add up to what the airline told the government:</p>
   <table><thead><tr><th>Airline</th><th>Routes</th><th>Cost per seat-mile</th><th>Margin it reported</th><th>Margin from adding up its routes</th></tr></thead><tbody>${airlines}</tbody></table>
-  <p class="small">Small gaps are occasional and charter flights outside the regular-route list. Margins are before government subsidies.</p>
+  <p class="small">The small gaps are the revenue and cost of scheduled routes flown too rarely to count as regular routes (under 3 months of 8+ round trips), which this table leaves out. Charter flights are not in either column. Margins are before government subsidies.</p>
   <p><b>Connecting revenue.</b> A small route can lose money on its own yet feed passengers who then pay for the airline's long flights. Route Radar shows that revenue for every route and never suggests a cut when it would lose more than it saves.</p>
 
   <h3 id="m-learn">2. Learning from what airlines did</h3>
@@ -457,8 +457,8 @@ function initMethod(D) {
   <p>These are patterns, not experiments, because airlines choose where to fly. They are used because they made the estimates closer to what really happened.</p>
 
   <h3 id="m-sure">3. How sure is each estimate?</h3>
-  <p>We sized the ${fmtInt(sb.n)} routes airlines really launched after ${esc(m.windows.test)} and compared with what they carried. On a typical route the estimate was close (${fmtPct(Math.abs(Math.expm1(-sb.median_log_err)))} ${sb.median_log_err > 0 ? "too low" : "too high"}), but single routes vary a lot: only ${fmtPct(sb.within_1_5x)} landed within 50% of the real number. Routes we said would make money did so ${fmtPct(sb.profitable_when_predicted)} of the time; routes we said would lose money made money only ${fmtPct(sb.profitable_when_not_predicted)} of the time.</p>
-  <p>That is why each new route shows a <b>chance it makes money</b>. It is read off those real launches: among routes with a similar estimated margin, how many made money (from ${fmtPct(m.profit_calibration.bands[0].made_money)} for the weakest to ${fmtPct(m.profit_calibration.bands.at(-1).made_money)} for the strongest). Trust that number more than the dollar figure.</p>
+  <p>We sized the ${fmtInt(sb.n)} routes airlines really launched after ${esc(m.windows.test)} and compared with what they carried. On a typical route the estimate was close (${fmtPct(Math.abs(Math.expm1(-sb.median_log_err)))} ${sb.median_log_err > 0 ? "too low" : "too high"}), but single routes vary a lot: only ${fmtPct(sb.within_1_5x)} landed within a factor of 1.5 of the real number (two-thirds to one and a half times). Routes we said would make money did so ${fmtPct(sb.profitable_when_predicted)} of the time; routes we said would lose money made money only ${fmtPct(sb.profitable_when_not_predicted)} of the time.</p>
+  <p>That is why each new route shows a <b>chance it makes money</b>. It is read off those real launches: among routes with a similar estimated margin, how many made money (from ${fmtPct(d3.min(m.profit_calibration.bands, (b) => b.made_money))} in the lowest band to ${fmtPct(d3.max(m.profit_calibration.bands, (b) => b.made_money))} in the highest). Trust that number more than the dollar figure.</p>
 
   <h3 id="m-suggest">What it suggests</h3>
   <ul>
@@ -472,7 +472,7 @@ function initMethod(D) {
     <li>Airport-specific fees, crew bases, gate and slot costs, and whether a spare plane exists. Federal distance limits at LaGuardia and Reagan National are applied.</li>
     <li>Ticket data comes out about a year late, so today's routes are priced with fares from a year earlier, then matched to what each airline reported.</li>
     <li>International checks use traffic and aircraft range only: there is no public fare data for them. Canada–US gets its own launch model and traffic tables, but no margins: Canadian airlines publish no route costs.</li>
-    <li><b>Anywhere else in the world:</b> pairs with no US airport show 2024 passenger counts where the UK Civil Aviation Authority, Brazil's ANAC, Australia's BITRE, India's DGCA, Taiwan's CAA or Eurostat publishes them. Otherwise they get an estimate of yearly passengers if a regular nonstop ran, learned from ${fmtInt(D.meta.global.training_routes)} real routes flown in ${D.meta.global.year} in those places, with a likely range. Tested on whole regions the model never saw (${esc(D.meta.global.regions.join("; "))}), 8 in 10 real routes fell inside that range. Fares outside the US are estimated from US airlines' own average international fares at the same trip length, and costs can be scaled to another airline's published cost per seat-km: both are estimates, labelled where they appear. Estimates for pairs far from any region with route data (Africa, much of Asia) rest on comparisons with routes elsewhere.</li>
+    <li><b>Anywhere else in the world:</b> pairs with no US airport show 2024 passenger counts where the UK Civil Aviation Authority, Brazil's ANAC, Australia's BITRE, India's DGCA, Taiwan's CAA or Eurostat publishes them. Otherwise they get an estimate of yearly passengers if a regular nonstop ran, learned from ${fmtInt(D.meta.global.training_routes)} real routes flown in ${D.meta.global.year} in those places, with a likely range. Tested on whole regions the model never saw (${esc(D.meta.global.regions.join("; "))}), the range is set so 8 in 10 real routes fell inside it. Fares outside the US are estimated from US airlines' own average international fares at the same trip length, and costs can be scaled to another airline's published cost per seat-km: both are estimates, labelled where they appear. Estimates for pairs far from any region with route data (Africa, much of Asia) rest on comparisons with routes elsewhere.</li>
     <li>Canada publishes no traffic by route except to the US. Pairs with a Canadian airport add Statistics Canada's visitor counts by airport and country (table 24-10-0055) and Canadians' trips abroad (24-10-0081), plus each airport's traffic (23-10-0253). Statistics Canada's Canada–US city-pair trip counts stop at 2018.</li>
     <li>Airport rules are applied: LaGuardia's and Reagan National's distance limits, and Toronto City (YTZ), where only turboprops may fly.</li>
     <li>Connecting revenue assumes those passengers would be lost with the route. Some would rebook with the same airline, so the real figure is lower.</li>
@@ -481,7 +481,7 @@ function initMethod(D) {
 
   <details id="m-data"><summary>Data sources and technical detail</summary>
   <ul class="small">
-    <li><b>Flights:</b> BTS T-100 Domestic Segment, monthly since January 2019 (seats, passengers, departures). Regional partners such as SkyWest are credited to the airline that sells their seats. International: T-100 International Segment.</li>
+    <li><b>Flights:</b> BTS T-100 Domestic Segment, monthly since January 2018 (seats, passengers, departures). Regional partners such as SkyWest are credited to the airline that sells their seats. International: T-100 International Segment.</li>
     <li><b>Tickets and fares:</b> BTS DB1B, a 10% sample of domestic tickets, giving true origin-to-destination demand.</li>
     <li><b>Costs and revenue:</b> Form 41 Schedule P-1.2 (quarterly profit and loss) and P-5.2 (aircraft operating cost and airborne hours by type). Aircraft sizes an airline doesn't fly use a cost curve fitted across ${fmtInt(m.cost_curve.n_types)} types.</li>
     <li><b>Subsidies:</b> DOT Essential Air Service reports (November 2026). Airports: OurAirports.</li>

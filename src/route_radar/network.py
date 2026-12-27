@@ -11,7 +11,7 @@ import duckdb
 import pandas as pd
 
 from .db import DETERMINISTIC
-from .config import canon_src, BRANDS, PROCESSED, REG_MIN_MONTHS, REG_MONTHLY_DEPS, ABSENT_MAX_DEPS, Window
+from .config import canon_src, BRANDS, CONTRACT_REGIONALS, PROCESSED, REG_MIN_MONTHS, REG_MONTHLY_DEPS, ABSENT_MAX_DEPS, Window
 
 
 def _con() -> duckdb.DuckDBPyConnection:
@@ -31,7 +31,7 @@ def regional_map() -> pd.DataFrame:
           SELECT OpCarrierGroup AS op, TkCarrier AS brand,
                  least(Origin, Dest) AS a, greatest(Origin, Dest) AS b, sum(pax) AS pax
           FROM {canon_src(f"'{PROCESSED}/db1b_*.parquet'", 'Origin', 'Dest')}
-          WHERE coupons = 1 AND TkCarrier IN {brands} AND OpCarrierGroup NOT IN {brands}
+          WHERE coupons = 1 AND TkCarrier IN {brands} AND OpCarrierGroup IN {CONTRACT_REGIONALS}
           GROUP BY ALL)
         SELECT op, a, b, brand, pax FROM ns
         QUALIFY row_number() OVER (PARTITION BY op, a, b ORDER BY pax DESC, brand) = 1  -- brand breaks ties: same result every build
@@ -43,11 +43,11 @@ def regional_map() -> pd.DataFrame:
         WITH ns AS (
           SELECT OpCarrierGroup AS op, TkCarrier AS brand, Origin AS apt, pax
           FROM {canon_src(f"'{PROCESSED}/db1b_*.parquet'", 'Origin', 'Dest')}
-          WHERE coupons = 1 AND TkCarrier IN {brands} AND OpCarrierGroup NOT IN {brands}
+          WHERE coupons = 1 AND TkCarrier IN {brands} AND OpCarrierGroup IN {CONTRACT_REGIONALS}
           UNION ALL
           SELECT OpCarrierGroup, TkCarrier, Dest, pax
           FROM {canon_src(f"'{PROCESSED}/db1b_*.parquet'", 'Origin', 'Dest')}
-          WHERE coupons = 1 AND TkCarrier IN {brands} AND OpCarrierGroup NOT IN {brands})
+          WHERE coupons = 1 AND TkCarrier IN {brands} AND OpCarrierGroup IN {CONTRACT_REGIONALS})
         , agg AS (SELECT op, apt, brand, sum(pax) AS pax FROM ns GROUP BY op, apt, brand)
         SELECT * FROM agg
         QUALIFY row_number() OVER (PARTITION BY op, apt ORDER BY pax DESC, brand) = 1
