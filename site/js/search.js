@@ -10,12 +10,12 @@ const ALIASES = {
 };
 
 // Main airports whose official town is a suburb, so they show for the city people type
-const METRO = {
+export const METRO = {
   NRT: "Tokyo", KIX: "Osaka", ICN: "Seoul", GMP: "Seoul", EWR: "New York", CGK: "Jakarta", TPE: "Taipei",
   GIG: "Rio de Janeiro", GRU: "Sao Paulo", EZE: "Buenos Aires", LGW: "London", STN: "London", LTN: "London",
   BVA: "Paris", CRL: "Brussels", MXP: "Milan", BGY: "Milan", DWC: "Dubai", YYZ: "Toronto", YUL: "Montreal",
   IAD: "Washington", DCA: "Washington", BWI: "Washington", KUL: "Kuala Lumpur", PKX: "Beijing", WAW: "Warsaw",
-  SVO: "Moscow", DME: "Moscow", VKO: "Moscow", MEL: "Melbourne", AKL: "Auckland", JNB: "Johannesburg",
+  SVO: "Moscow", DME: "Moscow", VKO: "Moscow", MEL: "Melbourne", AKL: "Auckland", JNB: "Johannesburg", DPS: "Bali",
 };
 
 export const fold = (s) => String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase()

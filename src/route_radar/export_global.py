@@ -85,7 +85,7 @@ def _score(apt, a, b, mp, me, obs, covered, shift):
     return X.dist_mi.to_numpy(), pax, np.where(rm, g.shift_p(ex, shift), ex)
 
 
-def world_network(apt, mp, me, obs, covered: set, shift: float) -> dict:
+def world_network(apt, mp, me, obs, covered: set, shift: float, bands: dict) -> dict:
     """The opening world map. Published: the busiest routes any source counts (2024). Estimated: the
     busiest likely routes where no source can see them (neither airport in a country whose source
     lists every route touching it, plus Australian and Taiwanese domestic pairs, which their
@@ -101,16 +101,17 @@ def world_network(apt, mp, me, obs, covered: set, shift: float) -> dict:
     # evidence of scheduled flights in the data year: a route to a reporting country, or a
     # published airport passenger total (an airport opened since has neither)
     sched = apt[(apt["size"] >= 3) & ((apt.conn_n >= 1) | (apt.wd_pax.fillna(0) >= 1e6)) & ~apt.index.isin(NOT_OPEN)]
-    blind = sched[~sched.iso_country.isin(covered) | sched.iso_country.isin({"AU", "TW"})]
+    io = g.intl_only(obs)
+    blind = sched[~sched.iso_country.isin(covered) | sched.iso_country.isin(io)]
     ids = blind.index.to_numpy()
     i, j = np.triu_indices(len(ids), 1)
     a, b = ids[i], ids[j]
     ca, cb = ctry.reindex(a).to_numpy(), ctry.reindex(b).to_numpy()
-    # a source sees the pair if either end is in a covered country (Australia and Taiwan: international only)
-    full = list(covered - {"AU", "TW"})
+    # a source sees the pair if either end is in a covered country (Australia, Taiwan, Norway: international only)
+    full = list(covered - io)
     one_cov = np.isin(ca, full) | np.isin(cb, full)
-    au_tw_intl = (np.isin(ca, ["AU", "TW"]) | np.isin(cb, ["AU", "TW"])) & (ca != cb)
-    k = ~one_cov & ~au_tw_intl
+    au_tw_intl = (np.isin(ca, list(io)) | np.isin(cb, list(io))) & (ca != cb)
+    k = (~one_cov & ~au_tw_intl) | (~one_cov & g.merged_unseen(ca, cb, a, b))
     a, b = a[k], b[k]
     n_blind = int(k.sum())
     lo, hi = np.where(a < b, a, b), np.where(a < b, b, a)
@@ -123,12 +124,132 @@ def world_network(apt, mp, me, obs, covered: set, shift: float) -> dict:
     E["cont"] = ctry.reindex(E.a).map(cont).to_numpy()
     E = E.sort_values(["score", "a", "b"], ascending=[False, True, True])
     E = pd.concat([E[E.cont == c].head(n) for c, n in EST_QUOTA.items()]).sort_values(["score", "a", "b"], ascending=[False, True, True])
-    est = [[a, b, int(round(p, -2)), "est", round(float(e), 3)] for a, b, p, e in E[["a", "b", "pax", "p"]].itertuples(index=False)]
-    return {"year": observed.YEAR, "cols": ["a", "b", "pax", "kind", "src_or_p"], "rows": pub + est,
+    # the model's tested range (10th-90th percentile of real/estimated on held-out regions)
+    far = {"AS", "AF", "SA", "OC"}
+    bk = np.where(E.cont.isin(far) | ctry.reindex(E.b).map(cont).isin(far).to_numpy(), "far", "near")
+    E["lo"] = [p * bands[k]["p10"] for p, k in zip(E.pax, bk)]
+    E["hi"] = [p * bands[k]["p90"] for p, k in zip(E.pax, bk)]
+    est = [[a, b, int(round(p, -2)), "est", round(float(e), 3), int(round(lo, -2)), int(round(hi, -2))]
+           for a, b, p, e, lo, hi in E[["a", "b", "pax", "p", "lo", "hi"]].itertuples(index=False)]
+    return {"year": observed.YEAR, "cols": ["a", "b", "pax", "kind", "src_or_p", "lo", "hi"], "rows": pub + est,
             "n_published": len(pub), "n_estimated": len(est), "n_published_all": int(len(o)),
             "sources": sorted({short[x] for x in obs.source.unique()}),
             "n_blind_pairs": n_blind, "est_min_p": EST_MIN_P, "est_quota": EST_QUOTA,
-            "covered": sorted(covered)}
+            "covered": sorted(covered), "intl_only": sorted(io), "city_merged": g.CITY_MERGED}
+
+
+SOUTH_ASIA = {"IN", "PK", "BD", "LK", "NP", "MV", "BT", "AF"}
+MIDDLE_EAST = {"AE", "SA", "QA", "KW", "BH", "OM", "IR", "IQ", "JO", "IL", "LB", "SY", "YE", "PS"}
+REGIONS = [("af", "Africa"), ("sas", "South Asia"), ("me", "Middle East"), ("eas", "East and South-East Asia"),
+           ("eu", "Europe"), ("lat", "Latin America"), ("nam", "US and Canada"), ("oc", "Oceania")]
+N_IDEAS = 10
+IDEA_MIN_MI = 150
+# where fast trains carry the short trips, a same-country pair under this is a rail market, not a gap
+RAIL_COUNTRIES = {"IT", "ES", "FR", "DE", "GB", "NL", "BE", "AT", "CH", "JP", "CN", "KR", "TW"}
+RAIL_MIN_MI = 450
+DOMESTIC_ONLY = {"ITM"}  # Osaka Itami: international flights barred by rule
+NEAR_KM = 80  # a regular route between airports this close to each end already links the two cities
+
+
+def served_nearby(apt: pd.DataFrame, obs: pd.DataFrame, km: float = NEAR_KM) -> set:
+    """Airport pairs whose two neighbourhoods (within km) are already linked by a regular counted route
+    (Barcelona-Tenerife North flies, so Barcelona-Tenerife South is not a gap)."""
+    reg = obs[obs.pax >= g.MIN_PAX]
+    act = sorted((set(reg.a) | set(reg.b)) & set(apt.index))
+    lat, lon = np.radians(apt.lat.reindex(act).to_numpy(float)), np.radians(apt.lon.reindex(act).to_numpy(float))
+    near = {}
+    every = apt.index.to_numpy()
+    la_all, lo_all = np.radians(apt.lat.to_numpy(float)), np.radians(apt.lon.to_numpy(float))
+    for i, c in enumerate(act):
+        h = np.sin((la_all - lat[i]) / 2) ** 2 + np.cos(lat[i]) * np.cos(la_all) * np.sin((lo_all - lon[i]) / 2) ** 2
+        near[c] = every[6371 * 2 * np.arcsin(np.sqrt(h)) <= km]
+    out = set()
+    for a, b in zip(reg.a, reg.b):
+        if a in near and b in near:
+            for x in near[a]:
+                for y in near[b]:
+                    out.add((x, y)); out.add((y, x))
+    return out
+
+
+def region_of(cc: str, cont: dict) -> str:
+    c = cont.get(cc, "")
+    if cc in SOUTH_ASIA: return "sas"
+    if cc in MIDDLE_EAST: return "me"
+    if cc in {"TR", "CY", "GE", "AM", "AZ"} or c == "EU": return "eu"
+    if c == "AS": return "eas"
+    if c == "AF": return "af"
+    if c == "OC": return "oc"
+    if cc in {"US", "CA", "PR", "VI", "GU", "GL", "BM", "PM"}: return "nam"
+    return "lat" if c in {"NA", "SA"} else ""
+
+
+def ideas(apt, mp, me, obs, covered: set, shift: float, wn: dict, through: set) -> dict:
+    """Home page: four route cards and, per world region, the likeliest new nonstops that a published
+    source would count if they flew (one end in a covered country) and that it shows unflown in the
+    data year. Pairs no source covers are left out: they may already fly."""
+    cont = g.continents()
+    ctry = apt.iso_country
+    io = g.intl_only(obs)
+    full = covered - io
+    o1k = obs[obs.pax >= 1000][["a", "b", "pax"]].copy()  # the same floor as the published observed.json
+    o1k.attrs = {}
+    active = set(o1k.a) | set(o1k.b)
+    # evidence of scheduled flights in the year: a route some source counts, or a published passenger
+    # total of 1M+ (airport type alone is not evidence: Subic Bay and Kadena are "large" with no airline)
+    # and at least 1M passengers a year (counted routes or a published total): an almost unused airport
+    # beside a big city (San Bernardino, 15M people) is not a gap airlines have missed
+    tot = pd.concat([o1k[["a", "pax"]].rename(columns={"a": "x"}), o1k[["b", "pax"]].rename(columns={"b": "x"})]).groupby("x").pax.sum()
+    traffic = np.fmax(tot.reindex(apt.index).fillna(0).to_numpy(), apt.wd_pax.fillna(0).to_numpy())
+    ok = (apt["size"] >= 3) & ~apt.index.isin(NOT_OPEN) & (traffic >= 1e6)
+    # an airport in a country whose source lists every route is flying only if that source shows it
+    ok &= ~ctry.isin(full) | apt.index.isin(active)
+    ids = np.array(sorted(apt.index[ok]))
+    i, j = np.triu_indices(len(ids), 1)
+    a, b = ids[i], ids[j]
+    ca, cb = ctry.reindex(a).to_numpy(), ctry.reindex(b).to_numpy()
+    seen = np.isin(ca, list(full)) | np.isin(cb, list(full)) | ((np.isin(ca, list(io)) | np.isin(cb, list(io))) & (ca != cb))
+    flown = set(zip(obs.a, obs.b)) | set(zip(obs.b, obs.a))
+    seen &= ~g.merged_unseen(ca, cb, a, b) | np.isin(ca, list(full)) | np.isin(cb, list(full))
+    served = served_nearby(apt, obs)
+    keep = seen & np.array([(x, y) not in flown and (x, y) not in served for x, y in zip(a, b)]) & ~np.isin(a, ["GOX"]) & ~np.isin(b, ["GOX"])
+    keep &= ~((np.isin(a, list(DOMESTIC_ONLY)) | np.isin(b, list(DOMESTIC_ONLY))) & (ca != cb))
+    a, b = a[keep], b[keep]
+    dist, pax, ex = _score(apt, a, b, mp, me, obs, covered, shift)
+    I = pd.DataFrame({"a": a, "b": b, "dist": dist, "pax": pax, "p": ex})
+    same_rail = (ctry.reindex(I.a).to_numpy() == ctry.reindex(I.b).to_numpy()) & ctry.reindex(I.a).isin(RAIL_COUNTRIES).to_numpy()
+    I = I[(I.dist >= IDEA_MIN_MI) & ~(same_rail & (I.dist < RAIL_MIN_MI))]
+    I["score"] = I.pax * I.p
+    I = I.sort_values(["score", "a", "b"], ascending=[False, True, True])
+    I["ra"] = ctry.reindex(I.a).map(lambda c: region_of(c, cont)).to_numpy()
+    I["rb"] = ctry.reindex(I.b).map(lambda c: region_of(c, cont)).to_numpy()
+    row = lambda r: [r.a, r.b, int(round(r.pax, -3 if r.pax >= 1e5 else -2)), round(float(r.p), 3), int(round(r.dist))]
+    regions = [{"key": k, "name": n, "rows": [row(r) for r in I[(I.ra == k) | (I.rb == k)].head(N_IDEAS).itertuples()]}
+               for k, n in REGIONS]
+
+    # cards
+    lat, lon = apt.lat, apt.lon
+    def mi(x, y):
+        p1, p2, dl = np.radians(lat[x]), np.radians(lat[y]), np.radians(lon[y] - lon[x])
+        return float(3958.8 * 2 * np.arcsin(np.sqrt(np.sin((p2 - p1) / 2) ** 2 + np.cos(p1) * np.cos(p2) * np.sin(dl / 2) ** 2)))
+    pub = [r for r in wn["rows"] if r[3] == "pub"]
+    busiest = pub[0]
+    big = [r for r in pub if r[0] in apt.index and r[1] in apt.index and (r[0], r[1]) not in through]
+    longest = max(big, key=lambda r: (mi(r[0], r[1]), r[0], r[1]))
+    # the busiest estimate outside fast-rail domestic corridors (Tokyo-Osaka is a bullet-train market)
+    cc = apt["iso_country"]
+    est = [r for r in wn["rows"] if r[3] == "est" and not (cc[r[0]] == cc[r[1]] and cc[r[0]] in RAIL_COUNTRIES
+                                                         and mi(r[0], r[1]) < RAIL_MIN_MI)][0]
+    gap = I.iloc[0]
+    cards = [
+        {"kind": "gap", "a": gap.a, "b": gap.b, "pax": row(gap)[2], "p": row(gap)[3], "dist": row(gap)[4]},
+        {"kind": "busiest", "a": busiest[0], "b": busiest[1], "pax": busiest[2], "src": busiest[4], "dist": round(mi(busiest[0], busiest[1]))},
+        {"kind": "longest", "a": longest[0], "b": longest[1], "pax": longest[2], "src": longest[4], "dist": round(mi(longest[0], longest[1]))},
+        {"kind": "estimated", "a": est[0], "b": est[1], "pax": est[2], "lo": est[5], "hi": est[6], "dist": round(mi(est[0], est[1]))},
+    ]
+    return {"year": observed.YEAR, "cards": cards, "regions": regions, "min_mi": IDEA_MIN_MI, "rail_min_mi": RAIL_MIN_MI,
+            "rail_countries": sorted(RAIL_COUNTRIES), "domestic_only": sorted(DOMESTIC_ONLY), "min_traffic": 1_000_000, "near_km": NEAR_KM,
+            "n_candidates": int(len(I))}
 
 
 def econ_meta(meta: dict) -> dict:
@@ -175,7 +296,7 @@ def run() -> dict:
     remote_shift = float(h_ex.loc[h_ex.region == g.FAR_REGION, "shift"].iloc[0])
     mp, me = g.fit(df), g.fit_exists(P)
     model = {"features": g.FEATURES, "min_pax": g.MIN_PAX, "pax": _trees(mp, "exp"), "exists": _trees(me, "logit"),
-             "covered": sorted(covered), "gdp_default": 15000, "remote_shift": remote_shift}
+             "covered": sorted(covered), "intl_only": sorted(g.intl_only(obs)), "nat": g.nat_airports(), "city_merged": g.CITY_MERGED, "gdp_default": 15000, "remote_shift": remote_shift}
     (OUT / "model.json").write_text(json.dumps(model, separators=(",", ":")))
 
     cont = g.continents()
@@ -211,8 +332,11 @@ def run() -> dict:
 
     ulh = ultra_long(apt, mp, me, obs, bands, remote_shift, covered)
     (OUT / "ulh.json").write_text(json.dumps(ulh, separators=(",", ":"), allow_nan=False))
-    wn = world_network(apt, mp, me, obs, covered, remote_shift)
+    wn = world_network(apt, mp, me, obs, covered, remote_shift, bands)
     (OUT / "network.json").write_text(json.dumps(wn, separators=(",", ":"), allow_nan=False))
+    th = obs.attrs.get("through", pd.DataFrame(columns=["a", "b"]))
+    idx = ideas(apt, mp, me, obs, covered, remote_shift, wn, set(zip(th.a, th.b)) | set(zip(th.b, th.a)))
+    (OUT / "ideas.json").write_text(json.dumps(idx, separators=(",", ":"), allow_nan=False, default=str))
 
     # reference predictions from sklearn itself, so the browser's tree evaluator can be checked
     rng = np.random.default_rng(7)

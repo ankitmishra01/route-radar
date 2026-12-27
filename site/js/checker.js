@@ -4,11 +4,11 @@ import {
   pairSeason, scoreLaunch, showTip, sizeRoute, topReasons, MONTHS, routeCost, breakEvenLf, brandOdRev, perimeterBreak, usable,
 } from "./util.js";
 import { downloadWorkbook, newBase } from "./workbook.js";
-import { distMi, estimate, loadGlobal, oneStop } from "./global.js";
+import { distMi, estimate, loadGlobal, nearActive, oneStop, servedNearby } from "./global.js";
 import { resolve } from "./search.js";
 import { bindEcon, compute, econPanel, fareEstimate } from "./econ.js";
 
-const US_CODES = new Set(["US", "PR", "VI", "GU", "AS", "MP"]);
+export const US_CODES = new Set(["US", "PR", "VI", "GU", "AS", "MP"]);
 const ICON = {
   good: '<svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="9" fill="currentColor" opacity=".15"/><path d="M5.5 10.5l3 3 6-7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
   warn: '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2l8.5 15h-17z" fill="currentColor" opacity=".15"/><path d="M10 7.5v4.5M10 14.6v.2" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>',
@@ -507,7 +507,10 @@ export function coveringSource(G, A, B) {
   const cov = new Set(G.model.covered);
   for (const X of [A, B]) {
     if (!cov.has(X.cc)) continue;
-    if ((X.cc === "AU" || X.cc === "TW") && A.cc === B.cc) continue;
+    if ((G.model.intl_only || ["AU", "TW"]).includes(X.cc) && A.cc === B.cc) continue;
+    // a city-level source (Australia's BITRE) files a city's other airports under its main one
+    const m = (G.model.city_merged || {})[X.cc];
+    if (m && (m[A.iata] || m[B.iata])) continue;
     return { cc: X.cc, name: COUNTRY_SRC[X.cc] || "Eurostat" };
   }
   return null;
@@ -517,7 +520,7 @@ export function coveringSource(G, A, B) {
 const SHARED = { GOX: { with: "GOI", note: "India's DGCA counts Goa's two airports, Dabolim (GOI) and Mopa (GOX), together under GOI" } };
 
 const UNLIKE = 0.02; // below this share of comparable pairs with a nonstop, the passenger figure is a sketch
-const SRC_NAME = { T100: "US DOT T-100", T100I: "US DOT T-100 International", CAA: "UK Civil Aviation Authority", ESTAT: "Eurostat", ANAC: "Brazil's civil aviation agency (ANAC)", BITRE: "Australia's BITRE", DGCA: "India's DGCA", TWCAA: "Taiwan's Civil Aeronautics Administration" };
+export const SRC_NAME = { T100: "US DOT T-100", T100I: "US DOT T-100 International", CAA: "UK Civil Aviation Authority", ESTAT: "Eurostat", ANAC: "Brazil's civil aviation agency (ANAC)", BITRE: "Australia's BITRE", DGCA: "India's DGCA", TWCAA: "Taiwan's Civil Aeronautics Administration" };
 
 /** Any pair outside the US models: observed traffic where a source has it, otherwise the global
  * estimate with its tested range, plus what a minimal nonstop would need and Canada's travel counts. */
@@ -537,6 +540,12 @@ async function checkGlobal(D, A, B, dist) {
     html = header(A, B, dist, badge("good", `Flown in ${G.obsYear}`));
     html += figures([[fmtInt(o.pax), `passengers in ${G.obsYear}, both directions`], [SRC_NAME[o.src] || o.src, "source"]]);
     html += `<p class="confidence">Observed, not estimated: ${esc(SRC_NAME[o.src] || o.src)} counts every passenger on this airport pair. ${o.pax < G.model.min_pax ? "Under 10,000 a year usually means occasional or charter flights rather than a regular route." : ""}</p>`;
+    // BITRE names foreign ports by city: the figure covers the city's other airports too
+    if (o.src === "BITRE") {
+      const m = (G.model.city_merged || {}).AU || {};
+      const also = Object.entries(m).filter(([, to]) => to === A.i || to === B.i).map(([c]) => c);
+      if (also.length) html += `<p class="small">Australia's BITRE counts each foreign city as one place, so this figure also includes ${esc(also.join(" and "))}, filed under ${esc(m[also[0]])}.</p>`;
+    }
     html += `<p class="small">For comparison, the global model would put a regular nonstop here at about ${fmtInt(round(e.pax))} passengers a year.</p>`;
   } else {
     const per100 = e.exists * 100;
@@ -553,9 +562,14 @@ async function checkGlobal(D, A, B, dist) {
       [`${fmtInt(round(e.lo))}–${fmtInt(round(e.hi))}`, "likely range"], [odds, "comparable pairs with a nonstop"]]);
     const seen = coveringSource(G, e.A, e.B);
     const shared = SHARED[e.A.iata] || SHARED[e.B.iata];
+    const nb = servedNearby(G, e.A, e.B);
+    if (nb) html += `<p class="confidence"><b>The two cities are already linked.</b> ${esc(nb.a)}–${esc(nb.b)}, between airports within 80 km of these two, carried ${fmtInt(nb.pax)} passengers in ${G.obsYear} (${esc(SRC_NAME[nb.src] || nb.src)}). A nonstop on this exact pair would mostly split that traffic.</p>`;
     if (seen && shared) html += `<p class="confidence"><b>Not counted separately.</b> ${esc(shared.note)}; check the pair with ${esc(shared.with)} for the published figure. The figures above are what a regular nonstop would carry.</p>`;
     else if (seen) html += `<p class="confidence"><b>No regular nonstop in ${G.obsYear}.</b> ${esc(seen.name)} counts passengers on every route to and from ${esc(D.countryName[seen.cc] || seen.cc)} and shows none on this pair (or fewer than 1,000 in the year). The figures above are what a regular nonstop would carry.</p>`;
-    html += `<p class="confidence">${seen ? "How the estimate works:" : "Estimated: no published count of passengers exists for this pair, and neither country publishes route statistics, so a nonstop may already fly."} Learned from ${fmtInt(G.acc.training_routes)} routes flown in ${G.obsYear} in the US, UK, Europe, Brazil, Australia, India and Taiwan (population near each airport, income, airport size, distance, how many reporting countries each airport already reaches, and how many are within its reach). On regions the model never saw, 8 in 10 real routes fell inside the likely range. Passengers are both directions, including people connecting onward.</p>`;
+    const ioCc = (G.model.intl_only || []).includes(e.A.cc) && e.A.cc === e.B.cc ? e.A.cc : null;
+    const why = ioCc ? `Estimated: ${esc(D.countryName[ioCc] || ioCc)} publishes passengers on its international routes only${ioCc === "NO" ? " (Eurostat marks its domestic routes confidential)" : ""}, so a nonstop may already fly.`
+      : "Estimated: no published count of passengers exists for this pair, and neither country publishes route statistics, so a nonstop may already fly.";
+    html += `<p class="confidence">${seen ? "How the estimate works:" : why} Learned from ${fmtInt(G.acc.training_routes)} routes flown in ${G.obsYear} in the US, UK, Europe, Brazil, Australia, India and Taiwan (population near each airport, income, airport size, distance, how many reporting countries each airport already reaches, and how many are within its reach). On regions the model never saw, 8 in 10 real routes fell inside the likely range. Passengers are both directions, including people connecting onward.</p>`;
     const notes = [];
     if (e.remote) notes.push(`Neither airport's country publishes route statistics, so the "comparable pairs" figure is corrected upward by how far the model fell short when whole regions were hidden from it (Asia, Africa, Latin America and Oceania together). For the most isolated places it may still be low.`);
     if (unlike) notes.push(`Fewer than ${UNLIKE * 100} in 100 pairs like this one (similar size, income and distance) have a regular nonstop, so few real routes resemble it. The passenger figure is what such a route would carry if it behaved like flown routes; treat it as an upper-bound sketch, not a forecast.`);
@@ -588,7 +602,7 @@ async function checkGlobal(D, A, B, dist) {
   html += canadaTravelBlock(D, G, A, B);
   if (A.co === "CA" || B.co === "CA") html += canadaSectorBlock(D, A, B);
   html += aircraftBlock(D, dist, A, B);
-  html += `<p class="small">Sources: ${G.obsYear} traffic from US DOT T-100, UK CAA airport data (Table 12.1), Brazil ANAC open data${G.sources?.includes("BITRE") ? ", Australia BITRE" : ""}, India DGCA, Taiwan CAA and Eurostat (avia_par); population within 100 km from GeoNames; GDP per person from the World Bank${[e.A, e.B].some((x) => x.cc === "TW") ? " (Taiwan from the Maddison Project, scaled to World Bank dollars)" : ""}; airport sizes from Wikidata where published.</p>`;
+  html += `<p class="small">Sources: ${G.obsYear} traffic from US DOT T-100, UK CAA airport data (Tables 12.1 and 12.2), Brazil ANAC open data${G.sources?.includes("BITRE") ? ", Australia BITRE" : ""}, India DGCA, Taiwan CAA and Eurostat (avia_par); population within 100 km from GeoNames; GDP per person from the World Bank${[e.A, e.B].some((x) => x.cc === "TW") ? " (Taiwan from the Maddison Project, scaled to World Bank dollars)" : ""}; airport sizes from Wikidata where published.</p>`;
   return html;
 }
 
@@ -676,17 +690,21 @@ export async function exploreGlobal(D, apt) {
   if (!A) return [];
   const reach = Math.max(...D.meta.aircraft.map(usable));
   D.obsYear = G.obsYear;
-  const cov = new Set(G.model.covered.filter((c) => c !== "AU" && c !== "TW"));
+  const io = G.model.intl_only || ["AU", "TW"];
+  const cov = new Set(G.model.covered.filter((c) => !io.includes(c)));
   // only airports with evidence of flights in the year: counted by a source, or (where no
   // source sees them) a route to a reporting country or a published passenger total
   const flying = (X) => G.active.has(X.iata) || (!cov.has(X.cc) && (X.conn >= 1 || X.wd >= 1e6));
   const out = [];
+  const nearA = nearActive(G, A);
   for (const B of G.apt.values()) {
     if (B.iata === A.iata || SHARED[B.iata] || !(B.large || B.conn >= 1) || !flying(B)) continue;
     const d = distMi(A, B);
     if (d < 150 || d > reach) continue;
     const e = estimate(G, A.iata, B.iata);
     if (!e || e.observed) continue;
+    // a neighbouring airport already links the two cities: not a gap
+    if (nearA.length && servedNearby(G, A, B)) continue;
     const other = D.apt.get(B.iata);
     if (!other) continue;
     // only pairs a source would count if they flew: elsewhere "no flights" is unknown, not a gap
@@ -697,8 +715,8 @@ export async function exploreGlobal(D, apt) {
   return out.slice(0, 10);
 }
 
-const roundPax = (v) => (v >= 100000 ? Math.round(v / 10000) * 10000 : Math.round(v / 1000) * 1000);
-const oddsText = (p) => (p >= 0.01 ? `${Math.round(p * 100)} in 100` : "under 1 in 100");
+export const roundPax = (v) => (v >= 100000 ? Math.round(v / 10000) * 10000 : Math.round(v / 1000) * 1000);
+export const oddsText = (p) => (p >= 0.995 ? "99+ in 100" : p >= 0.01 ? `${Math.round(p * 100)} in 100` : "under 1 in 100");
 
 export function exploreGlobalHtml(D, apt, recs) {
   const place = [apt.c, D.countryName[apt.co]].filter(Boolean).join(", ");

@@ -21,3 +21,9 @@ def test_city_names_give_the_airport_meant(name, iso, code):
 def test_palm_beach_keeps_its_ticket_code():
     a = airports()
     assert "PBI" in set(a.iata_code) and "DJT" not in set(a.iata_code)
+
+
+def test_caa_westray_is_not_papa_westray():
+    from route_radar.sources import uk_caa
+    assert uk_caa._code("WESTRAY", "GB") == "WRY"
+    assert uk_caa._code("PAPA WESTRAY", "GB") == "PPW"

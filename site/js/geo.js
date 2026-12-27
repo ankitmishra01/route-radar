@@ -69,62 +69,93 @@ export class MapView {
     // points along the edges of the inhabited band; the fixed rotation keeps the dateline at the edge
     const pts = d3.range(-168, 191, 6).flatMap((lon) => [[lon, -47], [lon, 72], [lon, 0]]);
     const box = { type: "MultiPoint", coordinates: pts, rotate: [-11, 0] };
-    return this.fitTo(box, duration, this.openPad());
+    return this.fitTo(box, duration, () => this.openPad());
   }
 
   /** Contiguous US with Alaska's and Hawaii's main gateways in reach, kept clear of the side panel. */
   fitUS(duration = 0) {
     return this.fitTo({ type: "MultiPoint", coordinates: [[-124.5, 48.5], [-67, 45], [-80, 25], [-117, 32.5]] },
-      duration, this.openPad());
+      duration, () => this.openPad());
   }
 
   /** Before any result: keep the map clear of the search panel, beside it or below it,
    * whichever leaves the bigger world (it is about twice as wide as it is tall). */
   openPad() {
     const [w, h] = this.size();
-    if (w < 900) return { l: 20, r: 20, t: 30, b: 30 };
     const svg = this.svg.node().getBoundingClientRect();
     const panel = document.querySelector(".plotter")?.getBoundingClientRect();
     if (!panel) return { l: 500, r: 40, t: 50, b: 60 };
+    // phone layout: the panel sits above the map, so the whole box is free
+    if (panel.bottom <= svg.top + 1 || panel.top >= svg.bottom - 1) return { l: 12, r: 12, t: 12, b: 12 };
     const right = panel.right - svg.left + 24, below = panel.bottom - svg.top + 16;
     const side = Math.min((w - right - 24) / 2, h - 60), under = Math.min((w - 48) / 2, h - below - 24);
-    return under >= side ? { l: 24, r: 24, t: below, b: 24 } : { l: right, r: 24, t: 30, b: 30 };
+    if (under < side) return { l: right, r: 24, t: 30, b: 30 };
+    // below the panel: keep clear of the map legend too when it sits in that band
+    const lg = document.querySelector(".map-legend")?.getBoundingClientRect();
+    const r = lg && lg.width && lg.top < svg.bottom && lg.left > svg.left + w / 2 ? Math.max(24, svg.right - lg.left + 16) : 24;
+    return { l: 24, r, t: below, b: 24 };
   }
 
   /**
-   * Today's network as faint great circles (thicker = more passengers) and airports sized by
-   * traffic. Drawn under everything else; it stays, dimmed, while a route is checked.
-   * rows: [[a, b, pax, kind], ...] (kind "est" = estimated, drawn dashed); apt: Map code -> {lon, lat}.
+   * Today's network as great circles (width = passengers) and airports sized by traffic. Published
+   * routes are ink blue, estimated ones amber and dashed. Drawn under everything else; it stays,
+   * dimmed, while a route is checked. rows: [[a, b, pax, kind, ...], ...] (kind "est" = estimated);
+   * apt: Map code -> {lon, lat}. on: {arc(evt|null, link), arcClick(link), hub(evt|null, hub), hubClick(hub)}.
    */
-  network(rows, apt) {
-    const links = rows.map(([a, b, pax, kind]) => ({ A: apt.get(a), B: apt.get(b), pax, est: kind === "est" }))
+  network(rows, apt, on = {}) {
+    const links = rows.map((row) => ({ A: apt.get(row[0]), B: apt.get(row[1]), pax: row[2], est: row[3] === "est", row }))
       .filter((l) => l.A && l.B);
-    const w = d3.scaleSqrt().domain([0, d3.max(links, (l) => l.pax)]).range([0.25, 2.4]);
-    const tot = d3.rollup(links.flatMap((l) => [[l.A, l.pax], [l.B, l.pax]]), (v) => d3.sum(v, (x) => x[1]), (x) => x[0]);
-    const hubs = [...tot].map(([a, pax]) => ({ a, pax })).sort((x, y) => y.pax - x.pax).slice(0, 60);
-    const r = d3.scaleSqrt().domain([0, hubs[0]?.pax || 1]).range([0, 7]);
+    const w = d3.scaleSqrt().domain([0, d3.max(links, (l) => l.pax)]).range([0.4, 2.8]);
+    const tot = d3.rollup(links.flatMap((l) => [[l.A, l], [l.B, l]]), (v) => ({
+      pax: d3.sum(v, (x) => x[1].pax), n: v.length, est: v.every((x) => x[1].est) }), (x) => x[0]);
+    const hubs = [...tot].map(([a, t]) => ({ a, ...t })).sort((x, y) => y.pax - x.pax).slice(0, this.size()[0] < 700 ? 30 : 80);
+    const r = d3.scaleSqrt().domain([0, hubs[0]?.pax || 1]).range(this.size()[0] < 700 ? [1, 4.5] : [1.5, 7]);
     this.gNet.selectAll("*").remove();
-    const paths = this.gNet.selectAll("path").data(links).join("path").attr("class", (l) => (l.est ? "netarc est" : "netarc"))
-      .attr("stroke-width", (l) => w(l.pax));
-    const dots = this.gNet.selectAll("circle").data(hubs).join("circle").attr("class", "nethub").attr("r", (h) => r(h.pax));
-    // label the busiest hubs, skipping any within 9 degrees of one already labelled, so every
-    // region gets names instead of a pile-up over Europe
-    const small = this.size()[0] < 700;
-    const named = [];
-    for (const h of hubs) {
-      if (named.length >= (small ? 7 : 16)) break;
-      if (named.every((n) => Math.hypot(n.a.lon - h.a.lon, n.a.lat - h.a.lat) > (small ? 22 : 9))) named.push(h);
-    }
-    const labs = this.gNet.selectAll("text").data(named).join("text").attr("class", "nethub-label").text((h) => h.a.i);
+    const paths = this.gNet.append("g").selectAll("path").data(links).join("path")
+      .attr("class", (l) => (l.est ? "netarc est" : "netarc")).attr("stroke-width", (l) => w(l.pax));
+    const hits = this.gNet.append("g").attr("class", "nethits").selectAll("path").data(links).join("path").attr("class", "nethit");
+    const dots = this.gNet.append("g").selectAll("circle").data(hubs).join("circle")
+      .attr("class", (h) => (h.est ? "nethub est" : "nethub")).attr("r", (h) => r(h.pax));
+    const gLab = this.gNet.append("g");
+    const hot = (l) => paths.classed("hot", (x) => x === l);
+    hits.on("mousemove", (e, l) => { hot(l); on.arc?.(e, l); })
+      .on("mouseleave", () => { hot(null); on.arc?.(null); })
+      .on("click", (e, l) => on.arcClick?.(l));
+    dots.on("mousemove", (e, h) => { paths.classed("hot", (x) => x.A === h.a || x.B === h.a); on.hub?.(e, h); })
+      .on("mouseleave", () => { hot(null); on.hub?.(null); })
+      .on("click", (e, h) => on.hubClick?.(h));
     let t = reducedMotion() ? 1 : 0;
+    // labels: the busiest hub in each world region first, then the next busiest that fit, tested
+    // against boxes in screen pixels so names never overlap
+    const region = (a) => (a.lon < -30 ? (a.lat > 12 ? "na" : "sa") : a.lon < 45 ? (a.lat > 36 ? "eu" : "af")
+      : a.lon < 63 ? "me" : a.lon < 92 ? "sas" : a.lat > 20 ? "eas" : a.lat > -10 ? "sea" : "oc");
+    const placeLabels = () => {
+      const [W] = this.size();
+      const max = W < 700 ? 6 : 22;
+      const first = [], seen = new Set();
+      for (const h of hubs) { const g = region(h.a); if (!seen.has(g)) { seen.add(g); first.push(h); } }
+      const order = [...first, ...hubs.filter((h) => !first.includes(h))];
+      const boxes = [], named = [];
+      for (const h of order) {
+        if (named.length >= max) break;
+        const p = this.projection([h.a.lon, h.a.lat]);
+        if (!p) continue;
+        const b = [p[0] + 5, p[1] - 15, p[0] + 5 + 24, p[1] - 3];
+        const clash = boxes.some((o) => b[0] < o[2] + 3 && b[2] + 3 > o[0] && b[1] < o[3] + 2 && b[3] + 2 > o[1]);
+        if (!clash) { boxes.push(b); named.push({ h, p }); }
+      }
+      gLab.selectAll("text").data(named, (d) => d.h.a.i).join("text").attr("class", "nethub-label")
+        .text((d) => d.h.a.i).attr("transform", (d) => `translate(${d.p[0] + 5},${d.p[1] - 5})`);
+    };
     this.drawNet = () => {
-      paths.attr("d", (l) => this.path(this.line(l.A, l.B)));
+      const d = (l) => this.path(this.line(l.A, l.B));
+      paths.attr("d", d);
       if (t < 1) paths.attr("stroke-dasharray", function () { const n = this.getTotalLength(); return `${n} ${n}`; })
         .attr("stroke-dashoffset", function (l, i) { const n = this.getTotalLength(); return n * (1 - Math.min(1, Math.max(0, t * 1.6 - (i / links.length) * 0.6))); });
-      else paths.attr("stroke-dasharray", (l) => (l.est ? "3 3" : null)).attr("stroke-dashoffset", null);
+      else { paths.attr("stroke-dasharray", (l) => (l.est ? "3 3" : null)).attr("stroke-dashoffset", null); hits.attr("d", d); }
       dots.attr("transform", (h) => `translate(${this.projection([h.a.lon, h.a.lat])})`).attr("opacity", Math.min(1, t * 2));
-      labs.attr("transform", (h) => { const [x, y] = this.projection([h.a.lon, h.a.lat]); return `translate(${x + 6},${y - 5})`; })
-        .attr("opacity", Math.max(0, t * 2 - 1));
+      placeLabels();
+      gLab.attr("opacity", Math.max(0, t * 2 - 1));
     };
     this.drawNet();
     if (t >= 1) return Promise.resolve();
@@ -145,7 +176,8 @@ export class MapView {
   fitTo(obj, duration = 900, pad = null) {
     this.lastFit = { obj, pad };
     const [w, h] = this.size();
-    const p = pad || { l: 24, r: 24, t: 24, b: 24 };
+    // a padding function is measured again on every resize (the search panel changes size with the page)
+    const p = (typeof pad === "function" ? pad() : pad) || { l: 24, r: 24, t: 24, b: 24 };
     const p0 = { s: this.projection.scale(), t: this.projection.translate(), r: this.projection.rotate() };
     if (this.kind === "world" && obj.rotate) {
       this.projection.rotate(obj.rotate);
@@ -266,7 +298,7 @@ export class MapView {
     };
     this.onRender(draw);
     const pts = [[origin.lon, origin.lat], ...dests.map((d) => [d.apt.lon, d.apt.lat])];
-    this.fitTo({ type: "MultiPoint", coordinates: pts }, 900, this.coursePad()).then(() => {
+    this.fitTo({ type: "MultiPoint", coordinates: pts }, 900, () => this.coursePad()).then(() => {
       if (reducedMotion()) { draw(); return; }
       this.svg.transition("fan").duration(1800).ease(d3.easeLinear).tween("fan", () => (k) => { t = k; draw(); });
     });

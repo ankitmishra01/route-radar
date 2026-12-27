@@ -18,7 +18,7 @@ from .sources.airport_codes import IATA_FIX
 from .sources.names import airports
 
 FEATURES = ["lreach_lo", "lreach_hi", "lpop_lo", "lpop_hi", "lgdp_lo", "lgdp_hi", "lwd_lo", "lwd_hi", "large_n",
-            "ldist", "same_country", "lconn_lo", "lconn_hi"]
+            "ldist", "same_country", "lconn_lo", "lconn_hi", "lnat"]
 HOLDOUT = {  # region name -> test whether a pair touches it
     "United Kingdom": lambda c: c.isin(["GB", "JE", "GG", "IM"]),
     "Canada (transborder)": lambda c: c.eq("CA"),
@@ -51,6 +51,32 @@ def haversine_mi(lat1, lon1, lat2, lon2):
 def covered_set(obs: pd.DataFrame) -> set:
     """Countries whose sources list every route touching them."""
     return COVERED | ({"AU"} if obs.source.eq("Australia BITRE").any() else set()) \
+        | ({"TW"} if obs.source.eq("Taiwan CAA").any() else set())
+
+
+# Countries whose source lists their international routes but not their domestic ones. Norway:
+# Eurostat marks every Norwegian domestic route confidential, so none is published.
+INTL_ONLY_ALWAYS = {"NO"}
+
+
+# Australia's BITRE names foreign ports by city, which we file under the main airport, so a pair with
+# a city's other airport is invisible to it (Sydney-Haneda flies, but BITRE counts it as "Tokyo").
+# Airport -> the airport its traffic is filed under. Melbourne's Avalon is the same on the Australian side.
+CITY_MERGED = {"AU": {"HND": "NRT", "GMP": "ICN", "PKX": "PEK", "SHA": "PVG", "DMK": "BKK", "HLP": "CGK",
+                      "ITM": "KIX", "SAW": "IST", "ORY": "CDG", "DWC": "DXB", "AVV": "MEL"}}
+
+
+def merged_unseen(ca, cb, a, b) -> np.ndarray:
+    """Pairs a city-level source cannot see: one end in its country and either end filed under another airport."""
+    out = np.zeros(len(a), dtype=bool)
+    for cc, m in CITY_MERGED.items():
+        out |= ((np.asarray(ca) == cc) | (np.asarray(cb) == cc)) & (np.isin(a, list(m)) | np.isin(b, list(m)))
+    return out
+
+
+def intl_only(obs: pd.DataFrame) -> set:
+    """Covered countries whose domestic pairs no source lists (a missing domestic pair is unknown, not unflown)."""
+    return INTL_ONLY_ALWAYS | ({"AU"} if obs.source.eq("Australia BITRE").any() else set()) \
         | ({"TW"} if obs.source.eq("Taiwan CAA").any() else set())
 
 
@@ -108,6 +134,22 @@ def _conn(A, B, reg=None) -> np.ndarray:
     return np.log1p(np.maximum(n - own, 0))
 
 
+_NAT: dict | None = None
+
+
+def nat_airports() -> dict:
+    """Scheduled-service large and medium airports per country, from OurAirports (no traffic source,
+    so a hidden region's value is the same as when it is seen). Tells a domestic pair how big its
+    country's network is: Brazil and India have similar populations but very different domestic maps."""
+    global _NAT
+    if _NAT is None:
+        raw = pd.read_csv(RAW / "ourairports" / "airports.csv", keep_default_na=False,
+                          usecols=["iso_country", "type", "scheduled_service"])
+        n = raw[(raw.scheduled_service == "yes") & raw.type.isin(["large_airport", "medium_airport"])].groupby("iso_country").size()
+        _NAT = {k: int(v) for k, v in n.items()}
+    return _NAT
+
+
 def pair_features(A: pd.DataFrame, B: pd.DataFrame, reg: set | None = None) -> pd.DataFrame:
     """A, B: airport rows aligned by position. Symmetric features (lo/hi order). reg: unused, kept
     for callers (connectivity leaves the pair's own countries out, so its own route never counts)."""
@@ -129,6 +171,9 @@ def pair_features(A: pd.DataFrame, B: pd.DataFrame, reg: set | None = None) -> p
         "large_n": A.large.to_numpy() + B.large.to_numpy(),
         "ldist": ld,
         "same_country": (A.iso_country.to_numpy() == B.iso_country.to_numpy()).astype(int),
+        # domestic pairs: log of the country's scheduled airports (0 for international pairs)
+        "lnat": np.where(A.iso_country.to_numpy() == B.iso_country.to_numpy(),
+                         np.log1p(A.iso_country.map(nat_airports()).fillna(0).to_numpy(float)), 0.0),
         "dist_mi": d,
     })
 
@@ -208,9 +253,11 @@ def all_pairs(apt: pd.DataFrame, obs: pd.DataFrame) -> pd.DataFrame:
     lo, hi = np.where(a < b, a, b), np.where(a < b, b, a)
     P = pd.DataFrame({"a": lo, "b": hi}).drop_duplicates().reset_index(drop=True)
     ctry = apt.iso_country
-    # Australian and Taiwanese domestic pairs are not in their sources (international only)
+    # domestic pairs in international-only countries (Australia, Taiwan, Norway) are not in their sources
     ia, ib = ctry.reindex(P.a).to_numpy(), ctry.reindex(P.b).to_numpy()
-    P = P[~(((ia == "AU") & (ib == "AU")) | ((ia == "TW") & (ib == "TW")))].reset_index(drop=True)
+    P = P[~((ia == ib) & np.isin(ia, list(intl_only(obs))))].reset_index(drop=True)
+    # pairs a city-level source files under another airport: unknown, not unflown
+    P = P[~merged_unseen(ctry.reindex(P.a).to_numpy(), ctry.reindex(P.b).to_numpy(), P.a.to_numpy(), P.b.to_numpy())].reset_index(drop=True)
     reg = regular_set(obs)
     P["y"] = [int((x, y) in reg) for x, y in zip(P.a, P.b)]
     X = pair_features(apt.loc[P.a].reset_index(), apt.loc[P.b].reset_index(), reg)
@@ -220,8 +267,11 @@ def all_pairs(apt: pd.DataFrame, obs: pd.DataFrame) -> pd.DataFrame:
 
 
 def fit_exists(P: pd.DataFrame):
+    # large leaves and strong L2: with min_samples_leaf=100 the hidden-region counts swung 2x when a few
+    # hundred of 3.7M training pairs changed (Brazil 378 -> 795 routes); 1,000 / 5.0 is stable and ranks
+    # every hidden region better (UK AUC 0.92 -> 0.99)
     m = HistGradientBoostingClassifier(max_iter=300, learning_rate=0.08, max_leaf_nodes=31,
-                                       min_samples_leaf=100, l2_regularization=1.0, random_state=0)
+                                       min_samples_leaf=1000, l2_regularization=5.0, random_state=0)
     return m.fit(P[FEATURES].to_numpy(float), P.y.to_numpy())
 
 

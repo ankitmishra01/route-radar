@@ -1,8 +1,8 @@
 // Route Radar: bootstrap, Route Checker wiring, backtest + method sections.
 import { MapView } from "./geo.js";
-import { bindWhatIf, checkRoute, exploreFrom, exploreGlobal, exploreGlobalHtml, exploreGlobalTip, exploreHtml, exploreTip, resolveAirport } from "./checker.js";
+import { SRC_NAME, US_CODES, oddsText, roundPax as roundEst, bindWhatIf, checkRoute, exploreFrom, exploreGlobal, exploreGlobalHtml, exploreGlobalTip, exploreHtml, exploreTip, resolveAirport } from "./checker.js";
 import { bindCombo } from "./combo.js";
-import { buildIndex } from "./search.js";
+import { METRO, buildIndex } from "./search.js";
 import { initAirlines } from "./airlines.js";
 import { initNational } from "./national.js";
 import { initCanada } from "./canada.js";
@@ -15,11 +15,12 @@ const loadBrand = (b) => {
   return brandCache.get(b);
 };
 
-// First paint needs only meta and airports (~175 KB compressed); the pair, international and
-// Canada–US files (~0.8 MB) load right after, and D.ready resolves when they are in.
+// First paint needs only meta and airports. The US pair, international and Canada–US files
+// (~0.8 MB) load only when a US or Canadian airport is checked or a US section comes near:
+// reading D.ready starts them.
 async function loadData() {
   const [meta, airports] = await Promise.all([d3.json("data/meta.json"), d3.json("data/airports.json")]);
-  const D = { meta, airports };
+  const D = { meta, airports, served: new Set() };
   D.apt = new Map(airports.map((a) => [a.i, a]));
   // country names for every ISO code (the BTS names cover only countries with US flights)
   const dn = new Intl.DisplayNames(["en"], { type: "region" });
@@ -29,8 +30,9 @@ async function loadData() {
   D.searchReady = getJSON("data/global/airports.json")
     .then((g) => { D.searchIndex = buildIndex(airports, g, (c) => D.countryName[c]); })
     .catch(() => {});
-  D.ready = Promise.all([d3.json("data/pairs.json"), d3.json("data/intl.json"), d3.json("data/transborder.json"),
-    d3.json("data/canada_airports.json")])
+  let us = null;
+  Object.defineProperty(D, "ready", { get: () => (us ||= Promise.all([d3.json("data/pairs.json"), d3.json("data/intl.json"),
+    d3.json("data/transborder.json"), d3.json("data/canada_airports.json")])
     .then(([pairs, intl, tb, caApts]) => {
       Object.assign(D, { pairs, intl, tb, caApts });
       const ci = Object.fromEntries(pairs.cols.map((c, i) => [c, i]));
@@ -42,7 +44,9 @@ async function loadData() {
       D.tbRoutes = new Map(tb.routes.rows.map((r) => [`${r[0]}-${r[1]}`, r]));
       D.tbRank = new Map(Object.entries(tb.scores).sort((x, y) => y[1][0] - x[1][0] || (x[0] < y[0] ? -1 : 1)).map(([k], i) => [k, i + 1]));
       return D;
-    });
+    })) });
+  // US airline data is needed only when the US or Canada is on the route
+  D.needsUS = (...apts) => apts.some((a) => a && (US_CODES.has(a.co) || a.co === "CA"));
   return D;
 }
 
@@ -52,7 +56,23 @@ async function initChecker(D) {
   const from = document.getElementById("from"), to = document.getElementById("to");
   const exploreBtn = document.getElementById("explore-btn");
   let busy = 0;
+  function exploreAirport(code) {
+    exploreBtn.dataset.apt = code;
+    document.getElementById("explore-apt").textContent = code;
+    exploreBtn.hidden = false;
+    exploreBtn.click();
+  }
   for (const inp of [from, to]) bindCombo(inp, () => D.searchIndex);
+  // swap From and To; with only From filled, the button lists that airport's best new routes
+  to.removeAttribute("required");
+  const submitBtn = document.querySelector("#route-form button[type=submit]");
+  const swap = document.createElement("button");
+  Object.assign(swap, { type: "button", className: "swap", title: "Swap From and To", textContent: "⇅" });
+  swap.setAttribute("aria-label", "Swap From and To");
+  to.parentElement.append(swap);
+  const syncBtn = () => { submitBtn.textContent = from.value.trim() && !to.value.trim() ? "Best new routes" : "Check route"; };
+  swap.addEventListener("click", () => { [from.value, to.value] = [to.value, from.value]; syncBtn(); (from.value && to.value ? document.getElementById("route-form").requestSubmit() : from.focus()); });
+  for (const inp of [from, to]) { inp.addEventListener("input", syncBtn); inp.addEventListener("change", syncBtn); }
 
   async function reveal(html) {
     panel.hidden = false;
@@ -80,8 +100,16 @@ async function initChecker(D) {
 
   document.getElementById("route-form").addEventListener("submit", async (e) => {
     e.preventDefault();
-    await Promise.all([D.ready, D.searchReady]);
+    await D.searchReady;
+    if (from.value.trim() && !to.value.trim()) {
+      const A = resolveAirport(D, from.value);
+      if (!A) { reveal(`<div class="route-name">Airport not found</div><p>Type a three-letter code such as NBO, or a city name such as Nairobi. “${esc(from.value)}” did not match.</p>`); return; }
+      from.value = `${A.i} · ${A.c || ""}`;
+      exploreAirport(A.i);
+      return;
+    }
     const A = resolveAirport(D, from.value), B = resolveAirport(D, to.value);
+    if (D.needsUS(A, B)) await D.ready;
     if (!A || !B) {
       reveal(`<div class="route-name">Airport not found</div><p>Type a three-letter code such as JFK, or a city name such as Nashville.${!A ? ` “${esc(from.value)}” did not match.` : ""}${!B ? ` “${esc(to.value)}” did not match.` : ""}</p>`);
       return;
@@ -99,8 +127,8 @@ async function initChecker(D) {
     document.getElementById("route-form").requestSubmit();
   });
   exploreBtn.addEventListener("click", async () => {
-    await D.ready;
     const apt = D.apt.get(exploreBtn.dataset.apt);
+    if (D.needsUS(apt)) await D.ready;
     const my = ++busy;
     map.gTop.selectAll("*").remove();
     map.gLabels.selectAll("*").remove();
@@ -116,9 +144,28 @@ async function initChecker(D) {
 
   // Opening view: the busiest routes in the world (published counts solid, estimates dashed)
   const net = await getJSON("data/global/network.json");
-  await map.fitWorld(0);
-  legend(net);
-  map.network(net.rows, D.apt);
+  const place = (a) => esc([a.c, D.countryName[a.co]].filter(Boolean).join(", "));
+  const roundPax = (v) => fmtInt(v >= 1e6 ? Math.round(v / 1e5) * 1e5 : v >= 1e5 ? Math.round(v / 1e4) * 1e4 : Math.round(v / 1e3) * 1e3);
+  const checkPair = (a, b) => { from.value = a; to.value = b; document.getElementById("route-form").requestSubmit(); };
+  legend(net, exploreAirport, D);
+  await map.fitWorld(0); // after the legend, so the map can keep clear of it
+  map.network(net.rows, D.apt, {
+    arc(e, l) {
+      if (!e) return hideTip();
+      const [a, b, pax, kind, x, lo, hi] = l.row;
+      const head = `<b>${esc(a)}–${esc(b)}</b><br>${place(l.A)} to ${place(l.B)}`;
+      const body = kind === "est"
+        ? `<br><span class="tip-est">Estimated</span>: no published passenger count covers this pair. A regular nonstop would carry ${lo != null ? `${roundPax(lo)}–${roundPax(hi)}` : `about ${roundPax(pax)}`} passengers a year (model range).`
+        : `<br>${fmtInt(pax)} passengers in ${esc(String(net.year))}, counted by ${esc(SRC_NAME[x] || x)}.`;
+      showTip(e, `${head}${body}<br><span class="tip-act">Click to check this route</span>`);
+    },
+    arcClick: (l) => { hideTip(); checkPair(l.row[0], l.row[1]); },
+    hub(e, h) {
+      if (!e) return hideTip();
+      showTip(e, `<b>${esc(h.a.i)}</b> · ${place(h.a)}<br>${esc(h.a.n || "")}<br>${fmtInt(h.n)} of its routes on this map<br><span class="tip-act">Click for the likeliest new routes from ${esc(h.a.i)}</span>`);
+    },
+    hubClick: (h) => { hideTip(); exploreAirport(h.a.i); },
+  });
   const m = location.hash.match(/^#check=([A-Z0-9]{3})-([A-Z0-9]{3})$/);
   if (m && D.apt.has(m[1]) && D.apt.has(m[2])) {
     from.value = m[1]; to.value = m[2];
@@ -126,13 +173,25 @@ async function initChecker(D) {
   }
 }
 
-/** Map key: what the two line styles mean, with counts read from the data. */
-function legend(net) {
+/** Map key: what the two line styles mean, with counts read from the data, plus the busiest
+ * airports as buttons (the keyboard route to what a click on the map does). */
+function legend(net, explore, D_) {
   const el = document.getElementById("map-legend");
   if (!el) return;
+  const tot = new Map();
+  for (const [a, b, pax] of net.rows) for (const c of [a, b]) tot.set(c, (tot.get(c) || 0) + pax);
+  // the busiest airport in each part of the world, so the shortcuts are not all American
+  const apt = (c) => D_.apt.get(c);
+  const region = (a) => (a.lon < -30 ? (a.lat > 12 ? 0 : 1) : a.lon < 45 ? (a.lat > 36 || a.co === "ES" || a.co === "PT" ? 2 : 3) : a.lon < 63 ? 4 : a.lon < 92 ? 5 : a.lat > -10 ? 6 : 7);
+  const best = new Map();
+  for (const [c, p] of [...tot].sort((x, y) => y[1] - x[1])) { const a = apt(c); if (a && !best.has(region(a))) best.set(region(a), c); }
+  const top = [...best].sort((x, y) => x[0] - y[0]).map(([, c]) => c);
   el.innerHTML = `<p class="lg-title">Busiest routes, ${esc(String(net.year))}</p>
-    <p><svg width="28" height="8" aria-hidden="true"><line x1="1" y1="4" x2="27" y2="4" class="lg-pub"/></svg>${fmtInt(net.n_published)} with published passenger counts (US, UK, Europe, India, Brazil, Australia, Taiwan)</p>
-    <p><svg width="28" height="8" aria-hidden="true"><line x1="1" y1="4" x2="27" y2="4" class="lg-est"/></svg>${fmtInt(net.n_estimated)} estimated, where no country publishes route data</p>`;
+    <p><svg width="28" height="8" aria-hidden="true"><line x1="1" y1="4" x2="27" y2="4" class="lg-pub"/></svg><span>${fmtInt(net.n_published)} with published passenger counts (US, UK, Europe, India, Brazil, Australia, Taiwan)</span></p>
+    <p><svg width="28" height="8" aria-hidden="true"><line x1="1" y1="4" x2="27" y2="4" class="lg-est"/></svg><span>${fmtInt(net.n_estimated)} estimated, where no country publishes route data</span></p>
+    <p class="lg-hint">${matchMedia("(hover: none)").matches ? "Tap a line to check the route, or an airport for its best new routes" : "Hover a line for its passengers; click it to check the route, or click an airport for its best new routes"}:
+      ${top.map((c) => `<button type="button" class="lg-apt" data-apt="${esc(c)}">${esc(c)}</button>`).join(" ")}</p>`;
+  el.addEventListener("click", (e) => { const c = e.target.closest(".lg-apt")?.dataset.apt; if (c) explore(c); });
   el.hidden = false;
 }
 
@@ -187,16 +246,57 @@ function initRail() {
 
 /** Three reasons to trust the numbers, all read from the published data, none typed. */
 async function initProof(D) {
-  const [wn, chk] = await Promise.all([getJSON("data/global/network.json"), d3.json("data/checks.json").catch(() => null)]);
-  const L = D.meta.backtest.launch, C = D.meta.backtest.cut;
+  const [wn, chk, acc] = await Promise.all([getJSON("data/global/network.json"), d3.json("data/checks.json").catch(() => null),
+    getJSON("data/global/accuracy.json")]);
+  const agencies = new Set(wn.sources.map((s) => (s.startsWith("T100") ? "T100" : s))).size;
+  const auc = d3.median(acc.exists_holdout, (r) => r.auc);
   const items = [
-    [fmtInt(D.airports.length), `airports anywhere in the world can be checked against each other; ${fmtInt(wn.n_published_all)} routes have published ${wn.year} passenger counts from ${wn.sources.length} national sources${chk ? `, with ${fmtInt(chk.n)} automated data checks on every build` : ""}`, "#method"],
-    [`${fmtPct(L.p_at_20_model, 0)} vs ${fmtPct(L.p_at_20_baseline, 0)}`,
-      `of each US airline's top 20 launch picks really launched two years later, against a simple baseline (cuts: ${fmtPct(C.p_at_20_model, 0)} vs ${fmtPct(C.p_at_20_baseline, 0)})`, "#backtest"],
-    ["To the dollar", "US airlines' route revenue and costs add up to what each airline reported to the US government", "#method"],
+    [fmtInt(D.airports.length), `airports anywhere in the world can be checked against each other, by city, airport or code`, "#checker"],
+    [fmtInt(wn.n_published_all), `routes with ${wn.year} passenger counts from ${agencies} national statistics agencies${chk ? `, with ${fmtInt(chk.n)} automated data checks on every build` : ""}`, "#method"],
+    [`${Math.round(auc * 100)} in 100`, `times the model ranked a real route above a pair nobody flies, tested on whole regions it never saw (${acc.exists_holdout.map((r) => r.region.replace(/ \(.*\)/, "")).join(", ")})`, "#method"],
   ];
   document.getElementById("proof-list").innerHTML = items.map(([big, txt, href]) =>
     `<li><a href="${href}"><b>${esc(big)}</b><span>${esc(txt)}</span></a></li>`).join("");
+}
+
+const fmtMiles = (m) => `${fmtInt(m)} mi`;
+
+/** Route cards under the search and the region-by-region lists, from data/global/ideas.json. */
+async function initIdeas(D, pickRoute) {
+  const I = await getJSON("data/global/ideas.json");
+  const A = (c) => D.apt.get(c) || { i: c, c };
+  // the city people know: the metro name where the airport's town is a suburb, without "(district)"
+  const city = (c) => esc(METRO[c] || String(A(c).c || c).replace(/\s*\(.*\)\s*$/, ""));
+  const yr = esc(String(I.year));
+  const text = {
+    gap: (k) => ["Biggest gap", `No nonstop in ${yr}; about ${fmtInt(k.pax)} passengers a year if one ran (${oddsText(k.p)} comparable pairs have one)`],
+    busiest: (k) => ["Busiest route counted", `${fmtInt(k.pax)} passengers in ${yr} (${SRC_NAME[k.src] || k.src})`],
+    longest: (k) => ["Longest route counted", `${fmtMiles(k.dist)}, ${fmtInt(k.pax)} passengers in ${yr}`],
+    estimated: (k) => ["Busiest route nobody publishes", `Estimated ${fmtInt(roundEst(k.lo))}–${fmtInt(roundEst(k.hi))} passengers a year`],
+  };
+  const tryEl = document.querySelector(".try");
+  tryEl.innerHTML = `<span class="try-label">Try</span>` + I.cards.map((k) => {
+    const [label, fact] = text[k.kind](k);
+    return `<button type="button" class="chip idea" data-pair="${esc(k.a)}-${esc(k.b)}" title="${esc(fact)}"><span class="idea-k">${esc(label)}</span>${city(k.a)}–${city(k.b)}</button>`;
+  }).join("");
+
+  // region tabs
+  const tabs = document.getElementById("region-tabs"), body = document.getElementById("region-body");
+  document.getElementById("regions-sub").textContent = `Pairs with no regular nonstop in ${I.year} that a national statistics agency would count if they flew (so we know they don't), ranked by the passengers a nonstop would carry times how often comparable pairs have one. Pairs no agency covers are left out, because they may already fly. Click a route for the full check.`;
+  const show = (key) => {
+    const R = I.regions.find((r) => r.key === key);
+    tabs.querySelectorAll("button").forEach((b) => b.setAttribute("aria-selected", b.dataset.key === key ? "true" : "false"));
+    body.innerHTML = !R.rows.length ? `<p class="small">No pair here passes the tests.</p>` :
+      `<table class="carrier-table region-table"><thead><tr><th>Route</th><th class="n">Distance</th><th class="n">Passengers a year if a nonstop ran</th><th class="n">Comparable pairs with a nonstop</th></tr></thead><tbody>
+      ${R.rows.map(([a, b, pax, p, mi]) => `<tr data-pair="${esc(a)}-${esc(b)}" tabindex="0"><td><b>${esc(a)}–${esc(b)}</b><br><span class="small">${city(a)}, ${esc(D.countryName[A(a).co])} to ${city(b)}, ${esc(D.countryName[A(b).co])}</span></td><td class="n">${fmtMiles(mi)}</td><td class="n">${fmtInt(pax)}</td><td class="n">${oddsText(p)}</td></tr>`).join("")}
+      </tbody></table>`;
+  };
+  tabs.innerHTML = I.regions.map((r) => `<button role="tab" data-key="${esc(r.key)}" aria-selected="false">${esc(r.name)}</button>`).join("");
+  tabs.addEventListener("click", (e) => { const k = e.target.closest("button")?.dataset.key; if (k) show(k); });
+  const go = (e) => { const tr = e.target.closest("tr[data-pair]"); if (!tr) return; const [a, b] = tr.dataset.pair.split("-"); pickRoute(a, b); };
+  body.addEventListener("click", go);
+  body.addEventListener("keydown", (e) => { if (e.key === "Enter") go(e); });
+  show("af");
 }
 
 function initBacktest(D) {
@@ -375,20 +475,25 @@ function initMethod(D) {
       else document.getElementById("to").focus();  // an airport: pick where to fly
     };
     initRail();
-    initNational(D, pickRoute);
     initProof(D);
     initBacktest(D);
     initTrack(D);
     initMethod(D);
-    D.ready.then(() => initCanada(D, pickRoute));
-    D.ready.then(() => initUltra(D, pickRoute));
-    // the airline browser downloads a ~0.2 MB airline file: start it only when the section is near
-    const airSec = document.getElementById("airlines");
-    const startAirlines = () => D.ready.then(() => initAirlines(D, loadBrand));
-    if ("IntersectionObserver" in window) {
-      const io = new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting)) { io.disconnect(); startAirlines(); } }, { rootMargin: "600px" });
-      io.observe(airSec);
-    } else startAirlines();
+    // each US section downloads its own data: start it only when the section comes near
+    const near = (id, f) => {
+      const el = document.getElementById(id);
+      if (!el || !("IntersectionObserver" in window)) { f(); return; }
+      const io = new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting)) { io.disconnect(); f(); } }, { rootMargin: "300px" });
+      io.observe(el);
+    };
+    near("national", () => initNational(D, pickRoute));
+    // watch the lower sections only once the region lists have their height, or they all
+    // look "near" on a short page and download the model before anyone scrolls
+    initIdeas(D, pickRoute).catch((err) => console.error(err)).finally(() => {
+      near("canada", () => D.ready.then(() => initCanada(D, pickRoute)));
+      near("ultra", () => initUltra(D, pickRoute));
+      near("airlines", () => D.ready.then(() => initAirlines(D, loadBrand)));
+    });
   } catch (err) {
     console.error(err);
     document.querySelector(".plotter").insertAdjacentHTML("beforeend",

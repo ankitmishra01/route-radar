@@ -10,6 +10,8 @@
   --paper: #ffffff;
   --course: #b0136f;     /* chart magenta: the route being checked */
   --net: #8b98a8;        /* existing network */
+  --net-pub: #2f5f9e;    /* world map: routes with published counts */
+  --net-est: #c2741a;    /* world map: estimated routes (also dashed) */
   --launch: #257de0;     /* categorical slot 1 */
   --cut: #f47230;        /* categorical slot 2 */
   --good: #0aac23;
@@ -91,13 +93,17 @@ body { padding-left: var(--rail); }
 .map .course-halo { fill: none; stroke: #fff; stroke-width: 6; stroke-linecap: round; opacity: .8; }
 .map .plane { fill: var(--course); }
 .map .net { fill: none; stroke: var(--net); stroke-linecap: round; }
-.map .netarc { fill: none; stroke: var(--net); stroke-opacity: .32; stroke-linecap: round; }
-.map .nethub { fill: var(--ink); fill-opacity: .75; stroke: var(--paper); stroke-width: 1; }
+.map .netarc { fill: none; stroke: var(--net-pub); stroke-opacity: .28; stroke-linecap: round; }
+.map .netarc.hot { stroke-opacity: 1; stroke-width: 2.6px; }
+.map .nethit { fill: none; stroke: transparent; stroke-width: 8; pointer-events: stroke; cursor: pointer; }
+.map .nethub { fill: var(--ink); fill-opacity: .8; stroke: var(--paper); stroke-width: 1; cursor: pointer; }
+.map .nethub.est { fill: var(--net-est); }
 .map .nethub-label { font: 600 11px var(--font-cond); fill: var(--ink-2); paint-order: stroke; stroke: var(--land); stroke-width: 3px; }
-.map .netarc.est { stroke: #6f7f93; stroke-opacity: .4; }
+.map .netarc.est { stroke: var(--net-est); stroke-opacity: .5; }
 .map .netlayer { transition: opacity .6s ease; }
 .map .netlayer.muted { opacity: .35; }
 .map .netlayer.muted .nethub-label { display: none; }
+.map .netlayer.muted, .map .netlayer.muted * { pointer-events: none; }
 .map .rec-launch { fill: none; stroke: var(--launch); stroke-width: 2; stroke-linecap: round; }
 .map .rec-cut { fill: none; stroke: var(--cut); stroke-width: 2; stroke-linecap: round; }
 .map .hit { fill: none; stroke: transparent; stroke-width: 10; pointer-events: stroke; cursor: pointer; }
@@ -129,9 +135,13 @@ body { padding-left: var(--rail); }
 .map-legend p { margin: 0; display: flex; gap: 8px; align-items: flex-start; line-height: 1.35; }
 .map-legend p + p { margin-top: 6px; }
 .map-legend svg { flex: none; margin-top: 5px; }
+.map-legend .lg-hint { display: block; font-size: 12.5px; margin-top: 8px; }
+.map-legend .lg-apt { font: 600 12.5px var(--font-cond); color: var(--ink); background: var(--water); border: 0; border-radius: 999px; padding: 1px 7px; margin: 2px 1px 0 0; cursor: pointer; }
+.tip-est { color: var(--net-est); font-weight: 600; }
+.tip-act { color: var(--ink-2); font-size: 12px; }
 .map-legend .lg-title { font: 600 15px var(--font-cond); color: var(--ink); }
-.map-legend .lg-pub { stroke: var(--net); stroke-width: 2; }
-.map-legend .lg-est { stroke: #6f7f93; stroke-width: 2; stroke-dasharray: 3 3; }
+.map-legend .lg-pub { stroke: var(--net-pub); stroke-width: 2; }
+.map-legend .lg-est { stroke: var(--net-est); stroke-width: 2; stroke-dasharray: 3 3; }
 .chart-frame:has(.verdict:not([hidden])) .map-legend { display: none; }
 
 /* checker hero */
@@ -149,6 +159,10 @@ body { padding-left: var(--rail); }
   border-radius: var(--radius-s); background: var(--land); min-width: 0;
 }
 #route-form button { grid-column: 1 / -1; }
+#route-form .combo:has(.swap) input { padding-right: 36px; }
+#route-form button.swap { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); width: 30px; height: 30px; padding: 0;
+  background: transparent; color: var(--ink-2); font-size: 17px; border-radius: var(--radius-s); z-index: 1; }
+#route-form button.swap:hover, #route-form button.swap:focus-visible { background: var(--water); color: var(--ink); }
 /* wide screens: the search runs across the top, so the world map below gets the full width */
 @media (min-width: 1380px) {
   /* leaves room for the 500px result panel on the right */
@@ -308,7 +322,7 @@ button.ghost:hover { background: var(--water); }
   .airline-body, .route-detail, .bt-charts { grid-template-columns: 1fr; }
   .summary { grid-template-columns: repeat(2, 1fr); }
   .checker .chart-frame { height: auto; min-height: 0; max-height: none; display: flex; flex-direction: column; }
-  .checker .map { position: relative; height: min(340px, 62vw); order: 2; }
+  .checker .map { position: relative; height: calc((100vw - 24px) / 2.1 + 24px); order: 2; }
   .plotter, .verdict { position: relative; inset: auto; width: auto; margin: 12px; }
   .plotter { order: 1; }
   .verdict { order: 3; }
@@ -452,3 +466,16 @@ button.btn-quiet:hover { background: var(--water); }
 .ge-ratios input { width: 4.5em; }
 .workings { font-size: 13px; }
 .workings td:first-child { width: 34%; }
+
+/* route cards in the search panel */
+.chip.idea { display: inline-flex; flex-direction: column; align-items: flex-start; text-align: left; border-radius: var(--radius-m); padding: 4px 10px 5px; line-height: 1.2; }
+.chip.idea .idea-k { font: 500 11.5px var(--font); color: var(--ink-2); }
+.try-label { margin-right: 2px; }
+/* region-by-region lists */
+.regions { padding: 56px clamp(16px, 3vw, 40px); border-top: 1px solid var(--rule); }
+.region-table { max-width: 980px; margin-top: 14px; }
+.region-table tbody tr { cursor: pointer; }
+.region-table tbody tr:hover, .region-table tbody tr:focus-visible { background: var(--water); outline: none; }
+/* rail groups */
+.rail-group { display: block; margin: 14px 12px 2px; font: 600 12px var(--font-cond); color: rgba(255,255,255,.55); }
+@media (max-width: 900px) { .rail-group { display: none; } }

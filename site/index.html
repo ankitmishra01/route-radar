@@ -31,11 +31,14 @@
   <p class="rail-tag">Which airline routes should exist, anywhere in the world, and would they pay?</p>
   <nav aria-label="Sections">
     <a href="#checker">Check a route</a>
+    <a href="#regions">New routes by region</a>
+    <a href="#ultra">Ultra-long-haul</a>
+    <span class="rail-group" aria-hidden="true">United States</span>
     <a href="#airlines">US airlines</a>
     <a href="#national">All US airlines</a>
     <a href="#canada">Canada–US</a>
-    <a href="#ultra">Ultra-long-haul</a>
     <a href="#backtest">Does it work?</a>
+    <span class="rail-group" aria-hidden="true">About</span>
     <a href="#method">Method and data</a>
   </nav>
   <a class="rail-foot" href="https://github.com/ankitmishra01/route-radar">Source code and data</a>
@@ -70,6 +73,23 @@
 
 <section class="proof" aria-label="Why trust it">
   <ul id="proof-list"></ul>
+</section>
+
+<section id="regions" class="regions" aria-labelledby="regions-title">
+  <div class="section-head">
+    <h2 id="regions-title">Likeliest new nonstops, region by region</h2>
+    <p id="regions-sub" class="sub"></p>
+  </div>
+  <div id="region-tabs" class="picker" role="tablist" aria-label="Region"></div>
+  <div id="region-body" role="tabpanel" aria-labelledby="regions-title"><p class="small">Loading…</p></div>
+</section>
+
+<section id="ultra" class="ultra" aria-labelledby="ultra-title">
+  <div class="section-head">
+    <h2 id="ultra-title">Ultra-long-haul: which 20-hour flights could work?</h2>
+    <p id="ultra-sub" class="sub"></p>
+  </div>
+  <div id="ultra-body"><p class="small">Loading…</p></div>
 </section>
 
 <section id="airlines" class="airlines" aria-labelledby="airlines-title">
@@ -124,14 +144,6 @@
     <p id="canada-sub" class="sub"></p>
   </div>
   <div id="canada-body"></div>
-</section>
-
-<section id="ultra" class="ultra" aria-labelledby="ultra-title">
-  <div class="section-head">
-    <h2 id="ultra-title">Ultra-long-haul: which 20-hour flights could work?</h2>
-    <p id="ultra-sub" class="sub"></p>
-  </div>
-  <div id="ultra-body"><p class="small">Loading…</p></div>
 </section>
 
 <section id="backtest" class="backtest" aria-labelledby="bt-title">

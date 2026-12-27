@@ -8,7 +8,7 @@ the publisher asks for them.
 | Source | Covers | Basis | Licence / attribution |
 |---|---|---|---|
 | US DOT BTS T-100 Segment (domestic and international) | every pair with a US airport | passengers per flight stage | US government work, public domain |
-| UK Civil Aviation Authority, airport data Table 12.1 | every pair with a UK airport | passengers between the UK airport and the foreign airport of the flight | Contains CAA data, reproduced under the CAA's terms; attribution required |
+| UK Civil Aviation Authority, airport data Tables 12.1 (international) and 12.2 (domestic) | every pair with a UK airport | international: passengers between the UK airport and the foreign airport of the flight; domestic: passengers on each UK route, listed once | Contains CAA data, reproduced under the CAA's terms; attribution required |
 | Brazil ANAC, Dados Estatísticos do Transporte Aéreo | every scheduled stage to, from and within Brazil, all airlines | passengers (paid + free) per flight stage | Brazilian open data (dados abertos), attribution to ANAC |
 | Australia BITRE, International airline activity, city pairs (Table 5) | international pairs with an Australian airport | passengers by port of boarding and leaving the aircraft | Commonwealth of Australia, CC BY 4.0, attribution to BITRE |
 | India DGCA, international city pairs (Table 4, quarterly) and domestic city pairs (monthly) | every scheduled pair with an Indian airport | by flight: city names mapped to the main airport (London → LHR, Tokyo → HND, Goa → GOI) | Government of India open data, attribution to DGCA |
@@ -19,6 +19,13 @@ the publisher asks for them.
 - BITRE counts passengers where they board and where they leave the aircraft, so a flight that stops on the way also creates a pair: Sydney–Singapore–London adds a Sydney–London pair.
 - Pairs longer than any nonstop flown in 2024 (9,600 mi) are kept apart as *through-flight* demand. The site shows them as "on one-stop flights today".
 - Through pairs shorter than 9,600 mi cannot be told apart from nonstops.
+
+**City-level ports.** BITRE names each foreign port by city ("Tokyo", "Seoul", "Beijing", "Bangkok"), and Route Radar files it under the main airport. So an Australian pair with Haneda, Gimpo, Daxing, Hongqiao, Don Mueang, Halim or Itami (or Melbourne Avalon on the Australian side) is not visible to BITRE. It is treated as unknown, never as unflown, and is left out of the model's training. The verdict for Sydney–Narita says its figure also includes Haneda (`global_model.CITY_MERGED`).
+
+**Coverage gaps found by `verify.py`.**
+- The UK source first held only Table 12.1 (international), so London–Edinburgh read as "no flights". Table 12.2 now adds the UK's 310 domestic routes (19.6M passengers).
+- Eurostat marks every Norwegian domestic route confidential. Norway is therefore treated like Australia and Taiwan: international routes only (`global_model.INTL_ONLY_ALWAYS`).
+- The check "Covered countries include their domestic routes" fails the build if a country with 8 or more airports that have traffic shows no domestic route.
 
 **Fetching BITRE.** bitre.gov.au refused connections from this network and from GitHub's servers on 2026-12-26. The workbook is fetched from the Internet Archive's capture of BITRE's own file; `bitre.fetch()` tries BITRE first.
 
@@ -54,9 +61,31 @@ Sources name airports in their own ways, so a few corrections are applied before
   - Airports opened after the data year (Navi Mumbai NMI, Western Sydney WSI) are never matched.
   - Before this fix, about 5 million UK passengers sat at the wrong airport, including Heathrow–Istanbul at Sabiha Gökçen and London–Mumbai at Navi Mumbai.
 - **Counted together:** India's DGCA counts Goa's two airports (Dabolim GOI and Mopa GOX) under GOI.
+- **The Orkney islands:** the CAA's "WESTRAY" is Westray (WRY), not Papa Westray (PPW).
 
 ## The opening world map
 - **Solid lines:** the busiest 1,800 routes any source counts (10,000+ passengers in 2024).
-- **Dashed lines:** estimated routes, drawn only where no source can see them (neither airport in a reporting country; Australian and Taiwanese domestic pairs). These are the busiest likely routes in each region, by the global model's passengers × odds of a nonstop.
+- **Dashed lines:** estimated routes, drawn only where no source can see them (neither airport in a reporting country; Australian, Taiwanese and Norwegian domestic pairs). Hovering shows the model's 10th–90th percentile range, never a bare figure. These are the busiest likely routes in each region, by the global model's passengers × odds of a nonstop.
   - The number per region is set in `export_global.EST_QUOTA`, so no single country fills the map.
   - Both airports must show 2024 flights: a route to a reporting country, or a published airport passenger total.
+
+## Route cards and "new routes by region"
+Both come from `global/ideas.json` (`export_global.ideas`) and are checked in `verify.py`. A pair is listed only if all of these hold:
+- **Known to be unflown:** a source would count it if it flew (one end in a covered country, or an international pair touching Australia, Taiwan or Norway), and it shows no traffic in 2024.
+- **Both airports busy:** each has 2024 flights and at least 1M passengers a year (from counted routes or a published total). An almost unused airport beside a big city, such as San Bernardino, is not a gap airlines have missed.
+- **Not already linked:** no regular route (10,000+ passengers) joins airports within 80 km of each end. Barcelona–Tenerife South is left out because Barcelona–Tenerife North flies.
+- **Not a rail market:** in countries with fast trains (IT, ES, FR, DE, GB, NL, BE, AT, CH, JP, CN, KR, TW), a domestic pair must be at least 450 mi apart.
+- **No barred airports:** Osaka Itami, which by rule has no international flights, is excluded from international pairs.
+
+The cards are:
+- the busiest route counted;
+- the longest route counted (a one-stop through pair is never a "route");
+- the busiest estimated route;
+- the top-ranked gap.
+
+## Route-probability model settings
+`global_model.fit_exists` uses `min_samples_leaf=1000` and `l2_regularization=5.0`.
+
+With the earlier settings (100 / 1.0), Brazil's hidden-region route count swung from 378 to 795 when a few hundred of 3.7 million training pairs changed. The stronger settings are stable and rank every hidden region better (UK AUC 0.92 → 0.99).
+
+The `lnat` feature (log of the country's scheduled airports, for domestic pairs, from OurAirports) tells Brazil's sparse domestic network from India's dense one.

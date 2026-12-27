@@ -17,7 +17,7 @@ const CASES = [
   ["London", ["LHR"], ["LGW"]], ["Paris", ["CDG"], ["ORY"]], ["Hyderabad", ["HYD"], []], ["Delhi", ["DEL"], []],
   ["New Delhi", ["DEL"], []], ["Mumbai", ["BOM"], []], ["Bombay", ["BOM"], []], ["Chennai", ["MAA"], []],
   ["Madras", ["MAA"], []], ["Kolkata", ["CCU"], []], ["Bangalore", ["BLR"], []], ["Bengaluru", ["BLR"], []],
-  ["Lagos", ["LOS"], []], ["Nairobi", ["NBO"], []], ["Addis Ababa", ["ADD"], []], ["Johannesburg", ["JNB"], []],
+  ["Lagos", ["LOS"], []], ["Bali", ["DPS"], []], ["Nairobi", ["NBO"], []], ["Addis Ababa", ["ADD"], []], ["Johannesburg", ["JNB"], []],
   ["Cape Town", ["CPT"], []], ["Kigali", ["KGL"], []], ["Dar es Salaam", ["DAR"], []], ["Accra", ["ACC"], []],
   ["Cairo", ["CAI"], []], ["Casablanca", ["CMN"], []], ["Sao Paulo", ["GRU"], []], ["São Paulo", ["GRU"], []],
   ["Birmingham", ["BHX", "BHM"], ["BHX", "BHM"]], ["Tokyo", ["HND", "NRT"], ["HND", "NRT"]], ["New York", ["JFK"], ["LGA"]],

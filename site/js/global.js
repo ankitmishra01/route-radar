@@ -3,12 +3,15 @@
 // "exists" = how often comparable pairs have a regular nonstop; "pax" = yearly passengers a
 // regular nonstop carries on comparable routes. Both evaluated here, bit-for-bit like sklearn.
 
+import { getJSON } from "./util.js";
+
 const R_MI = 3958.8;
 let G = null;
 
 export async function loadGlobal() {
   if (G) return G;
-  const get = (f) => fetch(`data/global/${f}`).then((r) => { if (!r.ok) throw new Error(f); return r.json(); });
+  // shared cache: the search box has already fetched airports.json
+  const get = (f) => getJSON(`data/global/${f}`);
   const [apts, model, obs, acc, ca] = await Promise.all(
     ["airports.json", "model.json", "observed.json", "accuracy.json", "canada_travel.json"].map(get));
   const apt = new Map();
@@ -23,7 +26,9 @@ export async function loadGlobal() {
   // airports with any counted route in the year: in a country whose source lists every route,
   // an airport missing here had no regular flights (not open yet, or closed)
   const active = new Set(obs.rows.flatMap((r) => [r[0], r[1]]));
-  G = { apt, model, pairs, through, throughSrc, sources, active, obsYear: obs.year, acc, ca };
+  // airports with counted flights, for "is a neighbouring airport already served?" (80 km)
+  const activeList = [...active].map((c) => apt.get(c)).filter(Boolean);
+  G = { apt, model, pairs, through, throughSrc, activeList, sources, active, obsYear: obs.year, acc, ca };
   return G;
 }
 
@@ -56,6 +61,7 @@ export function features(model, A, B, pairs) {
     lpop_lo: Math.min(pa, pb), lpop_hi: Math.max(pa, pb), lgdp_lo: Math.min(ga, gb), lgdp_hi: Math.max(ga, gb),
     lwd_lo: fmin(wa, wb), lwd_hi: fmax(wa, wb), large_n: A.large + B.large,
     ldist: Math.log(Math.max(d, 50)), same_country: A.cc === B.cc ? 1 : 0,
+    lnat: A.cc === B.cc ? Math.log1p((model.nat || {})[A.cc] ?? 0) : 0,
   };
   return { x: model.features.map((k) => f[k]), dist: d };
 }
@@ -117,4 +123,24 @@ export function oneStop(G, a, b, maxMi, hoursFor, n = 4) {
   }
   out.sort((x, y) => y.score - x.score || x.dist - y.dist);
   return out.slice(0, n);
+}
+
+/** Airports with counted flights within km of X (X included when it has flights). */
+export function nearActive(G, X, km = 80) {
+  const mi = km / 1.609344;
+  return G.activeList.filter((Y) => Math.abs(Y.lat - X.lat) < 1.2 && distMi(X, Y) <= mi);
+}
+
+/** The busiest regular route counted between the neighbourhoods of A and B (80 km), if any:
+ * the city pair is already served even when this exact airport pair is not. */
+export function servedNearby(G, A, B, minPax = 10000) {
+  const na = nearActive(G, A), nb = nearActive(G, B);
+  let best = null;
+  for (const x of na) for (const y of nb) {
+    if (x.iata === y.iata) continue;
+    const k = x.iata < y.iata ? `${x.iata}-${y.iata}` : `${y.iata}-${x.iata}`;
+    const o = G.pairs.get(k);
+    if (o && o.pax >= minPax && (!best || o.pax > best.pax)) best = { a: x.iata, b: y.iata, ...o };
+  }
+  return best;
 }

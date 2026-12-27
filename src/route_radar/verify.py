@@ -582,12 +582,17 @@ def run() -> int:
         est = [r for r in wn["rows"] if r[3] == "est"]
         top = sorted([r for r in o["rows"] if r[2] >= 10_000 and r[0] in A and r[1] in A], key=lambda r: (-r[2], r[0], r[1]))
         same = [(r[0], r[1]) for r in pub] == [(r[0], r[1]) for r in top[:len(pub)]] and all(abs(x[2] - y[2]) <= 1 for x, y in zip(pub, top))
-        full = set(wn["covered"]) - {"AU", "TW"}
+        io = set(wn.get("intl_only", ["AU", "TW"]))
+        full = set(wn["covered"]) - io
+        merged = wn.get("city_merged", {})
+        def merged_pair(a, b):
+            ca, cb = A[a][gi["cc"]], A[b][gi["cc"]]
+            return any((ca == cc or cb == cc) and (a in m or b in m) for cc, m in merged.items())
         def blind(r):
             ca, cb = A[r[0]][gi["cc"]], A[r[1]][gi["cc"]]
             if ca in full or cb in full:
                 return False
-            return not ((ca in {"AU", "TW"} or cb in {"AU", "TW"}) and ca != cb)
+            return not ((ca in io or cb in io) and ca != cb) or merged_pair(r[0], r[1])
         evid = lambda c: A[c][gi["conn"]] >= 1 or (A[c][gi["wd"]] or 0) >= 1e6
         ok_est = all(blind(r) and r[4] >= wn["est_min_p"] and evid(r[0]) and evid(r[1]) and r[0] not in NOT_OPEN and r[1] not in NOT_OPEN for r in est)
         ok = same and ok_est and wn["n_published"] == len(pub) and wn["n_estimated"] == len(est) and all(r[0] in A and r[1] in A for r in wn["rows"])
@@ -595,6 +600,78 @@ def run() -> int:
             f"{len(pub):,} busiest of {len(top):,} counted routes (order and passengers equal); {len(est)} estimated routes, each with neither "
             f"country's source able to see it, odds ≥ {wn['est_min_p']}, both airports with 2024 flights" if ok
             else f"published equal: {same}; estimates valid: {ok_est}")
+        # (8, 21) a country counted as "every route touching it" must have its domestic routes in the data:
+        # the UK source once held only international routes, so London-Edinburgh read as unflown
+        dom = {}
+        for r in o["rows"]:
+            if r[0] in A and r[1] in A and A[r[0]][gi["cc"]] == A[r[1]][gi["cc"]]:
+                dom[A[r[0]][gi["cc"]]] = dom.get(A[r[0]][gi["cc"]], 0) + 1
+        nat_n = {}
+        for c in active_all if (active_all := {x for r in o["rows"] for x in r[:2]}) else []:
+            if c in A: nat_n[A[c][gi["cc"]]] = nat_n.get(A[c][gi["cc"]], 0) + 1
+        # 8+ airports with traffic and not one domestic route is a gap in the source, not a country without
+        # domestic flights (Belgium and the Netherlands, 5 airports each, really have none)
+        missing = sorted(c for c in full if nat_n.get(c, 0) >= 8 and dom.get(c, 0) == 0)
+        rec("8", "Covered countries include their domestic routes", "PASS" if not missing else "CHECK",
+            f"{len(full)} countries treated as listing every route: domestic pairs counted, e.g. US {dom.get('US', 0):,}, GB {dom.get('GB', 0):,}, "
+            f"IN {dom.get('IN', 0):,}, BR {dom.get('BR', 0):,}, ES {dom.get('ES', 0):,}" if not missing
+            else f"no domestic routes for {missing}: their domestic pairs would read as unflown")
+        # (8, 16) estimated routes carry the model's tested range, and the point estimate sits inside it
+        ok_rng = all(len(r) >= 7 and r[5] <= r[2] <= r[6] and r[5] > 0 for r in est)
+        rec("8", "World map: every estimated route shows a likely range", "PASS" if ok_rng else "CHECK",
+            f"{len(est)} estimated routes, each with a 10th-90th percentile range around its estimate (hover text never shows a bare figure)"
+            if ok_rng else "estimated rows without a valid range")
+        # (8, 14, 17) home-page ideas: cards equal their source rows; region lists are unflown pairs a source covers
+        idp = gdir / "ideas.json"
+        if idp.exists():
+            I = json.loads(idp.read_text())
+            obs_pairs = {(r[0], r[1]) for r in o["rows"]} | {(r[1], r[0]) for r in o["rows"]}
+            through = {(r[0], r[1]) for r in o.get("through", [])} | {(r[1], r[0]) for r in o.get("through", [])}
+            k = {c["kind"]: c for c in I["cards"]}
+            import math
+            def dmi(x, y):
+                p1, p2 = math.radians(A[x][gi["lat"]]), math.radians(A[y][gi["lat"]])
+                dl = math.radians(A[y][gi["lon"]] - A[x][gi["lon"]])
+                return 3958.8 * 2 * math.asin(math.sqrt(math.sin((p2 - p1) / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2))
+            pubmap = {(r[0], r[1]): r for r in pub}
+            okc = (pubmap.get((k["busiest"]["a"], k["busiest"]["b"])) == pub[0]
+                   and (k["longest"]["a"], k["longest"]["b"]) in pubmap and (k["longest"]["a"], k["longest"]["b"]) not in through
+                   and [k["estimated"]["a"], k["estimated"]["b"]] == next(
+                       r[:2] for r in est if not (A[r[0]][gi["cc"]] == A[r[1]][gi["cc"]] and A[r[0]][gi["cc"]] in I.get("rail_countries", [])
+                                                  and dmi(r[0], r[1]) < I.get("rail_min_mi", 0)))
+                   and (k["gap"]["a"], k["gap"]["b"]) not in obs_pairs)
+            def covered_pair(a, b):
+                ca, cb = A[a][gi["cc"]], A[b][gi["cc"]]
+                return ca in full or cb in full or ((ca in io or cb in io) and ca != cb and not merged_pair(a, b))
+            rows = [r for R in I["regions"] for r in R["rows"]]
+            active = {x for r in o["rows"] for x in r[:2]}
+            tot = {}
+            for r in o["rows"]:
+                for c in r[:2]: tot[c] = tot.get(c, 0) + r[2]
+            evid2 = lambda c: max(tot.get(c, 0), A[c][gi["wd"]] or 0) >= I.get("min_traffic", 1e6)
+            rail = lambda a, b: A[a][gi["cc"]] == A[b][gi["cc"]] and A[a][gi["cc"]] in I["rail_countries"]
+            bad = [f"{r[0]}-{r[1]}" for r in rows if (r[0], r[1]) in obs_pairs or not covered_pair(r[0], r[1])
+                   or r[0] in NOT_OPEN or r[1] in NOT_OPEN or r[4] < I["min_mi"] or not evid2(r[0]) or not evid2(r[1])
+                   or (rail(r[0], r[1]) and r[4] < I["rail_min_mi"])
+                   or ((r[0] in I["domestic_only"] or r[1] in I["domestic_only"]) and A[r[0]][gi["cc"]] != A[r[1]][gi["cc"]])]
+            # no listed pair has a regular route between airports within near_km of its two ends
+            import math
+            km = I.get("near_km", 80)
+            def dkm(x, y):
+                p1, p2 = math.radians(A[x][gi["lat"]]), math.radians(A[y][gi["lat"]])
+                dl = math.radians(A[y][gi["lon"]] - A[x][gi["lon"]])
+                return 6371 * 2 * math.asin(math.sqrt(math.sin((p2 - p1) / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2))
+            reg_rows = [r for r in o["rows"] if r[2] >= 10_000 and r[0] in A and r[1] in A]
+            ends = {c for r in rows for c in r[:2]}
+            nearof = {c: {r0 for r in reg_rows for r0 in r[:2] if abs(A[r0][gi["lat"]] - A[c][gi["lat"]]) < 1 and dkm(c, r0) <= km} for c in ends}
+            regpairs = {(r[0], r[1]) for r in reg_rows} | {(r[1], r[0]) for r in reg_rows}
+            bad += [f"{r[0]}-{r[1]} (nearby served)" for r in rows if any((x, y) in regpairs for x in nearof[r[0]] for y in nearof[r[1]])]
+            empty = [R["name"] for R in I["regions"] if not R["rows"]]
+            rec("8", "Home page ideas: route cards and region lists", "PASS" if okc and not bad and not empty else "CHECK",
+                f"cards: busiest {k['busiest']['a']}-{k['busiest']['b']}, longest {k['longest']['a']}-{k['longest']['b']} ({k['longest']['dist']:,} mi), "
+                f"biggest gap {k['gap']['a']}-{k['gap']['b']}, top estimate {k['estimated']['a']}-{k['estimated']['b']}; "
+                f"{len(rows)} region rows, none flown in the year, each with one end a source covers"
+                if okc and not bad and not empty else f"cards ok: {okc}; bad rows: {bad[:5]}; empty regions: {empty}")
         # (17) search: every airport found by its code, common city names give the main airport
         try:
             r = subprocess.run(["node", str(ROOT / "scripts" / "check_search.mjs")], capture_output=True, text=True)
