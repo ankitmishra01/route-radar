@@ -74,6 +74,35 @@ def merged_unseen(ca, cb, a, b) -> np.ndarray:
     return out
 
 
+# Sources that list every route touching their country (a missing pair is a real "no route").
+# Eurostat is not one: it lists each reporting airport's main partner airports only.
+COMPLETE = {"US", "GB", "BR", "IN"}
+_ESTAT_APTS: set | None = None
+
+
+def estat_airports() -> set:
+    global _ESTAT_APTS
+    if _ESTAT_APTS is None:
+        from .sources.eurostat import reporting_airports
+        _ESTAT_APTS = reporting_airports(observed.YEAR)
+    return _ESTAT_APTS
+
+
+def sees(ca, cb, a, b, obs: pd.DataFrame) -> np.ndarray:
+    """True where a published source would count the pair if it flew, so a missing count means no
+    regular route: one end in a country whose source lists every route (Australia and Taiwan:
+    international pairs only), or both airports reporting to Eurostat themselves (not a Norwegian
+    domestic pair, which Eurostat keeps confidential)."""
+    ca, cb, a, b = (np.asarray(x) for x in (ca, cb, a, b))
+    io_extra = ({"AU"} if obs.source.eq("Australia BITRE").any() else set()) | ({"TW"} if obs.source.eq("Taiwan CAA").any() else set())
+    full = list(COMPLETE)
+    s = np.isin(ca, full) | np.isin(cb, full)
+    s |= (np.isin(ca, list(io_extra)) | np.isin(cb, list(io_extra))) & (ca != cb) & ~merged_unseen(ca, cb, a, b)
+    ea = list(estat_airports())
+    s |= np.isin(a, ea) & np.isin(b, ea) & ~((ca == cb) & np.isin(ca, list(INTL_ONLY_ALWAYS)))
+    return s
+
+
 def intl_only(obs: pd.DataFrame) -> set:
     """Covered countries whose domestic pairs no source lists (a missing domestic pair is unknown, not unflown)."""
     return INTL_ONLY_ALWAYS | ({"AU"} if obs.source.eq("Australia BITRE").any() else set()) \
@@ -258,7 +287,12 @@ def all_pairs(apt: pd.DataFrame, obs: pd.DataFrame) -> pd.DataFrame:
     P = P[~((ia == ib) & np.isin(ia, list(intl_only(obs))))].reset_index(drop=True)
     # pairs a city-level source files under another airport: unknown, not unflown
     P = P[~merged_unseen(ctry.reindex(P.a).to_numpy(), ctry.reindex(P.b).to_numpy(), P.a.to_numpy(), P.b.to_numpy())].reset_index(drop=True)
+    # Eurostat countries stay in the "no route" examples (most unlisted pairs there are unflown; dropping
+    # them all left 3x too many predicted routes on the UK hold-out), except pairs on a timetable now
     reg = regular_set(obs)
+    from .sources import wiki_routes
+    sched = wiki_routes.load()  # scheduled now but uncounted: not a "no route" example
+    P = P[~np.array([(x, y) in sched and (x, y) not in reg for x, y in zip(P.a, P.b)])].reset_index(drop=True)
     P["y"] = [int((x, y) in reg) for x, y in zip(P.a, P.b)]
     X = pair_features(apt.loc[P.a].reset_index(), apt.loc[P.b].reset_index(), reg)
     P = pd.concat([P, X], axis=1)

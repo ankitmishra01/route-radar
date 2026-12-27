@@ -46,3 +46,23 @@ def test_global_ledger_frozen_and_scored(tmp_path):
     assert (tmp_path / "ledger" / "global-2024.json").read_text() == frozen
     book = [b for b in idx["books"] if b["file"] == "global-2024.json"][0]
     assert not book["pending"] and book["hits"] == 1  # CPT-MAD at 52,000 counts; CDG-CPT at 900 does not
+
+
+def test_global_withdrawn_pick_not_counted(tmp_path):
+    """A pick found to fly already is kept, marked withdrawn, and counts in neither n nor hits."""
+    import json
+    from route_radar.ledger import run_global
+    led = tmp_path / "ledger"; led.mkdir()
+    g = tmp_path / "global"; g.mkdir()
+    (led / "global-2024.json").write_text(json.dumps({
+        "data_year": 2024, "published": "2026-12-27", "rule": "r",
+        "regions": [{"key": "af", "name": "Africa", "picks": [{"a": "CPT", "b": "MAD", "pax_est": 1, "p": 0.5},
+                                                              {"a": "CDG", "b": "CPT", "pax_est": 1, "p": 0.5}]},
+                    {"key": "eu", "name": "Europe", "picks": [{"a": "CDG", "b": "CPT", "pax_est": 1, "p": 0.5}]}],
+        "withdrawn": [{"a": "CDG", "b": "CPT", "date": "2026-12-27", "why": "already scheduled"}]}))
+    (g / "ideas.json").write_text(json.dumps({"year": 2024, "regions": []}))
+    (g / "observed.json").write_text(json.dumps({"year": 2025, "cols": ["a", "b", "pax", "src"],
+                                                 "rows": [["CDG", "CPT", 90000, "ESTAT"]]}))
+    b = run_global(tmp_path)["books"][0]
+    assert b["n"] == 1 and b["n_withdrawn"] == 1 and b["hits"] == 0
+    assert all("withdrawn" in p for r in b["regions"] for p in r["picks"] if p["b"] == "CPT" and p["a"] == "CDG")

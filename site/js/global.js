@@ -28,7 +28,13 @@ export async function loadGlobal() {
   const active = new Set(obs.rows.flatMap((r) => [r[0], r[1]]));
   // airports with counted flights, for "is a neighbouring airport already served?" (80 km)
   const activeList = [...active].map((c) => apt.get(c)).filter(Boolean);
-  G = { apt, model, pairs, through, throughSrc, activeList, sources, active, obsYear: obs.year, acc, ca };
+  // nonstops scheduled now (Wikipedia airport pages; no passenger figure) and pairs counted before
+  // the data year but not in it
+  const sched = new Map((obs.scheduled || []).map(([a, b, s]) => [`${a}-${b}`, { seasonal: !!s }]));
+  const lapsed = new Map((obs.lapsed || []).map(([a, b, year, pax, src]) => [`${a}-${b}`, { year, pax, src }]));
+  const estat = new Set(model.estat_airports || []);
+  G = { apt, model, pairs, through, throughSrc, activeList, sources, active, obsYear: obs.year, acc, ca,
+    sched, lapsed, schedRead: obs.scheduled_read, estat };
   return G;
 }
 

@@ -15,13 +15,13 @@
 
 ## Highlights
 
-- **Any pair of airports, worldwide.** Search any city or airport code (Hyderabad to Addis Ababa, Mumbai to Nairobi). 2024 passenger counts where the US DOT, the UK Civil Aviation Authority, Eurostat, India's DGCA, Brazil's ANAC, Australia's BITRE or Taiwan's CAA publish them; elsewhere an estimate learned from 12,981 flown routes, with a likely range that held 80% of real routes in regions the model never saw (0.21x–2.98x the estimate). Plus the chance comparable pairs have a nonstop, one-stop alternatives, and a break-even panel (aircraft, flights, seats filled, fares by cabin) that prints every step of its sums. An ultra-long-haul list ranks every pair 7,500–10,580 miles apart.
+- **Any pair of airports, worldwide.** Search any city or airport code (Hyderabad to Addis Ababa, Mumbai to Nairobi). 2024 passenger counts where the US DOT, the UK Civil Aviation Authority, Eurostat, India's DGCA, Brazil's ANAC, Australia's BITRE or Taiwan's CAA publish them; whether a nonstop is scheduled now, from the destination tables on English Wikipedia's airport pages (crowd-edited, read monthly, CC BY-SA 4.0), so a route no agency counts (Jakarta–Bali) or one Eurostat stopped listing (Paris–Cape Town) is never called unflown; elsewhere an estimate learned from 12,981 flown routes, with a likely range that held 80% of real routes in regions the model never saw (0.21x–2.98x the estimate). Plus the chance comparable pairs have a nonstop, one-stop alternatives, and a break-even panel (aircraft, flights, seats filled, fares by cabin) that prints every step of its sums. An ultra-long-haul list ranks every pair 7,500–10,580 miles apart.
 - **It is tested against what airlines really did.** Trained only on data from Oct 2023 – Sep 2024, each airline's top 20 launch picks came true 24% of the time by Oct 2025 – Sep 2026, against 10% for a simple baseline. Top 20 cut picks: 54% vs 36%.
 - **The money adds up.** Revenue and cost for every route sum to what each airline reported to the US Department of Transportation (Form 41), to the dollar.
 - **Its uncertainty is measured, not guessed.** Each new route carries a chance of making money read off past launches: from 31% for the weakest estimates to 64% for the strongest.
 - **Market effects come from the data.** Measured on real entries, not assumed: a first nonstop grows travel between two airports by 76%, and one more airline cuts average fares by 4.9% (difference-in-differences).
 - **Canada–US too.** Every airline on both sides of the border (Air Canada, WestJet, Porter, Flair and the US airlines): 28.3 million passengers a year, −11% on before COVID, plus a launch model whose top 20 picks came true 30% of the time in the latest test, against 15% for a rule of thumb. Statistics Canada's city-pair trip counts feed the model.
-- **Everything is checked on every build.** 71 automated data checks run before publishing; 3,555 airport pairs across 11 airlines, refreshed monthly by a GitHub Action.
+- **Everything is checked on every build.** 72 automated data checks run before publishing; 3,555 airport pairs across 11 airlines, refreshed monthly by a GitHub Action.
 
 ## How it fits together
 
@@ -95,7 +95,7 @@ Backtests can be tuned after the fact, so Route Radar also publishes picks *befo
 | List | Published | Picks | Counts as a hit when | Status |
 |---|---|---|---|---|
 | Airline launch picks (US and Canada–US), data through Sep 2026 | 2026-12-26 | 36 (2 more withdrawn on publication day, kept with the reason) | at least 8 departures a month for at least 3 months after Sep 2026 | no months of data after Sep 2026 yet, so none is scored |
-| World region picks, from 2024 counts | 2026-12-27 | 40 | a covering source counts at least 10,000 passengers a year on the pair, in a year after 2024 | waiting for sources to publish totals after 2024 |
+| World region picks, from 2024 counts | 2026-12-27 | 23 (10 more withdrawn because they already fly, kept with the reason) | a covering source counts at least 10,000 passengers a year on the pair, in a year after 2024 | waiting for sources to publish totals after 2024 |
 
 The site's **Track record** panel shows every pick and its result as data arrives.
 
@@ -154,7 +154,7 @@ uv sync
 uv run route-radar ingest   # downloads from BTS, DOT, BLS and OurAirports; slow the first time
 uv run route-radar build    # networks, economics, effects, models, backtests -> DuckDB
 uv run route-radar export   # site/data/*.json
-uv run route-radar verify   # 71 data-quality checks; any CHECK stops a publish
+uv run route-radar verify   # 72 data-quality checks; any CHECK stops a publish
 uv run pytest
 cd site && python3 -m http.server 8791
 ```
@@ -163,7 +163,7 @@ A GitHub Action refreshes the data monthly and only publishes if every check pas
 
 ## Data-quality checks
 
-`route-radar verify` runs 71 checks on every build. Examples: no missing months; passengers recomputed from raw T-100 match the pipeline exactly; route revenue and cost tie to each airline's reported P&L to the dollar; parsed subsidy contracts sum to the DOT reports' own totals; subsidies only attach to contracted airport-hub routes; no published launch breaks a perimeter rule; cuts survive every overhead allocation; the site JSON equals the database; and the Route Checker in your browser reproduces the pipeline's numbers (tested in `pytest`).
+`route-radar verify` runs 72 checks on every build. Examples: no missing months; passengers recomputed from raw T-100 match the pipeline exactly; route revenue and cost tie to each airline's reported P&L to the dollar; parsed subsidy contracts sum to the DOT reports' own totals; subsidies only attach to contracted airport-hub routes; no published launch breaks a perimeter rule; cuts survive every overhead allocation; the site JSON equals the database; and the Route Checker in your browser reproduces the pipeline's numbers (tested in `pytest`).
 
 ## Limits
 
@@ -173,6 +173,7 @@ A GitHub Action refreshes the data monthly and only publishes if every check pas
 - Hawaiian (merged into Alaska) stops reporting after Dec 2025 and Spirit after May 2026; both are left out of live picks.
 - Subsidy contracts flown by commuter airlines outside the 13 airlines here (Cape Air, Contour, Southern, Alaska bush carriers) are not modelled.
 - International checks use observed traffic, aircraft range and a rough cost per seat; there is no public international fare data. Canada–US has traffic and a launch model but no margins (Canadian airlines publish no route costs); flights within Canada and from Canada to other countries get only a partial check (each airport's traffic from Statistics Canada table 23-10-0253, plus the range check).
+- Eurostat lists each reporting airport's main partner airports only, so a missing Eurostat pair counts as "no route" only when both airports report to it and no airport timetable lists the pair. Timetables come from Wikipedia, so a route can be missing there or listed after it stopped; they carry no passenger numbers.
 - Estimates for research and teaching, not airline guidance.
 
 ## License

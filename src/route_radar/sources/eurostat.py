@@ -74,3 +74,27 @@ def load() -> pd.DataFrame:
     out.attrs["unmapped"] = dict(sorted(missing.items(), key=lambda kv: -kv[1]))
     out.attrs["unmapped_by_year"] = lost_by_year  # passengers on rows with an unmapped end
     return out
+
+
+def reporting_airports(year: int) -> set[str]:
+    """IATA codes of the airports that report to Eurostat themselves in `year` (the first airport of
+    each airp_pr key, in the file's own country). Eurostat lists each reporting airport's main partner
+    airports only, so a missing pair proves nothing unless BOTH airports report: Paris-Cape Town (Air
+    France, seasonal) has no French figure after 2019."""
+    codes = icao_to_iata()
+    out = set()
+    for f in sorted(DIR.glob("avia_par_*.tsv.gz")):
+        rep = f.stem.split("_")[2].split(".")[0].upper()
+        with gzip.open(f, "rt") as fh:
+            df = pd.read_csv(fh, sep="\t", dtype=str)
+        key, col = df.columns[0], next((c for c in df.columns[1:] if c.strip() == str(year)), None)
+        if col is None:
+            continue
+        parts = df[key].str.split(",", expand=True)
+        df = df[(parts[0] == "A") & (parts[1] == "PAS") & (parts[2] == "PAS_CRD")]
+        pax = pd.to_numeric(df[col].str.extract(r"([\d.]+)")[0], errors="coerce")
+        pr = df[key].str.split(",").str[3].str.split("_")
+        for p, v in zip(pr, pax):
+            if v and v > 0 and p[0] == rep and p[1] in codes:
+                out.add(codes[p[1]])
+    return out

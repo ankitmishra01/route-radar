@@ -155,7 +155,7 @@ async function initChecker(D) {
       const [a, b, pax, kind, x, lo, hi] = l.row;
       const head = `<b>${esc(a)}–${esc(b)}</b><br>${place(l.A)} to ${place(l.B)}`;
       const body = kind === "est"
-        ? `<br><span class="tip-est">Estimated</span>: no published passenger count covers this pair. A regular nonstop would carry ${lo != null ? `${roundPax(lo)}–${roundPax(hi)}` : `about ${roundPax(pax)}`} passengers a year (model range).`
+        ? `<br><span class="tip-est">Estimated</span>: no published passenger count covers this pair, so the model puts it at ${lo != null ? `${roundPax(lo)}–${roundPax(hi)}` : `about ${roundPax(pax)}`} passengers a year. Many of these routes already fly.`
         : `<br>${fmtInt(pax)} passengers in ${esc(String(net.year))}, counted by ${esc(SRC_NAME[x] || x)}.`;
       showTip(e, `${head}${body}<br><span class="tip-act">Click to check this route</span>`);
     },
@@ -228,11 +228,15 @@ async function worldBooks() {
   if (!G || !G.books.length) return "";
   return G.books.map((b) => {
     const rows = b.regions.map((r) => `<div class="hit-row"><div class="hit-name"><b>${esc(r.name)}</b><span>top ${fmtInt(r.picks.length)}</span></div><span class="hit-picks">${
-      r.picks.map((p) => `<span class="pick${(p.pax_seen || 0) >= 10000 ? " hit" : ""}" title="${esc(`${fmtPct(p.p, 0)} chance comparable pairs have a nonstop; about ${fmtInt(p.pax_est)} passengers a year estimated${p.pax_seen != null ? `; ${fmtInt(p.pax_seen)} counted` : ""}`)}">${esc(`${p.a}–${p.b}`)}</span>`).join("")}</span></div>`).join("");
+      r.picks.map((p) => p.withdrawn
+        ? `<span class="pick withdrawn" title="${esc(`Withdrawn ${p.withdrawn.date}: ${p.withdrawn.why}`)}">${esc(`${p.a}–${p.b}`)}</span>`
+        : `<span class="pick${(p.pax_seen || 0) >= 10000 ? " hit" : ""}" title="${esc(`${fmtPct(p.p, 0)} chance comparable pairs have a nonstop; about ${fmtInt(p.pax_est)} passengers a year estimated${p.pax_seen != null ? `; ${fmtInt(p.pax_seen)} counted` : ""}`)}">${esc(`${p.a}–${p.b}`)}</span>`).join("")}</span></div>`).join("");
+    const wd = b.withdrawn || [];
     const head = b.pending
-      ? `<b>${fmtInt(b.n)} world picks</b>, frozen ${esc(fmtDate(b.published))} from ${b.data_year} counts. They are checked when the statistics agencies publish ${b.data_year + 1} totals.`
+      ? `<b>${fmtInt(b.n)} world picks</b>${b.n_withdrawn ? ` (${fmtInt(b.n_withdrawn)} withdrawn)` : ""}, frozen ${esc(fmtDate(b.published))} from ${b.data_year} counts. They are checked when the statistics agencies publish ${b.data_year + 1} totals.`
       : `<b>${fmtInt(b.hits)} of ${fmtInt(b.n)}</b> world picks launched, checked against ${b.observed_year} counts. Frozen ${esc(fmtDate(b.published))}.`;
-    return `<div class="track-book"><p class="track-head">${head}</p>${rows}<p class="small">A world pick counts when ${esc(b.rule)}.</p></div>`;
+    const wdNote = wd.length ? `<p class="small">Withdrawn (struck through, not counted), ${esc(fmtDate(wd[0].date))}: ${wd.map((w) => `${esc(`${w.a}–${w.b}`)} (${esc(w.why)})`).join("; ")}</p>` : "";
+    return `<div class="track-book"><p class="track-head">${head}</p>${rows}${wdNote}<p class="small">A world pick counts when ${esc(b.rule)}. A pair listed in two regions counts once.</p></div>`;
   }).join("");
 }
 const ymLabel = (ym) => new Date(Math.floor(ym / 100), ym % 100 - 1, 1).toLocaleDateString("en-US", { month: "short", year: "numeric" });
@@ -307,7 +311,7 @@ async function initIdeas(D, pickRoute) {
 
   // region tabs
   const tabs = document.getElementById("region-tabs"), body = document.getElementById("region-body");
-  document.getElementById("regions-sub").textContent = `Pairs with no regular nonstop in ${I.year} that a national statistics agency would count if they flew (so we know they don't), ranked by the passengers a nonstop would carry times how often comparable pairs have one. Pairs no agency covers are left out, because they may already fly. Click a route for the full check.`;
+  document.getElementById("regions-sub").textContent = `Pairs with no regular nonstop in ${I.year} that a national statistics agency would count if they flew (so we know they don't) and that no airport's timetable lists today, ranked by the passengers a nonstop would carry times how often comparable pairs have one. Pairs no agency covers are left out, because they may already fly. Click a route for the full check.`;
   const show = (key) => {
     const R = I.regions.find((r) => r.key === key);
     tabs.querySelectorAll("button").forEach((b) => b.setAttribute("aria-selected", b.dataset.key === key ? "true" : "false"));

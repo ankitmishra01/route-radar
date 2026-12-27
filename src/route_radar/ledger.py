@@ -117,12 +117,18 @@ def run_global(site_data: Path) -> dict:
     for f in sorted(led.glob("global-[0-9][0-9][0-9][0-9].json")):
         s = json.loads(f.read_text())
         pending = obs["year"] <= s["data_year"]
-        regions = [{**r, "picks": [{**p, "pax_seen": None if pending else seen.get(tuple(sorted((p["a"], p["b"]))))}
+        # picks found after publishing to fly already are marked, kept and not counted
+        wd = {tuple(sorted((w["a"], w["b"]))): w for w in s.get("withdrawn", [])}
+        regions = [{**r, "picks": [{**p, "pax_seen": None if pending else seen.get(tuple(sorted((p["a"], p["b"])))),
+                                    **({"withdrawn": wd[tuple(sorted((p["a"], p["b"])))]} if tuple(sorted((p["a"], p["b"]))) in wd else {})}
                                    for p in r["picks"]]} for r in s["regions"]]
-        n = sum(len(r["picks"]) for r in regions)
-        hits = 0 if pending else sum(1 for r in regions for p in r["picks"] if (p["pax_seen"] or 0) >= GLOBAL_MIN_PAX)
+        live = [p for r in regions for p in r["picks"] if "withdrawn" not in p]
+        n_wd = len({tuple(sorted((p["a"], p["b"]))) for r in regions for p in r["picks"] if "withdrawn" in p})
+        n = len({tuple(sorted((p["a"], p["b"]))) for p in live})
+        hits = 0 if pending else len({tuple(sorted((p["a"], p["b"]))) for p in live if (p["pax_seen"] or 0) >= GLOBAL_MIN_PAX})
         books.append({"file": f.name, "data_year": s["data_year"], "published": s["published"], "rule": s["rule"],
-                      "observed_year": obs["year"], "pending": pending, "n": n, "hits": hits, "regions": regions})
+                      "observed_year": obs["year"], "pending": pending, "n": n, "n_withdrawn": n_wd, "hits": hits,
+                      "withdrawn": s.get("withdrawn", []), "regions": regions})
     index = {"books": books[::-1]}
     (led / "global-index.json").write_text(json.dumps(index, separators=(",", ":")))
     return index

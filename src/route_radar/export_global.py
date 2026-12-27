@@ -10,7 +10,7 @@ import pandas as pd
 
 from . import global_model as g, observed
 from .config import ROOT
-from .sources import statcan_travel
+from .sources import wiki_routes, statcan_travel
 from .sources.names import NOT_OPEN, airports
 
 OUT = ROOT / "site" / "data" / "global"
@@ -85,6 +85,27 @@ def _score(apt, a, b, mp, me, obs, covered, shift):
     return X.dist_mi.to_numpy(), pax, np.where(rm, g.shift_p(ex, shift), ex)
 
 
+LAPSE_FROM, LAPSE_MIN = 2017, 10000
+
+
+def lapsed(o: pd.DataFrame) -> list:
+    """[a, b, last year, passengers, source] for pairs a source counted at LAPSE_MIN+ in LAPSE_FROM or
+    later but not (1,000+) in the data year. Eurostat and UK CAA keep their earlier years."""
+    from .sources import eurostat, uk_caa
+    now = set(zip(o.a, o.b))
+    out = []
+    for name, src, df in (("Eurostat", "ESTAT", eurostat.load()), ("UK CAA", "CAA", uk_caa.load())):
+        y = df[(df.year >= LAPSE_FROM) & (df.year < observed.YEAR)].groupby(["a", "b", "year"], as_index=False).pax.max()
+        y = y[y.pax >= LAPSE_MIN].sort_values("year").groupby(["a", "b"]).tail(1)
+        out += [[a, b, int(yr), int(px), src] for a, b, yr, px in y[["a", "b", "year", "pax"]].itertuples(index=False)
+                if (a, b) not in now]
+    seen, res = set(), []
+    for r in sorted(out, key=lambda r: (-r[2], -r[3])):
+        if (r[0], r[1]) not in seen:
+            seen.add((r[0], r[1])); res.append(r)
+    return sorted(res)
+
+
 def world_network(apt, mp, me, obs, covered: set, shift: float, bands: dict) -> dict:
     """The opening world map. Published: the busiest routes any source counts (2024). Estimated: the
     busiest likely routes where no source can see them (neither airport in a country whose source
@@ -101,17 +122,14 @@ def world_network(apt, mp, me, obs, covered: set, shift: float, bands: dict) -> 
     # evidence of scheduled flights in the data year: a route to a reporting country, or a
     # published airport passenger total (an airport opened since has neither)
     sched = apt[(apt["size"] >= 3) & ((apt.conn_n >= 1) | (apt.wd_pax.fillna(0) >= 1e6)) & ~apt.index.isin(NOT_OPEN)]
-    io = g.intl_only(obs)
-    blind = sched[~sched.iso_country.isin(covered) | sched.iso_country.isin(io)]
+    blind = sched[~sched.iso_country.isin(g.COMPLETE)]
     ids = blind.index.to_numpy()
     i, j = np.triu_indices(len(ids), 1)
     a, b = ids[i], ids[j]
     ca, cb = ctry.reindex(a).to_numpy(), ctry.reindex(b).to_numpy()
-    # a source sees the pair if either end is in a covered country (Australia, Taiwan, Norway: international only)
-    full = list(covered - io)
-    one_cov = np.isin(ca, full) | np.isin(cb, full)
-    au_tw_intl = (np.isin(ca, list(io)) | np.isin(cb, list(io))) & (ca != cb)
-    k = (~one_cov & ~au_tw_intl) | (~one_cov & g.merged_unseen(ca, cb, a, b))
+    # pairs no source would count if they flew (see global_model.sees); counted routes are drawn solid
+    flown = set(zip(obs.a, obs.b)) | set(zip(obs.b, obs.a))
+    k = ~g.sees(ca, cb, a, b, obs) & np.array([(x, y) not in flown for x, y in zip(a, b)])
     a, b = a[k], b[k]
     n_blind = int(k.sum())
     lo, hi = np.where(a < b, a, b), np.where(a < b, b, a)
@@ -135,7 +153,8 @@ def world_network(apt, mp, me, obs, covered: set, shift: float, bands: dict) -> 
             "n_published": len(pub), "n_estimated": len(est), "n_published_all": int(len(o)),
             "sources": sorted({short[x] for x in obs.source.unique()}),
             "n_blind_pairs": n_blind, "est_min_p": EST_MIN_P, "est_quota": EST_QUOTA,
-            "covered": sorted(covered), "intl_only": sorted(io), "city_merged": g.CITY_MERGED}
+            "covered": sorted(covered), "complete": sorted(g.COMPLETE), "estat_airports": sorted(g.estat_airports()),
+            "intl_only": sorted(g.intl_only(obs)), "city_merged": g.CITY_MERGED}
 
 
 SOUTH_ASIA = {"IN", "PK", "BD", "LK", "NP", "MV", "BT", "AF"}
@@ -203,15 +222,19 @@ def ideas(apt, mp, me, obs, covered: set, shift: float, wn: dict, through: set) 
     traffic = np.fmax(tot.reindex(apt.index).fillna(0).to_numpy(), apt.wd_pax.fillna(0).to_numpy())
     ok = (apt["size"] >= 3) & ~apt.index.isin(NOT_OPEN) & (traffic >= 1e6)
     # an airport in a country whose source lists every route is flying only if that source shows it
-    ok &= ~ctry.isin(full) | apt.index.isin(active)
+    ok &= ~ctry.isin(g.COMPLETE) | apt.index.isin(active)
     ids = np.array(sorted(apt.index[ok]))
     i, j = np.triu_indices(len(ids), 1)
     a, b = ids[i], ids[j]
     ca, cb = ctry.reindex(a).to_numpy(), ctry.reindex(b).to_numpy()
-    seen = np.isin(ca, list(full)) | np.isin(cb, list(full)) | ((np.isin(ca, list(io)) | np.isin(cb, list(io))) & (ca != cb))
+    seen = g.sees(ca, cb, a, b, obs)
     flown = set(zip(obs.a, obs.b)) | set(zip(obs.b, obs.a))
-    seen &= ~g.merged_unseen(ca, cb, a, b) | np.isin(ca, list(full)) | np.isin(cb, list(full))
     served = served_nearby(apt, obs)
+    # already scheduled (airport pages) or counted at 10,000+ since 2017: not a new route
+    from .sources import wiki_routes
+    sched = wiki_routes.load()
+    gone = {(r[0], r[1]) for r in lapsed(o1k)}
+    flown |= {k for k in sched} | {(b_, a_) for a_, b_ in sched} | gone | {(b_, a_) for a_, b_ in gone}
     keep = seen & np.array([(x, y) not in flown and (x, y) not in served for x, y in zip(a, b)]) & ~np.isin(a, ["GOX"]) & ~np.isin(b, ["GOX"])
     keep &= ~((np.isin(a, list(DOMESTIC_ONLY)) | np.isin(b, list(DOMESTIC_ONLY))) & (ca != cb))
     a, b = a[keep], b[keep]
@@ -296,7 +319,7 @@ def run() -> dict:
     remote_shift = float(h_ex.loc[h_ex.region == g.FAR_REGION, "shift"].iloc[0])
     mp, me = g.fit(df), g.fit_exists(P)
     model = {"features": g.FEATURES, "min_pax": g.MIN_PAX, "pax": _trees(mp, "exp"), "exists": _trees(me, "logit"),
-             "covered": sorted(covered), "intl_only": sorted(g.intl_only(obs)), "nat": g.nat_airports(), "city_merged": g.CITY_MERGED, "gdp_default": 15000, "remote_shift": remote_shift}
+             "covered": sorted(covered), "complete": sorted(g.COMPLETE), "estat_airports": sorted(g.estat_airports()), "intl_only": sorted(g.intl_only(obs)), "nat": g.nat_airports(), "city_merged": g.CITY_MERGED, "gdp_default": 15000, "remote_shift": remote_shift}
     (OUT / "model.json").write_text(json.dumps(model, separators=(",", ":")))
 
     cont = g.continents()
@@ -315,7 +338,13 @@ def run() -> dict:
         {"year": observed.YEAR, "cols": ["a", "b", "pax", "src"],
          "rows": [[a, b, int(p), short[s]] for a, b, p, s in zip(o.a, o.b, o.pax, o.source)],
          # passengers on flights that stop on the way (BITRE counts where they board and leave)
-         "through": [[a, b, int(p), short[s]] for a, b, p, s in obs.attrs.get("through", pd.DataFrame(columns=["a", "b", "pax", "source"]))[["a", "b", "pax", "source"]].itertuples(index=False)]},
+         "through": [[a, b, int(p), short[s]] for a, b, p, s in obs.attrs.get("through", pd.DataFrame(columns=["a", "b", "pax", "source"]))[["a", "b", "pax", "source"]].itertuples(index=False)],
+         # counted at 10,000+ in a recent year but with no figure in the data year: the route may have
+         # stopped, or the source left it out (Paris-Cape Town still flies seasonally)
+         "lapsed": lapsed(o),
+         # nonstops scheduled now per Wikipedia airport pages: [a, b, seasonal]; no passenger figure
+         "scheduled": [[a, b, int(v)] for (a, b), v in sorted(wiki_routes.load().items())],
+         "scheduled_read": wiki_routes.read_date()},
         separators=(",", ":")))
 
     vis, nts = statcan_travel.load()

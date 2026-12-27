@@ -21,7 +21,7 @@ import duckdb
 import pandas as pd
 import requests
 
-from .config import DB1B_QUARTERS, PROCESSED, RAW, T100_YEARS
+from .config import DB1B_QUARTERS, PROCESSED, RAW, ROOT, T100_YEARS
 
 UA = {"User-Agent": "route-radar/0.1 (open research project)"}
 TRANSTATS = "https://www.transtats.bts.gov/DL_SelectFields.aspx?gnoyr_VQ={code}&QO_fu146_anzr=Nv4%20Pn44vr45"
@@ -440,8 +440,10 @@ def refresh_latest() -> None:
         for f in RAW.glob(pat):
             _log(f"refresh: dropping {f.relative_to(RAW)}")
             f.unlink()
-    # monthly StatCan visitor counts move every month
-    for f in (RAW / "statcan" / "frontier_air_12m.parquet", RAW / "statcan" / "24100081.csv"):
+    # monthly StatCan visitor counts move every month; Eurostat adds and revises months; airport
+    # timetables (Wikipedia destination tables) change every season
+    for f in (RAW / "statcan" / "frontier_air_12m.parquet", RAW / "statcan" / "24100081.csv",
+              *RAW.glob("eurostat/avia_par_*.tsv.gz"), RAW / "wiki" / "routes.json", RAW / "wiki" / "pages.json.gz"):
         if f.exists():
             f.unlink()
     for f in [PROCESSED / "cpi_airfare.parquet", *PROCESSED.glob(f"t100_{y}.parquet"), *PROCESSED.glob(f"intl_{y}.parquet"),
@@ -479,3 +481,9 @@ def global_sources(force: bool = False) -> None:
                      ("dgca", dgca.fetch), ("taiwan_caa", taiwan_caa.fetch)):
         _log(f"global: {name}")
         fn(force)
+    from .sources import wiki_routes
+    import json as _json
+    ga = ROOT / "site" / "data" / "global" / "airports.json"
+    if ga.exists():
+        _log("global: wiki_routes")
+        wiki_routes.fetch([r[0] for r in _json.loads(ga.read_text())["rows"]], force)
