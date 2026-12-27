@@ -18,8 +18,12 @@ export async function loadGlobal() {
   }
   const pairs = new Map(obs.rows.map(([a, b, pax, src]) => [`${a}-${b}`, { pax, src }]));
   const through = new Map((obs.through || []).map(([a, b, pax]) => [`${a}-${b}`, pax]));
+  const throughSrc = new Map((obs.through || []).map(([a, b, , src]) => [`${a}-${b}`, src || "BITRE"]));
   const sources = [...new Set(obs.rows.map((r) => r[3]))];
-  G = { apt, model, pairs, through, sources, obsYear: obs.year, acc, ca };
+  // airports with any counted route in the year: in a country whose source lists every route,
+  // an airport missing here had no regular flights (not open yet, or closed)
+  const active = new Set(obs.rows.flatMap((r) => [r[0], r[1]]));
+  G = { apt, model, pairs, through, throughSrc, sources, active, obsYear: obs.year, acc, ca };
   return G;
 }
 

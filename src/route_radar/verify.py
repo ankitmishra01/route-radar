@@ -548,6 +548,62 @@ def run() -> int:
         rec("8", "Global observed pairs: one source per pair", "PASS" if len(keys) == len(set(keys)) and all(a < b for a, b in keys) else "CHECK",
             f"{len(keys):,} pairs with 1,000+ passengers in {o['year']}; US DOT for US pairs, UK CAA for UK pairs, ANAC for Brazil, "
             f"BITRE for Australia, DGCA for India, CAA for Taiwan, else Eurostat (larger of two reports); {len(o.get('through', []))} through-flight pairs listed apart")
+        # (8) airport codes: nothing counted at an airport that was closed or not yet open in the year
+        from .observed import STALE_IATA
+        from .sources.names import NOT_OPEN
+        ends = {}
+        for a, b, p, _ in o["rows"]:
+            ends[a] = ends.get(a, 0) + p
+            ends[b] = ends.get(b, 0) + p
+        bad = sorted(c for c in ends if c in NOT_OPEN or c in STALE_IATA)
+        rec("8", "Observed traffic sits at airports open in the year", "PASS" if not bad else "CHECK",
+            f"no passengers at {', '.join(sorted(NOT_OPEN | set(STALE_IATA)))} (opened later, or closed: their traffic moved to "
+            f"{', '.join(f'{k}->{v}' for k, v in STALE_IATA.items())})" if not bad else f"traffic at {bad}")
+        # (8) no counted "route" longer than any nonstop flown in the year: those passengers flew with a stop
+        from .sources.bitre import LONGEST_NONSTOP_MI
+        ga0 = json.loads((gdir / "airports.json").read_text())
+        g0 = {c: i for i, c in enumerate(ga0["cols"])}
+        L = {r[g0["iata"]]: (r[g0["lat"]], r[g0["lon"]]) for r in ga0["rows"]}
+        def _mi(a, b):
+            import math
+            (p1, l1), (p2, l2) = L[a], L[b]
+            p1, p2, dl = math.radians(p1), math.radians(p2), math.radians(l2 - l1)
+            return 3958.8 * 2 * math.asin(math.sqrt(math.sin((p2 - p1) / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2))
+        longest = max(((_mi(a, b), a, b) for a, b, *_ in o["rows"] if a in L and b in L), default=(0, "", ""))
+        rec("8", "No counted nonstop longer than any flown in the year", "PASS" if longest[0] <= LONGEST_NONSTOP_MI else "CHECK",
+            f"longest counted pair {longest[1]}-{longest[2]} {longest[0]:,.0f} mi (limit {LONGEST_NONSTOP_MI:,} mi, Singapore-New York); "
+            f"{len(o.get('through', []))} longer pairs kept as one-stop demand, e.g. London-Sydney")
+        # (8, 14) the opening world map: published rows are the busiest observed routes, estimates only where no source sees
+        wn = json.loads((gdir / "network.json").read_text())
+        ga = json.loads((gdir / "airports.json").read_text())
+        gi = {c: i for i, c in enumerate(ga["cols"])}
+        A = {r[gi["iata"]]: r for r in ga["rows"]}
+        pub = [r for r in wn["rows"] if r[3] == "pub"]
+        est = [r for r in wn["rows"] if r[3] == "est"]
+        top = sorted([r for r in o["rows"] if r[2] >= 10_000 and r[0] in A and r[1] in A], key=lambda r: (-r[2], r[0], r[1]))
+        same = [(r[0], r[1]) for r in pub] == [(r[0], r[1]) for r in top[:len(pub)]] and all(abs(x[2] - y[2]) <= 1 for x, y in zip(pub, top))
+        full = set(wn["covered"]) - {"AU", "TW"}
+        def blind(r):
+            ca, cb = A[r[0]][gi["cc"]], A[r[1]][gi["cc"]]
+            if ca in full or cb in full:
+                return False
+            return not ((ca in {"AU", "TW"} or cb in {"AU", "TW"}) and ca != cb)
+        evid = lambda c: A[c][gi["conn"]] >= 1 or (A[c][gi["wd"]] or 0) >= 1e6
+        ok_est = all(blind(r) and r[4] >= wn["est_min_p"] and evid(r[0]) and evid(r[1]) and r[0] not in NOT_OPEN and r[1] not in NOT_OPEN for r in est)
+        ok = same and ok_est and wn["n_published"] == len(pub) and wn["n_estimated"] == len(est) and all(r[0] in A and r[1] in A for r in wn["rows"])
+        rec("8", "World map: published = busiest counted routes; estimates only where no source sees", "PASS" if ok else "CHECK",
+            f"{len(pub):,} busiest of {len(top):,} counted routes (order and passengers equal); {len(est)} estimated routes, each with neither "
+            f"country's source able to see it, odds ≥ {wn['est_min_p']}, both airports with 2024 flights" if ok
+            else f"published equal: {same}; estimates valid: {ok_est}")
+        # (17) search: every airport found by its code, common city names give the main airport
+        try:
+            r = subprocess.run(["node", str(ROOT / "scripts" / "check_search.mjs")], capture_output=True, text=True)
+            res = json.loads(r.stdout.strip().splitlines()[-1])
+            rec("17", "Airport search finds every airport", "PASS" if r.returncode == 0 else "CHECK",
+                f"{res['airports']:,} airports each found by code; {res['cases']} city queries (London, Hyderabad, Bombay, Nairobi, "
+                f"Sao Paulo, Birmingham...) give the main airport first" if r.returncode == 0 else f"{res}")
+        except FileNotFoundError:
+            rec("17", "Airport search finds every airport", "INFO", "node not installed here; run scripts/check_search.mjs")
 
     rec("-", "Not verifiable from the data", "INFO",
         "aircraft ranges (published approximate figures), reason wording, method narrative")

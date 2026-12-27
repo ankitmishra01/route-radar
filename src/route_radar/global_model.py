@@ -14,6 +14,7 @@ from sklearn.ensemble import HistGradientBoostingRegressor
 
 from . import features_global as fg, observed
 from .config import RAW
+from .sources.airport_codes import IATA_FIX
 from .sources.names import airports
 
 FEATURES = ["lreach_lo", "lreach_hi", "lpop_lo", "lpop_hi", "lgdp_lo", "lgdp_hi", "lwd_lo", "lwd_hi", "large_n",
@@ -34,6 +35,7 @@ def airport_table() -> pd.DataFrame:
     raw = pd.read_csv(RAW / "ourairports" / "airports.csv", keep_default_na=False,
                       usecols=["iata_code", "latitude_deg", "longitude_deg"]).rename(
         columns={"iata_code": "iata", "latitude_deg": "lat", "longitude_deg": "lon"})
+    raw["iata"] = raw.iata.replace(IATA_FIX)
     a = a.merge(raw.drop_duplicates("iata"), on="iata")
     a = a[a.type.isin(["large_airport", "medium_airport"])].drop_duplicates("iata")
     apt = fg.airport_features(a[["iata", "name", "municipality", "lat", "lon", "iso_country", "type"]]).set_index("iata")

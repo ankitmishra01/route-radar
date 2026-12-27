@@ -94,6 +94,7 @@ body { padding-left: var(--rail); }
 .map .netarc { fill: none; stroke: var(--net); stroke-opacity: .32; stroke-linecap: round; }
 .map .nethub { fill: var(--ink); fill-opacity: .75; stroke: var(--paper); stroke-width: 1; }
 .map .nethub-label { font: 600 11px var(--font-cond); fill: var(--ink-2); paint-order: stroke; stroke: var(--land); stroke-width: 3px; }
+.map .netarc.est { stroke: #6f7f93; stroke-opacity: .4; }
 .map .netlayer { transition: opacity .6s ease; }
 .map .netlayer.muted { opacity: .35; }
 .map .netlayer.muted .nethub-label { display: none; }
@@ -102,6 +103,36 @@ body { padding-left: var(--rail); }
 .map .hit { fill: none; stroke: transparent; stroke-width: 10; pointer-events: stroke; cursor: pointer; }
 .map .dim { opacity: .25; }
 .map .focus { stroke-width: 3.5 !important; opacity: 1 !important; }
+
+/* airport picker: a listbox under each input */
+.combo { position: relative; min-width: 0; }
+.combo input { width: 100%; }
+.combo-list {
+  position: absolute; z-index: 30; left: 0; right: 0; top: calc(100% + 4px); margin: 0; padding: 4px 0; list-style: none;
+  background: var(--paper); border: 1px solid var(--land-line); border-radius: var(--radius-s);
+  box-shadow: 0 6px 18px rgba(19, 41, 75, .14); max-height: 320px; overflow-y: auto;
+}
+.combo-list li { display: grid; grid-template-columns: 3.2em minmax(0, 1fr); column-gap: 8px; padding: 6px 10px; cursor: pointer; }
+.combo-list li b { font: 700 15px var(--font-cond); grid-row: span 2; align-self: center; }
+.combo-place { font-size: 15px; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.combo-name { font-size: 13px; color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.combo-list li[aria-selected="true"], .combo-list li:hover { background: var(--water); }
+.combo-list li.combo-empty { display: block; cursor: default; color: var(--ink-2); font-size: 14px; }
+.combo-list li.combo-empty:hover { background: none; }
+
+/* map key: what the two line styles mean */
+.map-legend {
+  position: absolute; right: clamp(12px, 3vw, 40px); bottom: clamp(12px, 3vw, 28px); max-width: 300px;
+  background: rgba(255, 255, 255, .92); border: 1px solid var(--rule); border-radius: var(--radius-m);
+  padding: 10px 12px; font-size: 13px; color: var(--ink-2);
+}
+.map-legend p { margin: 0; display: flex; gap: 8px; align-items: flex-start; line-height: 1.35; }
+.map-legend p + p { margin-top: 6px; }
+.map-legend svg { flex: none; margin-top: 5px; }
+.map-legend .lg-title { font: 600 15px var(--font-cond); color: var(--ink); }
+.map-legend .lg-pub { stroke: var(--net); stroke-width: 2; }
+.map-legend .lg-est { stroke: #6f7f93; stroke-width: 2; stroke-dasharray: 3 3; }
+.chart-frame:has(.verdict:not([hidden])) .map-legend { display: none; }
 
 /* checker hero */
 .checker .chart-frame { position: relative; min-height: 640px; height: 88vh; max-height: 880px; overflow: hidden; border-bottom: 1px solid var(--rule); }
@@ -118,6 +149,19 @@ body { padding-left: var(--rail); }
   border-radius: var(--radius-s); background: var(--land); min-width: 0;
 }
 #route-form button { grid-column: 1 / -1; }
+/* wide screens: the search runs across the top, so the world map below gets the full width */
+@media (min-width: 1380px) {
+  /* leaves room for the 500px result panel on the right */
+  .plotter { width: min(720px, calc(100% - 500px - 3 * clamp(12px, 3vw, 40px))); display: grid; grid-template-columns: minmax(0, 1fr); }
+  .plotter h1 { font-size: 40px; margin: 0; }
+  .plotter .lede { margin: 6px 0 0; }
+  #route-form { grid-template-columns: auto minmax(0, 1fr) auto minmax(0, 1fr) auto; margin-top: 12px; }
+  #route-form button { grid-column: auto; }
+  .plotter .try { margin-top: 10px; }
+  .plotter .ghost { width: auto; justify-self: start; }
+  /* the world sits below the search here, so the key goes over the South Pacific, clear of Australia */
+  .map-legend { right: auto; left: clamp(12px, 3vw, 40px); }
+}
 button {
   font: 600 16px var(--font-cond); color: #fff; background: var(--ink); border: 0; border-radius: var(--radius-s);
   padding: 10px 14px; cursor: pointer;
@@ -264,10 +308,12 @@ button.ghost:hover { background: var(--water); }
   .airline-body, .route-detail, .bt-charts { grid-template-columns: 1fr; }
   .summary { grid-template-columns: repeat(2, 1fr); }
   .checker .chart-frame { height: auto; min-height: 0; max-height: none; display: flex; flex-direction: column; }
-  .checker .map { position: relative; height: 340px; order: 2; }
+  .checker .map { position: relative; height: min(340px, 62vw); order: 2; }
   .plotter, .verdict { position: relative; inset: auto; width: auto; margin: 12px; }
   .plotter { order: 1; }
   .verdict { order: 3; }
+  .map-legend { position: relative; inset: auto; order: 3; margin: 8px 12px 0; max-width: none; }
+  .verdict { order: 4; }
 }
 
 .verdict .callout, .callout {

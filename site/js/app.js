@@ -1,6 +1,8 @@
 // Route Radar: bootstrap, Route Checker wiring, backtest + method sections.
 import { MapView } from "./geo.js";
-import { bindWhatIf, checkRoute, exploreFrom, exploreHtml, exploreTip, fillDatalist, resolveAirport } from "./checker.js";
+import { bindWhatIf, checkRoute, exploreFrom, exploreGlobal, exploreGlobalHtml, exploreGlobalTip, exploreHtml, exploreTip, resolveAirport } from "./checker.js";
+import { bindCombo } from "./combo.js";
+import { buildIndex } from "./search.js";
 import { initAirlines } from "./airlines.js";
 import { initNational } from "./national.js";
 import { initCanada } from "./canada.js";
@@ -22,6 +24,11 @@ async function loadData() {
   // country names for every ISO code (the BTS names cover only countries with US flights)
   const dn = new Intl.DisplayNames(["en"], { type: "region" });
   D.countryName = new Proxy({}, { get: (_, code) => { try { return dn.of(String(code)); } catch { return String(code); } } });
+  // search works at once; the global table (airport sizes) then ranks each city's main airport first
+  D.searchIndex = buildIndex(airports, null, (c) => D.countryName[c]);
+  D.searchReady = getJSON("data/global/airports.json")
+    .then((g) => { D.searchIndex = buildIndex(airports, g, (c) => D.countryName[c]); })
+    .catch(() => {});
   D.ready = Promise.all([d3.json("data/pairs.json"), d3.json("data/intl.json"), d3.json("data/transborder.json"),
     d3.json("data/canada_airports.json")])
     .then(([pairs, intl, tb, caApts]) => {
@@ -41,11 +48,11 @@ async function loadData() {
 
 async function initChecker(D) {
   const map = await new MapView(document.getElementById("checker-map"), { kind: "world" }).init();
-  D.ready.then(() => fillDatalist(D));
   const panel = document.getElementById("verdict");
   const from = document.getElementById("from"), to = document.getElementById("to");
   const exploreBtn = document.getElementById("explore-btn");
   let busy = 0;
+  for (const inp of [from, to]) bindCombo(inp, () => D.searchIndex);
 
   async function reveal(html) {
     panel.hidden = false;
@@ -73,7 +80,7 @@ async function initChecker(D) {
 
   document.getElementById("route-form").addEventListener("submit", async (e) => {
     e.preventDefault();
-    await D.ready;
+    await Promise.all([D.ready, D.searchReady]);
     const A = resolveAirport(D, from.value), B = resolveAirport(D, to.value);
     if (!A || !B) {
       reveal(`<div class="route-name">Airport not found</div><p>Type a three-letter code such as JFK, or a city name such as Nashville.${!A ? ` “${esc(from.value)}” did not match.` : ""}${!B ? ` “${esc(to.value)}” did not match.` : ""}</p>`);
@@ -99,32 +106,34 @@ async function initChecker(D) {
     map.gLabels.selectAll("*").remove();
     map.clearRenderers();
     map.dimNetwork(true);
-    const recs = await exploreFrom(D, apt);
+    // US airports: the airline model's launch picks; everywhere else: the global model
+    const us = D.served.has(apt.i);
+    const recs = us ? await exploreFrom(D, apt) : await exploreGlobal(D, apt);
     if (my !== busy) return;
-    map.fan(apt, recs, "rec-launch", exploreTip(D, apt));
-    reveal(exploreHtml(D, apt, recs));
+    map.fan(apt, recs, "rec-launch", us ? exploreTip(D, apt) : exploreGlobalTip(D, apt));
+    reveal(us ? exploreHtml(D, apt, recs) : exploreGlobalHtml(D, apt, recs));
   });
 
-  // Opening view: today's US network, then (unless a route was linked) a worked example.
-  const [net, nat] = await Promise.all([getJSON("data/network.json"), getJSON("data/national.json")]);
-  await map.fitUS(0);
-  const shown = map.network(net.rows, D.apt);
-  const m = location.hash.match(/^#check=([A-Z]{3})-([A-Z]{3})$/);
+  // Opening view: the busiest routes in the world (published counts solid, estimates dashed)
+  const net = await getJSON("data/global/network.json");
+  await map.fitWorld(0);
+  legend(net);
+  map.network(net.rows, D.apt);
+  const m = location.hash.match(/^#check=([A-Z0-9]{3})-([A-Z0-9]{3})$/);
   if (m && D.apt.has(m[1]) && D.apt.has(m[2])) {
     from.value = m[1]; to.value = m[2];
     document.getElementById("route-form").requestSubmit();
-    return;
   }
-  await D.ready;
-  // the model's most likely launch among those with a strong chance of making money
-  const L = nat.launch.map((r) => Object.fromEntries(nat.launch_cols.map((c, i) => [c, r[i]])));
-  // a route nobody flies today, so the example shows a full launch verdict
-  const open = L.filter((r) => !D.pairs.served[`${r.a}-${r.b}`] && !D.pairs.served[`${r.b}-${r.a}`]);
-  const pick = (open.length ? open : L).sort((x, y) => y.p_profit * y.prob - x.p_profit * x.prob)[0];
-  if (!pick) return;
-  await shown;
-  await new Promise((r) => setTimeout(r, 500));
-  if (busy === 0) run(D.apt.get(pick.a), D.apt.get(pick.b), { example: true });
+}
+
+/** Map key: what the two line styles mean, with counts read from the data. */
+function legend(net) {
+  const el = document.getElementById("map-legend");
+  if (!el) return;
+  el.innerHTML = `<p class="lg-title">Busiest routes, ${esc(String(net.year))}</p>
+    <p><svg width="28" height="8" aria-hidden="true"><line x1="1" y1="4" x2="27" y2="4" class="lg-pub"/></svg>${fmtInt(net.n_published)} with published passenger counts (US, UK, Europe, India, Brazil, Australia, Taiwan)</p>
+    <p><svg width="28" height="8" aria-hidden="true"><line x1="1" y1="4" x2="27" y2="4" class="lg-est"/></svg>${fmtInt(net.n_estimated)} estimated, where no country publishes route data</p>`;
+  el.hidden = false;
 }
 
 /** Track record: dated picks frozen when published, scored as new DOT data arrives. */
@@ -178,13 +187,13 @@ function initRail() {
 
 /** Three reasons to trust the numbers, all read from the published data, none typed. */
 async function initProof(D) {
-  const [net, chk] = await Promise.all([getJSON("data/network.json"), d3.json("data/checks.json").catch(() => null)]);
+  const [wn, chk] = await Promise.all([getJSON("data/global/network.json"), d3.json("data/checks.json").catch(() => null)]);
   const L = D.meta.backtest.launch, C = D.meta.backtest.cut;
   const items = [
+    [fmtInt(D.airports.length), `airports anywhere in the world can be checked against each other; ${fmtInt(wn.n_published_all)} routes have published ${wn.year} passenger counts from ${wn.sources.length} national sources${chk ? `, with ${fmtInt(chk.n)} automated data checks on every build` : ""}`, "#method"],
     [`${fmtPct(L.p_at_20_model, 0)} vs ${fmtPct(L.p_at_20_baseline, 0)}`,
-      `of each airline's top 20 launch picks really launched two years later, against a simple baseline (cuts: ${fmtPct(C.p_at_20_model, 0)} vs ${fmtPct(C.p_at_20_baseline, 0)})`, "#backtest"],
-    ["To the dollar", "route revenue and costs add up to what each airline reported to the US government", "#method"],
-    [fmtInt(net.n_routes), `airport pairs flown by ${fmtInt(Object.keys(D.meta.brand_profile).length)} airlines, priced route by route${chk ? `, with ${fmtInt(chk.n)} automated data checks on every build` : ""}`, "#method"],
+      `of each US airline's top 20 launch picks really launched two years later, against a simple baseline (cuts: ${fmtPct(C.p_at_20_model, 0)} vs ${fmtPct(C.p_at_20_baseline, 0)})`, "#backtest"],
+    ["To the dollar", "US airlines' route revenue and costs add up to what each airline reported to the US government", "#method"],
   ];
   document.getElementById("proof-list").innerHTML = items.map(([big, txt, href]) =>
     `<li><a href="${href}"><b>${esc(big)}</b><span>${esc(txt)}</span></a></li>`).join("");

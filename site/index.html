@@ -10,14 +10,14 @@
 <link rel="canonical" href="https://ankitmishra01.github.io/route-radar/">
 <meta property="og:type" content="website">
 <meta property="og:title" content="Route Radar: which airline routes should exist, anywhere">
-<meta property="og:description" content="Check any US route: demand, fares, cost, margin and a verdict. Backtested on what airlines actually launched and cut, from public DOT data.">
+<meta property="og:description" content="Check any pair of airports in the world: travellers, the aircraft that can fly it, fares, costs and a verdict. Built on published route statistics from the US, UK, Europe, India, Brazil, Australia and Taiwan.">
 <meta property="og:url" content="https://ankitmishra01.github.io/route-radar/">
 <meta property="og:image" content="https://ankitmishra01.github.io/route-radar/og.png">
 <meta property="og:image:width" content="1280">
 <meta property="og:image:height" content="640">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="Route Radar: where US airlines should fly next">
-<meta name="twitter:description" content="Backtested route planner for US airlines from public DOT data.">
+<meta name="twitter:title" content="Route Radar: which airline routes should exist, anywhere">
+<meta name="twitter:description" content="Check any pair of airports in the world: travellers, aircraft, fares, costs and a verdict.">
 <meta name="twitter:image" content="https://ankitmishra01.github.io/route-radar/og.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -31,8 +31,8 @@
   <p class="rail-tag">Which airline routes should exist, anywhere in the world, and would they pay?</p>
   <nav aria-label="Sections">
     <a href="#checker">Check a route</a>
-    <a href="#airlines">Airlines</a>
-    <a href="#national">All airlines</a>
+    <a href="#airlines">US airlines</a>
+    <a href="#national">All US airlines</a>
     <a href="#canada">Canada–US</a>
     <a href="#ultra">Ultra-long-haul</a>
     <a href="#backtest">Does it work?</a>
@@ -50,21 +50,21 @@
       <p class="lede">Pick any two airports in the world. Route Radar shows the travellers, the aircraft that can fly it, and what it would cost, then gives a verdict.</p>
       <form id="route-form" autocomplete="off">
         <label for="from">From</label>
-        <input id="from" list="airport-list" placeholder="SYD or Sydney" required>
+        <input id="from" placeholder="City or code" required>
         <label for="to">To</label>
-        <input id="to" list="airport-list" placeholder="LHR or London" required>
+        <input id="to" placeholder="City or code" required>
         <button type="submit">Check route</button>
       </form>
-      <datalist id="airport-list"></datalist>
       <p class="try">Try
-        <button class="chip" data-pair="SYD-LHR">SYD–LHR</button>
-        <button class="chip" data-pair="CPT-TPE">CPT–TPE</button>
-        <button class="chip" data-pair="NRT-SCL">NRT–SCL</button>
-        <button class="chip" data-pair="BNA-SAN">BNA–SAN</button>
+        <button class="chip" data-pair="BOM-NBO">Mumbai–Nairobi</button>
+        <button class="chip" data-pair="DEL-LOS">Delhi–Lagos</button>
+        <button class="chip" data-pair="SYD-LHR">Sydney–London</button>
+        <button class="chip" data-pair="GRU-JNB">São Paulo–Johannesburg</button>
       </p>
       <button id="explore-btn" class="ghost" hidden>Show the best new routes from <span id="explore-apt"></span></button>
     </div>
     <aside id="verdict" class="verdict" aria-live="polite" hidden></aside>
+    <div id="map-legend" class="map-legend" hidden></div>
   </div>
 </section>
 
@@ -74,7 +74,7 @@
 
 <section id="airlines" class="airlines" aria-labelledby="airlines-title">
   <div class="section-head">
-    <h2 id="airlines-title">What each airline should launch, cut and re-time</h2>
+    <h2 id="airlines-title">What each US airline should launch, cut and re-time</h2>
     <p id="airlines-sub" class="sub"></p>
   </div>
   <div id="airline-picker" class="picker" role="tablist" aria-label="Airline"></div>
@@ -103,7 +103,7 @@
 
 <section id="national" class="national" aria-labelledby="nat-title">
   <div class="section-head">
-    <h2 id="nat-title">Across all airlines</h2>
+    <h2 id="nat-title">Across all US airlines</h2>
     <p id="nat-sub" class="sub"></p>
   </div>
   <div class="nat-controls">

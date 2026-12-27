@@ -11,7 +11,7 @@ import pandas as pd
 from . import global_model as g, observed
 from .config import ROOT
 from .sources import statcan_travel
-from .sources.names import airports
+from .sources.names import NOT_OPEN, airports
 
 OUT = ROOT / "site" / "data" / "global"
 
@@ -70,6 +70,65 @@ def ultra_long(apt, mp, me, obs, bands, shift: float = 0.0, covered: set | None 
     rows = sorted(flown + rest, key=lambda r: -r[4])
     return {"cols": ["a", "b", "dist", "pax", "exists", "lo", "hi", "observed"], "rows": rows,
             "pairs": len(rows), "need_daily": int(need), "min_mi": ULH_MIN, "max_mi": ULH_MAX, "seats": SUNRISE_SEATS}
+
+
+N_PUB = 1800
+EST_QUOTA = {"AS": 330, "AF": 110, "NA": 110, "SA": 60, "OC": 50, "EU": 40}  # estimated routes per region
+EST_MIN_P, EST_MIN_MI = 0.5, 100
+
+
+def _score(apt, a, b, mp, me, obs, covered, shift):
+    X = g.pair_features(apt.loc[a].reset_index(), apt.loc[b].reset_index(), g.regular_set(obs))
+    pax = g.predict(mp, X)
+    ex = me.predict_proba(X[g.FEATURES].to_numpy(float))[:, 1]
+    rm = g.remote_mask(apt.iso_country.reindex(a).reset_index(drop=True), apt.iso_country.reindex(b).reset_index(drop=True), covered)
+    return X.dist_mi.to_numpy(), pax, np.where(rm, g.shift_p(ex, shift), ex)
+
+
+def world_network(apt, mp, me, obs, covered: set, shift: float) -> dict:
+    """The opening world map. Published: the busiest routes any source counts (2024). Estimated: the
+    busiest likely routes where no source can see them (neither airport in a country whose source
+    lists every route touching it, plus Australian and Taiwanese domestic pairs, which their
+    international-only sources leave out), drawn dashed on the page."""
+    o = obs[obs.pax >= g.MIN_PAX].sort_values(["pax", "a", "b"], ascending=[False, True, True])
+    o = o[o.a.isin(apt.index) & o.b.isin(apt.index)]
+    short = {"US DOT T-100 Domestic": "T100", "US DOT T-100 International": "T100I", "UK CAA": "CAA", "Eurostat": "ESTAT",
+             "Brazil ANAC": "ANAC", "Australia BITRE": "BITRE", "India DGCA": "DGCA", "Taiwan CAA": "TWCAA"}
+    pub = [[a, b, int(p), "pub", short[s]] for a, b, p, s in o.head(N_PUB)[["a", "b", "pax", "source"]].itertuples(index=False)]
+
+    # candidates: scheduled airports where the sources are blind, largest first
+    ctry = apt.iso_country
+    # evidence of scheduled flights in the data year: a route to a reporting country, or a
+    # published airport passenger total (an airport opened since has neither)
+    sched = apt[(apt["size"] >= 3) & ((apt.conn_n >= 1) | (apt.wd_pax.fillna(0) >= 1e6)) & ~apt.index.isin(NOT_OPEN)]
+    blind = sched[~sched.iso_country.isin(covered) | sched.iso_country.isin({"AU", "TW"})]
+    ids = blind.index.to_numpy()
+    i, j = np.triu_indices(len(ids), 1)
+    a, b = ids[i], ids[j]
+    ca, cb = ctry.reindex(a).to_numpy(), ctry.reindex(b).to_numpy()
+    # a source sees the pair if either end is in a covered country (Australia and Taiwan: international only)
+    full = list(covered - {"AU", "TW"})
+    one_cov = np.isin(ca, full) | np.isin(cb, full)
+    au_tw_intl = (np.isin(ca, ["AU", "TW"]) | np.isin(cb, ["AU", "TW"])) & (ca != cb)
+    k = ~one_cov & ~au_tw_intl
+    a, b = a[k], b[k]
+    n_blind = int(k.sum())
+    lo, hi = np.where(a < b, a, b), np.where(a < b, b, a)
+    dist, pax, ex = _score(apt, lo, hi, mp, me, obs, covered, shift)
+    keep = (ex >= EST_MIN_P) & (dist >= EST_MIN_MI)
+    E = pd.DataFrame({"a": lo[keep], "b": hi[keep], "pax": pax[keep], "p": ex[keep]})
+    E["score"] = E.pax * E.p
+    # busiest per region, so the blind regions all show (China alone would fill the list)
+    cont = g.continents()
+    E["cont"] = ctry.reindex(E.a).map(cont).to_numpy()
+    E = E.sort_values(["score", "a", "b"], ascending=[False, True, True])
+    E = pd.concat([E[E.cont == c].head(n) for c, n in EST_QUOTA.items()]).sort_values(["score", "a", "b"], ascending=[False, True, True])
+    est = [[a, b, int(round(p, -2)), "est", round(float(e), 3)] for a, b, p, e in E[["a", "b", "pax", "p"]].itertuples(index=False)]
+    return {"year": observed.YEAR, "cols": ["a", "b", "pax", "kind", "src_or_p"], "rows": pub + est,
+            "n_published": len(pub), "n_estimated": len(est), "n_published_all": int(len(o)),
+            "sources": sorted({short[x] for x in obs.source.unique()}),
+            "n_blind_pairs": n_blind, "est_min_p": EST_MIN_P, "est_quota": EST_QUOTA,
+            "covered": sorted(covered)}
 
 
 def econ_meta(meta: dict) -> dict:
@@ -135,7 +194,7 @@ def run() -> dict:
         {"year": observed.YEAR, "cols": ["a", "b", "pax", "src"],
          "rows": [[a, b, int(p), short[s]] for a, b, p, s in zip(o.a, o.b, o.pax, o.source)],
          # passengers on flights that stop on the way (BITRE counts where they board and leave)
-         "through": [[a, b, int(p)] for a, b, p in obs.attrs.get("through", pd.DataFrame(columns=["a", "b", "pax"])).itertuples(index=False)]},
+         "through": [[a, b, int(p), short[s]] for a, b, p, s in obs.attrs.get("through", pd.DataFrame(columns=["a", "b", "pax", "source"]))[["a", "b", "pax", "source"]].itertuples(index=False)]},
         separators=(",", ":")))
 
     vis, nts = statcan_travel.load()
@@ -152,6 +211,8 @@ def run() -> dict:
 
     ulh = ultra_long(apt, mp, me, obs, bands, remote_shift, covered)
     (OUT / "ulh.json").write_text(json.dumps(ulh, separators=(",", ":"), allow_nan=False))
+    wn = world_network(apt, mp, me, obs, covered, remote_shift)
+    (OUT / "network.json").write_text(json.dumps(wn, separators=(",", ":"), allow_nan=False))
 
     # reference predictions from sklearn itself, so the browser's tree evaluator can be checked
     rng = np.random.default_rng(7)

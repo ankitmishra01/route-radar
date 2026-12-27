@@ -64,42 +64,64 @@ export class MapView {
     for (const f of this.redrawers) f();
   }
 
+  /** The inhabited world (no Antarctica), centred on Europe and Africa, kept clear of the search panel. */
+  fitWorld(duration = 0) {
+    // points along the edges of the inhabited band; the fixed rotation keeps the dateline at the edge
+    const pts = d3.range(-168, 191, 6).flatMap((lon) => [[lon, -47], [lon, 72], [lon, 0]]);
+    const box = { type: "MultiPoint", coordinates: pts, rotate: [-11, 0] };
+    return this.fitTo(box, duration, this.openPad());
+  }
+
   /** Contiguous US with Alaska's and Hawaii's main gateways in reach, kept clear of the side panel. */
   fitUS(duration = 0) {
     return this.fitTo({ type: "MultiPoint", coordinates: [[-124.5, 48.5], [-67, 45], [-80, 25], [-117, 32.5]] },
       duration, this.openPad());
   }
 
-  /** Before any result: only the search panel on the left takes space. */
+  /** Before any result: keep the map clear of the search panel, beside it or below it,
+   * whichever leaves the bigger world (it is about twice as wide as it is tall). */
   openPad() {
-    const [w] = this.size();
+    const [w, h] = this.size();
     if (w < 900) return { l: 20, r: 20, t: 30, b: 30 };
+    const svg = this.svg.node().getBoundingClientRect();
     const panel = document.querySelector(".plotter")?.getBoundingClientRect();
-    return { l: panel ? panel.right - this.svg.node().getBoundingClientRect().left + 30 : 500, r: 40, t: 50, b: 60 };
+    if (!panel) return { l: 500, r: 40, t: 50, b: 60 };
+    const right = panel.right - svg.left + 24, below = panel.bottom - svg.top + 16;
+    const side = Math.min((w - right - 24) / 2, h - 60), under = Math.min((w - 48) / 2, h - below - 24);
+    return under >= side ? { l: 24, r: 24, t: below, b: 24 } : { l: right, r: 24, t: 30, b: 30 };
   }
 
   /**
    * Today's network as faint great circles (thicker = more passengers) and airports sized by
    * traffic. Drawn under everything else; it stays, dimmed, while a route is checked.
-   * rows: [[a, b, pax], ...]; apt: Map code -> {lon, lat}.
+   * rows: [[a, b, pax, kind], ...] (kind "est" = estimated, drawn dashed); apt: Map code -> {lon, lat}.
    */
   network(rows, apt) {
-    const links = rows.map(([a, b, pax]) => ({ A: apt.get(a), B: apt.get(b), pax })).filter((l) => l.A && l.B);
+    const links = rows.map(([a, b, pax, kind]) => ({ A: apt.get(a), B: apt.get(b), pax, est: kind === "est" }))
+      .filter((l) => l.A && l.B);
     const w = d3.scaleSqrt().domain([0, d3.max(links, (l) => l.pax)]).range([0.25, 2.4]);
     const tot = d3.rollup(links.flatMap((l) => [[l.A, l.pax], [l.B, l.pax]]), (v) => d3.sum(v, (x) => x[1]), (x) => x[0]);
     const hubs = [...tot].map(([a, pax]) => ({ a, pax })).sort((x, y) => y.pax - x.pax).slice(0, 60);
     const r = d3.scaleSqrt().domain([0, hubs[0]?.pax || 1]).range([0, 7]);
     this.gNet.selectAll("*").remove();
-    const paths = this.gNet.selectAll("path").data(links).join("path").attr("class", "netarc")
+    const paths = this.gNet.selectAll("path").data(links).join("path").attr("class", (l) => (l.est ? "netarc est" : "netarc"))
       .attr("stroke-width", (l) => w(l.pax));
     const dots = this.gNet.selectAll("circle").data(hubs).join("circle").attr("class", "nethub").attr("r", (h) => r(h.pax));
-    const labs = this.gNet.selectAll("text").data(hubs.slice(0, 12)).join("text").attr("class", "nethub-label").text((h) => h.a.i);
+    // label the busiest hubs, skipping any within 9 degrees of one already labelled, so every
+    // region gets names instead of a pile-up over Europe
+    const small = this.size()[0] < 700;
+    const named = [];
+    for (const h of hubs) {
+      if (named.length >= (small ? 7 : 16)) break;
+      if (named.every((n) => Math.hypot(n.a.lon - h.a.lon, n.a.lat - h.a.lat) > (small ? 22 : 9))) named.push(h);
+    }
+    const labs = this.gNet.selectAll("text").data(named).join("text").attr("class", "nethub-label").text((h) => h.a.i);
     let t = reducedMotion() ? 1 : 0;
     this.drawNet = () => {
       paths.attr("d", (l) => this.path(this.line(l.A, l.B)));
       if (t < 1) paths.attr("stroke-dasharray", function () { const n = this.getTotalLength(); return `${n} ${n}`; })
         .attr("stroke-dashoffset", function (l, i) { const n = this.getTotalLength(); return n * (1 - Math.min(1, Math.max(0, t * 1.6 - (i / links.length) * 0.6))); });
-      else paths.attr("stroke-dasharray", null).attr("stroke-dashoffset", null);
+      else paths.attr("stroke-dasharray", (l) => (l.est ? "3 3" : null)).attr("stroke-dashoffset", null);
       dots.attr("transform", (h) => `translate(${this.projection([h.a.lon, h.a.lat])})`).attr("opacity", Math.min(1, t * 2));
       labs.attr("transform", (h) => { const [x, y] = this.projection([h.a.lon, h.a.lat]); return `translate(${x + 6},${y - 5})`; })
         .attr("opacity", Math.max(0, t * 2 - 1));
@@ -125,7 +147,9 @@ export class MapView {
     const [w, h] = this.size();
     const p = pad || { l: 24, r: 24, t: 24, b: 24 };
     const p0 = { s: this.projection.scale(), t: this.projection.translate(), r: this.projection.rotate() };
-    if (this.kind === "world" && obj.type !== "Sphere") {
+    if (this.kind === "world" && obj.rotate) {
+      this.projection.rotate(obj.rotate);
+    } else if (this.kind === "world" && obj.type !== "Sphere") {
       const c = d3.geoCentroid(obj);
       this.projection.rotate([-c[0], 0]);
     } else if (this.kind === "world") {
@@ -203,8 +227,13 @@ export class MapView {
   coursePad() {
     const [w] = this.size();
     if (w < 900) return { l: 40, r: 40, t: 40, b: 40 };
-    // keep the course clear of the two floating panels
-    return { l: Math.min(520, w * 0.36), r: Math.min(540, w * 0.38), t: 90, b: 90 };
+    // keep the course clear of the two floating panels (search across the top, or beside it)
+    const svg = this.svg.node().getBoundingClientRect();
+    const panel = document.querySelector(".plotter")?.getBoundingClientRect();
+    // the result panel: 500px wide, 40px from the edge
+    const r = Math.min(600, w * 0.48);
+    if (panel && panel.width > 520) return { l: 40, r, t: panel.bottom - svg.top + 30, b: 50 };
+    return { l: Math.min(520, w * 0.36), r, t: 90, b: 90 };
   }
 
   /** Fan of candidate routes out of one airport, drawn one after another. */

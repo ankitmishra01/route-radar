@@ -43,3 +43,20 @@ the publisher asks for them.
 
 ## Canada
 - **Statistics Canada 24-10-0055 and 24-10-0081:** Statistics Canada Open Licence.
+
+## Airport codes and names
+Sources name airports in their own ways, so a few corrections are applied before any route is counted. Each one is tested in `verify.py` and `tests/test_names.py`.
+- **Old codes:**
+  - Germany's Eurostat file lists Doha under the old Doha airport (OTBD, closed 2014). Its 2024 passengers flew from Hamad (DOH).
+  - Istanbul Atatürk (ISL) has been closed to passengers since 2019, so its traffic is counted at IST.
+  - OurAirports now codes Palm Beach as DJT. Tickets and the US DOT still say PBI, and so does Route Radar.
+- **City names with more than one airport:** a bare name such as "ISTANBUL", "VENICE", "MUMBAI", "HOUSTON" or "SYDNEY" means the main airport (IST, VCE, BOM, IAH, SYD), never a smaller or newer one.
+  - Airports opened after the data year (Navi Mumbai NMI, Western Sydney WSI) are never matched.
+  - Before this fix, about 5 million UK passengers sat at the wrong airport, including Heathrow–Istanbul at Sabiha Gökçen and London–Mumbai at Navi Mumbai.
+- **Counted together:** India's DGCA counts Goa's two airports (Dabolim GOI and Mopa GOX) under GOI.
+
+## The opening world map
+- **Solid lines:** the busiest 1,800 routes any source counts (10,000+ passengers in 2024).
+- **Dashed lines:** estimated routes, drawn only where no source can see them (neither airport in a reporting country; Australian and Taiwanese domestic pairs). These are the busiest likely routes in each region, by the global model's passengers × odds of a nonstop.
+  - The number per region is set in `export_global.EST_QUOTA`, so no single country fills the map.
+  - Both airports must show 2024 flights: a route to a reporting country, or a published airport passenger total.

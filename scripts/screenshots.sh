@@ -26,5 +26,5 @@ shot 1440x900 "$BASE-checker#check=BOS-AUS" 6 docs/img/checker.png "#verdict"
 shot 1440x900 "$BASE-national" 6 docs/img/national.png "#national"
 
 # numbers inside the images (data-quality check 19): print what the example shows next to the data
-"$B" goto "$BASE-numbers" >/dev/null; sleep 8
+"$B" goto "$BASE-numbers#check=BOM-NBO" >/dev/null; sleep 8
 "$B" js "document.querySelector('#verdict .route-name')?.innerText + ' | ' + [...document.querySelectorAll('#verdict .figs b, #verdict .fig b')].map(b=>b.innerText).join(' / ') + ' | proof: ' + [...document.querySelectorAll('#proof-list b')].map(b=>b.innerText).join(' / ')" | grep -v UNTRUSTED

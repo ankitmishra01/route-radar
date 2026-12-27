@@ -13,9 +13,11 @@ Year: calendar 2024 for every source, so all pairs are comparable.
 from __future__ import annotations
 
 import duckdb
+import numpy as np
 import pandas as pd
 
-from .config import PROCESSED
+from .config import PROCESSED, RAW
+from .sources.airport_codes import IATA_FIX
 from .sources import anac, bitre, dgca, eurostat, taiwan_caa, uk_caa
 from .sources.names import airports
 
@@ -32,6 +34,12 @@ def _t100(con, table_glob: str, intl: bool) -> pd.DataFrame:
 
 
 _CACHE: dict = {}
+
+
+# Airports closed to passengers that a source's name matching or old codes still point at; 2024
+# traffic there flew from the replacement (Doha 2014, Istanbul Ataturk 2019, Lyon: Bron has no
+# scheduled flights, the UK CAA's "LYON" is Saint-Exupery).
+STALE_IATA = {"DIA": "DOH", "ISL": "IST", "LYN": "LYS"}
 
 
 def build() -> pd.DataFrame:
@@ -68,9 +76,18 @@ def _build() -> pd.DataFrame:
     ind = _optional(dgca.load, "India DGCA")
     tw = _optional(taiwan_caa.load, "Taiwan CAA")
     ctry = airports().drop_duplicates("iata_code").set_index("iata_code").iso_country
-    parts = []
+    parts, moved = [], {}
     for df in (us_i, us_d, uk, br, au, ind, tw, eu):
         if len(df):
+            df = df.copy()
+            for c in ("a", "b"):
+                hit = df[c].isin(STALE_IATA)
+                for code, n in df.loc[hit, c].value_counts().items():
+                    moved[code] = moved.get(code, 0) + int(df.loc[hit & df[c].eq(code), "pax"].sum())
+                df[c] = df[c].replace(STALE_IATA)
+            lo, hi = df[["a", "b"]].min(axis=1), df[["a", "b"]].max(axis=1)
+            df["a"], df["b"] = lo, hi
+            df = df.groupby(["a", "b", "source"], as_index=False).pax.sum()
             parts.append(df.assign(ca=df.a.map(ctry), cb=df.b.map(ctry)))
     allp = pd.concat(parts, ignore_index=True)
     has_us = allp.ca.eq("US") | allp.cb.eq("US")
@@ -94,7 +111,24 @@ def _build() -> pd.DataFrame:
     # same-airport "pairs" are sightseeing round trips (e.g. Grand Canyon tours), not routes
     out = allp[keep & (allp.a != allp.b)].drop_duplicates(["a", "b"])
     dropped = allp[~keep]
+    # A pair longer than any nonstop flown in the year was counted on flights that stop on the way
+    # (the UK CAA puts London-Singapore-Sydney passengers on London-Sydney): move it to "through",
+    # as BITRE's own rows are, so it is never shown as a nonstop route.
+    ll = pd.read_csv(RAW / "ourairports" / "airports.csv", keep_default_na=False,
+                     usecols=["iata_code", "latitude_deg", "longitude_deg"])
+    ll["iata_code"] = ll.iata_code.replace(IATA_FIX)
+    ll = ll.drop_duplicates("iata_code").set_index("iata_code")
+    la, lb = ll.reindex(out.a), ll.reindex(out.b)
+    r = np.pi / 180
+    h = (np.sin((lb.latitude_deg.to_numpy() - la.latitude_deg.to_numpy()) * r / 2) ** 2 + np.cos(la.latitude_deg.to_numpy() * r)
+         * np.cos(lb.latitude_deg.to_numpy() * r) * np.sin((lb.longitude_deg.to_numpy() - la.longitude_deg.to_numpy()) * r / 2) ** 2)
+    far = 3958.8 * 2 * np.arcsin(np.sqrt(h)) > bitre.LONGEST_NONSTOP_MI
+    th = pd.concat([through.assign(source="Australia BITRE")[["a", "b", "pax", "source"]] if len(through) else
+                    pd.DataFrame(columns=["a", "b", "pax", "source"]), out[far][["a", "b", "pax", "source"]]])
+    th = th.sort_values("pax", ascending=False).drop_duplicates(["a", "b"])
+    out = out[~far]
     out.attrs["overlap"] = {s: int(n) for s, n in dropped.source.value_counts().items()}
     out.attrs["unknown_country"] = int(out.ca.isna().sum() + out.cb.isna().sum())
-    out.attrs["through"] = through[["a", "b", "pax"]].reset_index(drop=True)
+    out.attrs["stale_moved"] = moved
+    out.attrs["through"] = th.reset_index(drop=True)
     return out.reset_index(drop=True)

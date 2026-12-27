@@ -4,7 +4,8 @@ import {
   pairSeason, scoreLaunch, showTip, sizeRoute, topReasons, MONTHS, routeCost, breakEvenLf, brandOdRev, perimeterBreak, usable,
 } from "./util.js";
 import { downloadWorkbook, newBase } from "./workbook.js";
-import { estimate, loadGlobal, oneStop } from "./global.js";
+import { distMi, estimate, loadGlobal, oneStop } from "./global.js";
+import { resolve } from "./search.js";
 import { bindEcon, compute, econPanel, fareEstimate } from "./econ.js";
 
 const US_CODES = new Set(["US", "PR", "VI", "GU", "AS", "MP"]);
@@ -17,24 +18,7 @@ const ICON = {
 const badge = (kind, text) => `<span class="badge ${kind}">${ICON[kind]}${esc(text)}</span>`;
 
 export function resolveAirport(D, raw) {
-  const v = (raw || "").trim();
-  if (!v) return null;
-  const code = v.slice(0, 3).toUpperCase();
-  if (/^[A-Za-z]{3}(\b|$|\s)/.test(v) && D.apt.has(code)) return D.apt.get(code);
-  const q = v.toLowerCase();
-  const score = (a) => (D.served.has(a.i) ? 0 : D.intlApts.has(a.i) ? 1 : a.x ? 3 : 2);
-  const hits = D.airports.filter((a) =>
-    (a.c || "").toLowerCase().includes(q) || (a.n || "").toLowerCase().includes(q) ||
-    (D.countryName[a.co] || "").toLowerCase().includes(q));
-  hits.sort((a, b) => score(a) - score(b));
-  return hits[0] || null;
-}
-
-export function fillDatalist(D) {
-  const dl = document.getElementById("airport-list");
-  const rows = D.airports.filter((a) => !a.x).map((a) =>
-    `<option value="${esc(a.i)} · ${esc(a.c || "")}${a.co && a.co !== "US" ? ", " + esc(D.countryName[a.co] || a.co) : ""}">`);
-  dl.innerHTML = rows.join("");
+  return D.searchIndex ? resolve(D.searchIndex, raw) : null;
 }
 
 /** Domestic verdict: the full model, run here in the browser. */
@@ -516,6 +500,22 @@ export function checkRoute(D, A, B) {
   return checkGlobal(D, A, B, dist);
 }
 
+/** The source that would count this pair if it flew: one end in a country whose statistics list
+ * every route touching it (Australia's and Taiwan's: international routes only). */
+const COUNTRY_SRC = { US: "US DOT T-100", GB: "the UK Civil Aviation Authority", IN: "India's DGCA", BR: "Brazil's ANAC", AU: "Australia's BITRE", TW: "Taiwan's Civil Aeronautics Administration" };
+export function coveringSource(G, A, B) {
+  const cov = new Set(G.model.covered);
+  for (const X of [A, B]) {
+    if (!cov.has(X.cc)) continue;
+    if ((X.cc === "AU" || X.cc === "TW") && A.cc === B.cc) continue;
+    return { cc: X.cc, name: COUNTRY_SRC[X.cc] || "Eurostat" };
+  }
+  return null;
+}
+
+// Airports a source counts together with a neighbour, so "no flights" there would be wrong
+const SHARED = { GOX: { with: "GOI", note: "India's DGCA counts Goa's two airports, Dabolim (GOI) and Mopa (GOX), together under GOI" } };
+
 const UNLIKE = 0.02; // below this share of comparable pairs with a nonstop, the passenger figure is a sketch
 const SRC_NAME = { T100: "US DOT T-100", T100I: "US DOT T-100 International", CAA: "UK Civil Aviation Authority", ESTAT: "Eurostat", ANAC: "Brazil's civil aviation agency (ANAC)", BITRE: "Australia's BITRE", DGCA: "India's DGCA", TWCAA: "Taiwan's Civil Aeronautics Administration" };
 
@@ -551,7 +551,11 @@ async function checkGlobal(D, A, B, dist) {
     html = header(A, B, dist, badge(verdict[0], verdict[1]));
     html += figures([[fmtInt(round(e.pax)), "passengers a year if a regular nonstop ran"],
       [`${fmtInt(round(e.lo))}–${fmtInt(round(e.hi))}`, "likely range"], [odds, "comparable pairs with a nonstop"]]);
-    html += `<p class="confidence">Estimated: no published count of nonstop passengers exists for this pair. Learned from ${fmtInt(G.acc.training_routes)} routes flown in ${G.obsYear} in the US, UK, Europe, Brazil, Australia, India and Taiwan (population near each airport, income, airport size, distance, how many reporting countries each airport already reaches, and how many are within its reach). On regions the model never saw, 8 in 10 real routes fell inside the likely range. Passengers are both directions, including people connecting onward.</p>`;
+    const seen = coveringSource(G, e.A, e.B);
+    const shared = SHARED[e.A.iata] || SHARED[e.B.iata];
+    if (seen && shared) html += `<p class="confidence"><b>Not counted separately.</b> ${esc(shared.note)}; check the pair with ${esc(shared.with)} for the published figure. The figures above are what a regular nonstop would carry.</p>`;
+    else if (seen) html += `<p class="confidence"><b>No regular nonstop in ${G.obsYear}.</b> ${esc(seen.name)} counts passengers on every route to and from ${esc(D.countryName[seen.cc] || seen.cc)} and shows none on this pair (or fewer than 1,000 in the year). The figures above are what a regular nonstop would carry.</p>`;
+    html += `<p class="confidence">${seen ? "How the estimate works:" : "Estimated: no published count of passengers exists for this pair, and neither country publishes route statistics, so a nonstop may already fly."} Learned from ${fmtInt(G.acc.training_routes)} routes flown in ${G.obsYear} in the US, UK, Europe, Brazil, Australia, India and Taiwan (population near each airport, income, airport size, distance, how many reporting countries each airport already reaches, and how many are within its reach). On regions the model never saw, 8 in 10 real routes fell inside the likely range. Passengers are both directions, including people connecting onward.</p>`;
     const notes = [];
     if (e.remote) notes.push(`Neither airport's country publishes route statistics, so the "comparable pairs" figure is corrected upward by how far the model fell short when whole regions were hidden from it (Asia, Africa, Latin America and Oceania together). For the most isolated places it may still be low.`);
     if (unlike) notes.push(`Fewer than ${UNLIKE * 100} in 100 pairs like this one (similar size, income and distance) have a regular nonstop, so few real routes resemble it. The passenger figure is what such a route would carry if it behaved like flown routes; treat it as an upper-bound sketch, not a forecast.`);
@@ -560,7 +564,8 @@ async function checkGlobal(D, A, B, dist) {
       notes.push(`The smallest plane that can fly ${fmtMi(dist)} within its usable range is the ${small.type} (${fmtInt(small.seats)} seats). A minimal year-round schedule, 3 round trips a week with 80% of seats filled, needs about ${fmtInt(round(need))} passengers a year. The estimate is ${vs} that${e.lo >= need ? ", even at the low end of the range" : e.hi < need ? ", even at the high end of the range" : ""}.`);
     }
     const thru = G.through.get(A.i < B.i ? `${A.i}-${B.i}` : `${B.i}-${A.i}`);
-    if (thru) notes.push(`Demand already exists: Australia's BITRE counted ${fmtInt(thru)} passengers in ${G.obsYear} who boarded at one of these airports and left the plane at the other, on flights that stop on the way. That is the market a nonstop would first win.`);
+    const thruSrc = SRC_NAME[G.throughSrc.get(A.i < B.i ? `${A.i}-${B.i}` : `${B.i}-${A.i}`)] || "A published source";
+    if (thru) notes.push(`Demand already exists: ${thruSrc} counted ${fmtInt(thru)} passengers in ${G.obsYear} who boarded at one of these airports and left the plane at the other, on flights that stop on the way (no nonstop flown in ${G.obsYear} is this long). That is the market a nonstop would first win.`);
     if (notes.length) html += `<ul class="facts">${notes.map((n) => `<li>${esc(n)}</li>`).join("")}</ul>`;
   }
   const hoursFor = (d) => D.meta.airtime.c + D.meta.airtime.k * d;
@@ -660,6 +665,56 @@ export async function exploreFrom(D, apt) {
   }
   out.sort((x, y) => y.prob - x.prob);
   return out.slice(0, 10);
+}
+
+/** Outside the US airline model: the likeliest nonstops from one airport that no published 2024
+ * data shows flying, from the global model. Where neither country publishes route data the pair
+ * may already fly, and the list says so. */
+export async function exploreGlobal(D, apt) {
+  const G = await loadGlobal();
+  const A = G.apt.get(apt.i);
+  if (!A) return [];
+  const reach = Math.max(...D.meta.aircraft.map(usable));
+  D.obsYear = G.obsYear;
+  const cov = new Set(G.model.covered.filter((c) => c !== "AU" && c !== "TW"));
+  // only airports with evidence of flights in the year: counted by a source, or (where no
+  // source sees them) a route to a reporting country or a published passenger total
+  const flying = (X) => G.active.has(X.iata) || (!cov.has(X.cc) && (X.conn >= 1 || X.wd >= 1e6));
+  const out = [];
+  for (const B of G.apt.values()) {
+    if (B.iata === A.iata || SHARED[B.iata] || !(B.large || B.conn >= 1) || !flying(B)) continue;
+    const d = distMi(A, B);
+    if (d < 150 || d > reach) continue;
+    const e = estimate(G, A.iata, B.iata);
+    if (!e || e.observed) continue;
+    const other = D.apt.get(B.iata);
+    if (!other) continue;
+    // only pairs a source would count if they flew: elsewhere "no flights" is unknown, not a gap
+    if (!coveringSource(G, A, B)) continue;
+    out.push({ other: B.iata, apt: other, pax: e.pax, p: e.exists, dist: d, seen: true, score: e.pax * e.exists });
+  }
+  out.sort((x, y) => y.score - x.score || (x.other < y.other ? -1 : 1));
+  return out.slice(0, 10);
+}
+
+const roundPax = (v) => (v >= 100000 ? Math.round(v / 10000) * 10000 : Math.round(v / 1000) * 1000);
+const oddsText = (p) => (p >= 0.01 ? `${Math.round(p * 100)} in 100` : "under 1 in 100");
+
+export function exploreGlobalHtml(D, apt, recs) {
+  const place = [apt.c, D.countryName[apt.co]].filter(Boolean).join(", ");
+  if (!recs.length) return `<div class="route-name">${esc(apt.i)}</div><p>No likely new nonstop from ${esc(apt.i)} was found within an airliner's reach.</p>`;
+  return `<div class="route-name">Likeliest new nonstops from ${esc(apt.i)}</div>
+    <div class="route-sub">${esc(place)} · pairs a published source covers, with no flights in ${esc(String(D.obsYear))}</div>
+    <table class="carrier-table"><thead><tr><th>Route</th><th class="n">Passengers a year</th><th class="n">Comparable pairs with a nonstop</th></tr></thead><tbody>
+    ${recs.map((r) => `<tr><td><b>${esc(apt.i)}–${esc(r.other)}</b><br><span class="small">${esc([r.apt.c, D.countryName[r.apt.co]].filter(Boolean).join(", "))} · ${fmtMi(r.dist)}</span></td><td class="n">${fmtInt(roundPax(r.pax))}</td><td class="n">${oddsText(r.p)}</td></tr>`).join("")}
+    </tbody></table><p class="small">Estimated by the global model: passengers a regular nonstop would carry, ranked by that figure times how often comparable pairs have one. Each pair has one end in a country whose statistics list every route (the US, UK, Europe, India, Brazil, or Australia and Taiwan internationally), and those statistics show no regular flights in ${esc(String(D.obsYear))}. Pairs no source covers are left out, because they may already fly. Check any pair with the form for the full verdict.</p>`;
+}
+
+export function exploreGlobalTip(D, apt) {
+  return (e, r) => {
+    if (!e) return hideTip();
+    showTip(e, `<b>${esc(apt.i)}–${esc(r.other)}</b><br>${esc(r.apt.c || r.apt.n)}<br>about ${fmtInt(roundPax(r.pax))} passengers a year if a nonstop ran<br>${oddsText(r.p)} comparable pairs have a nonstop`);
+  };
 }
 
 export function exploreHtml(D, apt, recs) {
