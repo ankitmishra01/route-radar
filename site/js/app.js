@@ -186,9 +186,14 @@ async function initChecker(D) {
     hubClick: (h) => { hideTip(); exploreAirport(h.a.i); },
   });
   const m = location.hash.match(/^#check=([A-Z0-9]{3})-([A-Z0-9]{3})$/);
+  const f = location.hash.match(/^#from=([A-Z0-9]{3})$/);  // an airport picked on another page
   if (m && D.apt.has(m[1]) && D.apt.has(m[2])) {
     from.value = m[1]; to.value = m[2];
     document.getElementById("route-form").requestSubmit();
+  } else if (f && D.apt.has(f[1])) {
+    from.value = f[1]; syncBtn();
+    exploreAirport(f[1]);
+    to.focus();
   }
 }
 
@@ -262,23 +267,11 @@ const ymLabel = (ym) => new Date(Math.floor(ym / 100), ym % 100 - 1, 1).toLocale
 const nextLabel = (ym) => ymLabel(ym % 100 === 12 ? ym + 89 : ym + 1);
 const fmtDate = (iso) => new Date(iso + "T12:00:00").toLocaleDateString("en-US", { day: "numeric", month: "short", year: "numeric" });
 
-/** Highlight the rail link of the section on screen. */
+/** The current page is marked when the pages are written (scripts/build_pages.py); on narrow
+ * screens, where the rail is a scrolling strip, bring that link into view. */
 function initRail() {
-  const links = [...document.querySelectorAll(".rail nav a")];
-  const byId = new Map(links.map((a) => [a.getAttribute("href").slice(1), a]));
-  const nav = document.querySelector(".rail nav");
-  const set = (id) => {
-    links.forEach((a) => a.setAttribute("aria-current", a === byId.get(id) ? "true" : "false"));
-    const cur = byId.get(id);  // narrow screens: keep the current link in the scrolling strip
-    if (cur && nav.scrollWidth > nav.clientWidth) nav.scrollTo({ left: cur.offsetLeft - 12, behavior: "smooth" });
-  };
-  if (!("IntersectionObserver" in window)) return;
-  const io = new IntersectionObserver((es) => {
-    const vis = es.filter((e) => e.isIntersecting).sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top)[0];
-    if (vis) set(vis.target.id);
-  }, { rootMargin: "-30% 0px -60% 0px" });
-  byId.forEach((_, id) => { const el = document.getElementById(id); if (el) io.observe(el); });
-  set("checker");
+  const nav = document.querySelector(".rail nav"), cur = nav?.querySelector('[aria-current="page"]');
+  if (cur && nav.scrollWidth > nav.clientWidth) nav.scrollLeft = cur.getBoundingClientRect().left - nav.getBoundingClientRect().left - 12;
 }
 
 /** Reasons to trust the numbers, all read from the published data, none typed. */
@@ -289,9 +282,9 @@ async function initProof(D) {
   const agencies = new Set(wn.sources.map((s) => (s.startsWith("T100") ? "T100" : s))).size;
   const auc = d3.median(acc.exists_holdout, (r) => r.auc);
   const items = [
-    [fmtInt(D.airports.length), `airports anywhere in the world can be checked against each other, by city, airport or code`, "#checker"],
-    [fmtInt(wn.n_published_all), `routes with passenger counts for ${LATEST} (to ${esc(fmtYm(Math.max(...Object.values(wn.windows || {}).flatMap((w) => ("end" in w ? [w.end] : Object.values(w).filter(Boolean).map((v) => v.end))))))}) from ${agencies} official sources (aviation regulators, transport bureaus and Eurostat)${chk ? `, with ${fmtInt(chk.n)} automated data checks on every build` : ""}`, "#method"],
-    [`${Math.round(auc * 100)} in 100`, `times the model ranked a real route above a pair nobody flies, tested on whole regions it never saw (${acc.exists_holdout.map((r) => r.region.replace(/ \(.*\)/, "")).join(", ")})`, "#method"],
+    [fmtInt(D.airports.length), `airports anywhere in the world can be checked against each other, by city, airport or code`, "./"],
+    [fmtInt(wn.n_published_all), `routes with passenger counts for ${LATEST} (to ${esc(fmtYm(Math.max(...Object.values(wn.windows || {}).flatMap((w) => ("end" in w ? [w.end] : Object.values(w).filter(Boolean).map((v) => v.end))))))}) from ${agencies} official sources (aviation regulators, transport bureaus and Eurostat)${chk ? `, with ${fmtInt(chk.n)} automated data checks on every build` : ""}`, "method.html#m-data"],
+    [`${Math.round(auc * 100)} in 100`, `times the model ranked a real route above a pair nobody flies, tested on whole regions it never saw (${acc.exists_holdout.map((r) => r.region.replace(/ \(.*\)/, "")).join(", ")})`, "method.html#m-sure"],
   ];
   const us = L && L.books.length ? L.books[L.books.length - 1] : null;  // the oldest list is scored first
   if (us) {
@@ -301,7 +294,7 @@ async function initProof(D) {
     const first = us.data_through % 100 > 9 ? us.data_through + 91 : us.data_through + 3;  // three months of newer data
     items.push([fmtInt(n), hits || us.months_of_new_data >= 3
       ? `predictions frozen in public since ${fmtDate(us.published)}; ${fmtInt(hits)} have come true so far`
-      : `route predictions frozen in public (US and Canada on ${fmtDate(us.published)}${G && G.books.length ? `, world on ${fmtDate(G.books[0].published)}` : ""}) and scored as new data arrives; US picks can first count with the ${ymLabel(first)} data${G && G.books.length ? `, world picks when agencies publish ${G.books[0].data_year + 1} totals` : ""}`, "#track"]);
+      : `route predictions frozen in public (US and Canada on ${fmtDate(us.published)}${G && G.books.length ? `, world on ${fmtDate(G.books[0].published)}` : ""}) and scored as new data arrives; US picks can first count with the ${ymLabel(first)} data${G && G.books.length ? `, world picks when agencies publish ${G.books[0].data_year + 1} totals` : ""}`, "track-record.html"]);
   }
   document.getElementById("proof-list").innerHTML = items.map(([big, txt, href]) =>
     `<li><a href="${href}"><b>${esc(big)}</b><span>${esc(txt)}</span></a></li>`).join("");
@@ -322,13 +315,14 @@ async function initIdeas(D, pickRoute) {
     estimated: (k) => ["Busiest route nobody publishes", `Estimated ${fmtInt(roundEst(k.lo))}–${fmtInt(roundEst(k.hi))} passengers a year`],
   };
   const tryEl = document.querySelector(".try");
-  tryEl.innerHTML = `<span class="try-label">Try</span>` + I.cards.map((k) => {
+  if (tryEl) tryEl.innerHTML = `<span class="try-label">Try</span>` + I.cards.map((k) => {
     const [label, fact] = text[k.kind](k);
     return `<button type="button" class="chip idea" data-pair="${esc(k.a)}-${esc(k.b)}" title="${esc(fact)}"><span class="idea-k">${esc(label)}</span>${city(k.a)}–${city(k.b)}</button>`;
   }).join("");
 
   // region tabs
   const tabs = document.getElementById("region-tabs"), body = document.getElementById("region-body");
+  if (!tabs) return;
   document.getElementById("regions-sub").textContent = `Pairs with no regular nonstop in ${LATEST} that an official source would count if they flew (so we know they don't) and that no airport's timetable lists today, ranked by the passengers a nonstop would carry times how often comparable pairs have one. Pairs no agency covers are left out, because they may already fly. Click a route for the full check.`;
   const show = (key) => {
     const R = I.regions.find((r) => r.key === key);
@@ -510,11 +504,21 @@ function initMethod(D) {
   </ul></details>`;
 }
 
+// links shared before the site had separate pages pointed at sections of one page: send them on
+const MOVED = { regions: "world.html", ultra: "world.html#ultra", airlines: "airlines.html", national: "us-routes.html",
+  canada: "canada.html", backtest: "track-record.html", track: "track-record.html", method: "method.html" };
+const moved = MOVED[location.hash.slice(1)];
+if (moved && document.body.dataset.page === "index") location.replace(moved);
+
 (async function main() {
+  const has = (id) => !!document.getElementById(id);
   try {
     const D = await loadData();
-    await initChecker(D);
+    const home = has("checker-map");
+    if (home) await initChecker(D);
+    // a route picked on any page opens in the Route Checker (on the home page, in place)
     const pickRoute = (a, b) => {
+      if (!home) { location.href = b ? `./#check=${a}-${b}` : `./#from=${a}`; return; }
       document.getElementById("from").value = a;
       document.getElementById("to").value = b || "";
       document.getElementById("checker").scrollIntoView();
@@ -522,28 +526,19 @@ function initMethod(D) {
       else document.getElementById("to").focus();  // an airport: pick where to fly
     };
     initRail();
-    initProof(D);
-    initBacktest(D);
-    initTrack(D);
-    initMethod(D);
-    // each US section downloads its own data: start it only when the section comes near
-    const near = (id, f) => {
-      const el = document.getElementById(id);
-      if (!el || !("IntersectionObserver" in window)) { f(); return; }
-      const io = new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting)) { io.disconnect(); f(); } }, { rootMargin: "300px" });
-      io.observe(el);
-    };
-    near("national", () => initNational(D, pickRoute));
-    // watch the lower sections only once the region lists have their height, or they all
-    // look "near" on a short page and download the model before anyone scrolls
-    initIdeas(D, pickRoute).catch((err) => console.error(err)).finally(() => {
-      near("canada", () => D.ready.then(() => initCanada(D, pickRoute)));
-      near("ultra", () => initUltra(D, pickRoute));
-      near("airlines", () => D.ready.then(() => initAirlines(D, loadBrand)));
-    });
+    const quiet = (p) => p?.catch?.((err) => console.error(err));
+    if (has("proof-list")) quiet(initProof(D));
+    if (has("bt-sub")) initBacktest(D);
+    if (has("track")) quiet(initTrack(D));
+    if (has("method-body")) initMethod(D);
+    if (home || has("region-tabs")) quiet(initIdeas(D, pickRoute));
+    if (has("national")) quiet(initNational(D, pickRoute));
+    if (has("ultra")) quiet(initUltra(D, pickRoute));
+    if (has("canada")) quiet(D.ready.then(() => initCanada(D, pickRoute)));
+    if (has("airlines")) quiet(D.ready.then(() => initAirlines(D, loadBrand)));
   } catch (err) {
     console.error(err);
-    document.querySelector(".plotter").insertAdjacentHTML("beforeend",
-      `<p class="small">The data didn't load (${esc(err.message)}). Reload the page; if it keeps failing, the data files are missing from this deployment.</p>`);
+    document.querySelector("main").insertAdjacentHTML("afterbegin",
+      `<p class="small load-error">The data didn't load (${esc(err.message)}). Reload the page; if it keeps failing, the data files are missing from this deployment.</p>`);
   }
 })();

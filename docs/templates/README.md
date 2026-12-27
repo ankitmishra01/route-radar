@@ -53,6 +53,8 @@ For every airline it answers the questions network planners ask:
 
 It also has a **Route Checker**: pick any two airports for a verdict with reasons, the best-placed airline, its schedule, revenue, cost, margin, margin per airborne hour, break-even fare and load factor, the chance it makes money, and the best season. You can change the fare, frequency, aircraft and price elasticity and **download the workings as an Excel file with live formulas**. It works for international pairs too (e.g. New York–Mauritius), with lower confidence. An **All airlines** view ranks every new route, every route action and every large airport, and a **Canada–US** view covers transborder traffic by airline, the most likely next routes and the routes lost since 2019.
 
+The site has one page per question, so each can be shared on its own: [Check a route](https://ankitmishra01.github.io/route-radar/) · [New routes worldwide](https://ankitmishra01.github.io/route-radar/world.html) · [Airline plans](https://ankitmishra01.github.io/route-radar/airlines.html) · [All US routes](https://ankitmishra01.github.io/route-radar/us-routes.html) · [Canada–US](https://ankitmishra01.github.io/route-radar/canada.html) · [Track record](https://ankitmishra01.github.io/route-radar/track-record.html) · [Method and data](https://ankitmishra01.github.io/route-radar/method.html). The pages are written from `pages/*.html` by `scripts/build_pages.py`.
+
 Database download: [latest release](https://github.com/ankitmishra01/route-radar/releases/latest) · Teaching notebook: [`notebooks/route_radar_exercises.ipynb`](notebooks/route_radar_exercises.ipynb)
 
 Built end to end with [Claude Code](https://claude.com/claude-code).

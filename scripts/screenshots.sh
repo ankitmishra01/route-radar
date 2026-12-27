@@ -25,7 +25,7 @@ shot 1440x900 "$BASE-hero" 8 docs/img/hero.png
 shot 1280x640 "$BASE-social" 8 docs/img/social.png
 cp docs/img/social.png site/og.png
 shot 1440x900 "$BASE-checker#check=BOS-AUS" 6 docs/img/checker.png "#verdict"
-shot 1440x900 "$BASE-national" 30 docs/img/national.png "#national"
+shot 1440x900 "http://localhost:$PORT/us-routes.html?shot=$(date +%s)" 12 docs/img/national.png ".nat-cols > div:first-child"
 
 # numbers inside the images (data-quality check 19): print what the example shows next to the data
 "$B" goto "$BASE-numbers#check=BOM-NBO" >/dev/null; sleep 8

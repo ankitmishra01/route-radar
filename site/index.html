@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- Written by scripts/build_pages.py from pages/index.html: edit those, then run it. -->
 <title>Route Radar: which airline routes should exist, anywhere</title>
 <meta name="description" content="An open, tested route planner. Check any pair of airports in the world: travellers, aircraft, break-even fares. Deep models for US airlines and Canada–US.">
 <meta name="theme-color" content="#13294b">
@@ -10,41 +11,40 @@
 <link rel="canonical" href="https://ankitmishra01.github.io/route-radar/">
 <meta property="og:type" content="website">
 <meta property="og:title" content="Route Radar: which airline routes should exist, anywhere">
-<meta property="og:description" content="Check any pair of airports in the world: travellers, the aircraft that can fly it, fares, costs and a verdict. Built on published route statistics from the US, UK, Europe, India, Brazil, Australia and Taiwan.">
+<meta property="og:description" content="An open, tested route planner. Check any pair of airports in the world: travellers, aircraft, break-even fares. Deep models for US airlines and Canada–US.">
 <meta property="og:url" content="https://ankitmishra01.github.io/route-radar/">
 <meta property="og:image" content="https://ankitmishra01.github.io/route-radar/og.png">
 <meta property="og:image:width" content="1280">
 <meta property="og:image:height" content="640">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="Route Radar: which airline routes should exist, anywhere">
-<meta name="twitter:description" content="Check any pair of airports in the world: travellers, aircraft, fares, costs and a verdict.">
+<meta name="twitter:description" content="An open, tested route planner. Check any pair of airports in the world: travellers, aircraft, break-even fares. Deep models for US airlines and Canada–US.">
 <meta name="twitter:image" content="https://ankitmishra01.github.io/route-radar/og.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@500;600;700&family=Barlow:wght@400;500;600&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="css/site.css">
 </head>
-<body>
-<a class="skip" href="#checker">Skip to the route checker</a>
+<body data-page="index">
+<a class="skip" href="#main">Skip to the route checker</a>
 <header class="rail">
-  <a class="brand" href="#">Route Radar</a>
+  <a class="brand" href="./">Route Radar</a>
   <p class="rail-tag">Which airline routes should exist, anywhere in the world, and would they pay?</p>
-  <nav aria-label="Sections">
-    <a href="#checker">Check a route</a>
-    <a href="#regions">New routes by region</a>
-    <a href="#ultra">Ultra-long-haul</a>
+  <nav aria-label="Pages">
+    <a href="./" aria-current="page">Check a route</a>
+    <a href="world.html">New routes worldwide</a>
     <span class="rail-group" aria-hidden="true">United States</span>
-    <a href="#airlines">US airlines</a>
-    <a href="#national">All US airlines</a>
-    <a href="#canada">Canada–US</a>
-    <a href="#backtest">Does it work?</a>
-    <span class="rail-group" aria-hidden="true">About</span>
-    <a href="#method">Method and data</a>
+    <a href="airlines.html">Airline plans</a>
+    <a href="us-routes.html">All US routes</a>
+    <a href="canada.html">Canada–US</a>
+    <span class="rail-group" aria-hidden="true">Evidence</span>
+    <a href="track-record.html">Track record</a>
+    <a href="method.html">Method and data</a>
   </nav>
   <a class="rail-foot" href="https://github.com/ankitmishra01/route-radar">Source code and data</a>
 </header>
 
-<main>
+<main id="main" class="page-index">
 <section id="checker" class="checker" aria-labelledby="checker-title">
   <div class="chart-frame">
     <svg id="checker-map" class="map" role="img" aria-label="Map of the route being checked"></svg>
@@ -74,113 +74,10 @@
 <section class="proof" aria-label="Why trust it">
   <ul id="proof-list"></ul>
 </section>
-
-<section id="regions" class="regions" aria-labelledby="regions-title">
-  <div class="section-head">
-    <h2 id="regions-title">Likeliest new nonstops, region by region</h2>
-    <p id="regions-sub" class="sub"></p>
-  </div>
-  <div id="region-tabs" class="picker" role="tablist" aria-label="Region"></div>
-  <div id="region-body" role="tabpanel" aria-labelledby="regions-title"><p class="small">Loading…</p></div>
-</section>
-
-<section id="ultra" class="ultra" aria-labelledby="ultra-title">
-  <div class="section-head">
-    <h2 id="ultra-title">Ultra-long-haul: which 20-hour flights could work?</h2>
-    <p id="ultra-sub" class="sub"></p>
-  </div>
-  <div id="ultra-body"><p class="small">Loading…</p></div>
-</section>
-
-<section id="airlines" class="airlines" aria-labelledby="airlines-title">
-  <div class="section-head">
-    <h2 id="airlines-title">What each US airline should launch, cut and re-time</h2>
-    <p id="airlines-sub" class="sub"></p>
-  </div>
-  <div id="airline-picker" class="picker" role="tablist" aria-label="Airline"></div>
-  <div class="airline-body">
-    <div class="map-col">
-      <svg id="airline-map" class="map" role="img" aria-label="Airline network map"></svg>
-      <div class="legend" aria-hidden="true">
-        <span><i class="sw net"></i>Flown today</span>
-        <span><i class="sw launch"></i>Launch pick</span>
-        <span><i class="sw cut"></i>Cut pick</span>
-      </div>
-      <div id="airline-summary" class="summary"></div>
-    </div>
-    <div class="list-col">
-      <div class="tabs" role="tablist" aria-label="Recommendation type">
-        <button role="tab" aria-selected="true" data-tab="launch">Launch</button>
-        <button role="tab" aria-selected="false" data-tab="cut">Cut</button>
-        <button role="tab" aria-selected="false" data-tab="timing">Timing</button>
-        <button role="tab" aria-selected="false" data-tab="network">All routes</button>
-      </div>
-      <div id="rec-list" class="rec-list"></div>
-    </div>
-  </div>
-  <div id="route-detail" class="route-detail" hidden></div>
-</section>
-
-<section id="national" class="national" aria-labelledby="nat-title">
-  <div class="section-head">
-    <h2 id="nat-title">Across all US airlines</h2>
-    <p id="nat-sub" class="sub"></p>
-  </div>
-  <div class="nat-controls">
-    <label>Airline<select id="nat-brand"><option value="">All airlines</option></select></label>
-    <label>Airport<input id="nat-apt" size="6" placeholder="e.g. DEN" maxlength="4"></label>
-    <label>Action<select id="nat-act"><option value="">Every action</option></select></label>
-  </div>
-  <div class="nat-cols">
-    <div><h3>Best new routes</h3><p class="small" id="nat-launch-note"></p><div class="nat-table" id="nat-launch"></div></div>
-    <div><h3>What to do with flown routes</h3><p class="small" id="nat-act-note"></p><div class="nat-table" id="nat-actions"></div></div>
-    <div class="nat-wide"><h3>Airports</h3><p class="small">Profit of every nonstop route at the airport (both ends counted), and the share of its travellers who have to change planes because no nonstop serves their trip. A high share at a large airport points to routes worth adding.</p><div class="nat-table" id="nat-airports"></div></div>
-  </div>
-</section>
-
-<section id="canada" class="canada" aria-labelledby="canada-title">
-  <div class="section-head">
-    <h2 id="canada-title">Canada–US: every airline, both sides of the border</h2>
-    <p id="canada-sub" class="sub"></p>
-  </div>
-  <div id="canada-body"></div>
-</section>
-
-<section id="backtest" class="backtest" aria-labelledby="bt-title">
-  <div class="section-head">
-    <h2 id="bt-title">Does it work? We checked its old predictions against what airlines did</h2>
-    <p id="bt-sub" class="sub"></p>
-  </div>
-  <div class="track-wrap">
-    <h3>Live track record: picks published before the airlines decide</h3>
-    <div id="track"></div>
-  </div>
-  <div id="bt-charts" class="bt-charts"></div>
-  <div id="bt-hits" class="bt-hits"></div>
-  <div class="bt-more">
-    <div id="bt-folds" class="bt-folds"></div>
-    <div id="bt-calib" class="bt-calib"></div>
-  </div>
-</section>
-
-<section id="method" class="method" aria-labelledby="method-title">
-  <h2 id="method-title">How it works</h2>
-  <div class="method-grid">
-    <nav class="method-toc" aria-label="On this section">
-      <a href="#m-money">1. What every route earns and costs</a>
-      <a href="#m-learn">2. Learning from what airlines did</a>
-      <a href="#m-sure">3. How sure is each estimate?</a>
-      <a href="#m-suggest">What it suggests</a>
-      <a href="#m-limits">What it doesn't know</a>
-      <a href="#m-data">Data sources</a>
-    </nav>
-    <div class="prose" id="method-body"></div>
-  </div>
-</section>
 </main>
 
 <footer class="foot">
-  <p>Built by <a href="https://www.ankitmishra.ca">Ankit Mishra</a> with Claude Code, from public data: US DOT, Statistics Canada, national aviation statistics and airport timetables (see Data sources). Estimates, not airline guidance.</p>
+  <p>Built by <a href="https://www.ankitmishra.ca">Ankit Mishra</a> with Claude Code, from public data: US DOT, Statistics Canada, national aviation statistics and airport timetables (see <a href="method.html#m-data">Data sources</a>). Estimates, not airline guidance.</p>
   <p><a href="https://github.com/ankitmishra01/route-radar">Source code</a> · <a href="https://github.com/ankitmishra01/route-radar/releases/latest">Download the database</a> · <a href="https://github.com/ankitmishra01/route-radar/blob/main/notebooks/route_radar_exercises.ipynb">Teaching notebook</a> · <a href="https://github.com/ankitmishra01/route-radar/blob/main/docs/teaching_case.md">Teaching case</a></p>
 </footer>
 

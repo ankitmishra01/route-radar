@@ -1,0 +1,29 @@
+<section id="airlines" class="airlines" aria-labelledby="airlines-title">
+  <div class="section-head">
+    <h1 id="airlines-title">What each US airline should launch, cut and re-time</h1>
+    <p class="page-lede">Pick an airline: the routes it should open, the routes losing money, and the months to fly less.</p>
+    <p id="airlines-sub" class="sub"></p>
+  </div>
+  <div id="airline-picker" class="picker" role="tablist" aria-label="Airline"></div>
+  <div class="airline-body">
+    <div class="map-col">
+      <svg id="airline-map" class="map" role="img" aria-label="Airline network map"></svg>
+      <div class="legend" aria-hidden="true">
+        <span><i class="sw net"></i>Flown today</span>
+        <span><i class="sw launch"></i>Launch pick</span>
+        <span><i class="sw cut"></i>Cut pick</span>
+      </div>
+      <div id="airline-summary" class="summary"></div>
+    </div>
+    <div class="list-col">
+      <div class="tabs" role="tablist" aria-label="Recommendation type">
+        <button role="tab" aria-selected="true" data-tab="launch">Launch</button>
+        <button role="tab" aria-selected="false" data-tab="cut">Cut</button>
+        <button role="tab" aria-selected="false" data-tab="timing">Timing</button>
+        <button role="tab" aria-selected="false" data-tab="network">All routes</button>
+      </div>
+      <div id="rec-list" class="rec-list"></div>
+    </div>
+  </div>
+  <div id="route-detail" class="route-detail" hidden></div>
+</section>

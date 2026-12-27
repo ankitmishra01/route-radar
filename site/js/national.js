@@ -46,18 +46,20 @@ export function initNational(D, onPick) {
         ["Airlines", (r) => fmtInt(r.airlines), "airlines", 1], ["Route margin", (r) => fmtMoney(r.margin), "margin", 1],
         ["Biggest airline", (r) => esc(name(r.top)), "top"]] },
     };
+    const PAGE = 25, limit = { launch: PAGE, actions: PAGE, airports: PAGE };  // short first, more on request
     const draw = (key) => {
       const s = spec[key], b = brandSel.value, a = aptIn.value.trim().toUpperCase(), act = actSel.value;
       let rows = key === "airports" ? s.rows.filter((r) => !a || r.apt === a)
         : s.rows.filter((r) => (!b || r.brand === b) && (!a || r.a === a || r.b === a) && (key === "launch" || !act || r.action === act));
       const [k, dir] = s.sort;
       rows = [...rows].sort((x, y) => (typeof x[k] === "string" ? x[k].localeCompare(y[k]) : (x[k] ?? -Infinity) - (y[k] ?? -Infinity)) * dir);
-      const shown = rows.slice(0, 200);
+      const shown = rows.slice(0, limit[key]);
       document.getElementById(`nat-${key}`).innerHTML = `<table><thead><tr>${s.cols.map(([h, , f, n]) =>
         `<th class="${n ? "n" : ""}" data-k="${f}" ${f === k ? `aria-sort="${dir > 0 ? "ascending" : "descending"}"` : ""} tabindex="0">${h}${f === k ? (dir > 0 ? " ↑" : " ↓") : ""}</th>`).join("")}</tr></thead>
         <tbody>${shown.map((r, i) => `<tr tabindex="0" data-i="${i}">${s.cols.map(([, fn, , n]) => `<td class="${n ? "n" : ""}">${fn(r)}</td>`).join("")}</tr>`).join("")}</tbody></table>
-        ${rows.length > shown.length ? `<p class="small">Showing 200 of ${fmtInt(rows.length)}. Filter by airline or airport to see the rest.</p>` : rows.length ? "" : `<p class="small">No routes match. Clear a filter.</p>`}`;
+        ${rows.length > shown.length ? `<p class="more-row"><span class="small">Top ${fmtInt(shown.length)} of ${fmtInt(rows.length)}</span> <button type="button" class="ghost more">Show ${fmtInt(Math.min(PAGE * 4, rows.length - shown.length))} more</button></p>` : rows.length ? "" : `<p class="small">No routes match. Clear a filter.</p>`}`;
       const host = document.getElementById(`nat-${key}`);
+      host.querySelector(".more")?.addEventListener("click", () => { limit[key] += PAGE * 4; draw(key); });
       host.querySelectorAll("th").forEach((th) => {
         const go = () => { const f = th.dataset.k; s.sort = [f, s.sort[0] === f ? -s.sort[1] : (["brand", "a", "action", "apt", "top"].includes(f) ? 1 : -1)]; draw(key); };
         th.addEventListener("click", go);
@@ -70,9 +72,9 @@ export function initNational(D, onPick) {
         tr.addEventListener("keydown", (e) => { if (e.key === "Enter") go(); });
       });
     };
-    const both = () => { draw("launch"); draw("actions"); draw("airports"); };
+    const both = () => { Object.keys(limit).forEach((k) => (limit[k] = PAGE)); draw("launch"); draw("actions"); draw("airports"); };
     brandSel.addEventListener("change", both);
-    actSel.addEventListener("change", () => draw("actions"));
+    actSel.addEventListener("change", () => { limit.actions = PAGE; draw("actions"); });
     aptIn.addEventListener("input", both);
     both();
   });

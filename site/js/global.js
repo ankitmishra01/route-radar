@@ -130,6 +130,27 @@ export function estimate(G, a, b) {
     lo: p.pax * band.p10, hi: p.pax * band.p90 };
 }
 
+/** The chance comparable pairs have a nonstop, as estimate() gives it, without the passenger model
+ * (a one-stop search scores hundreds of legs and needs only this). Cached per pair. */
+const legCache = new Map();
+function legExists(G, a, b) {
+  const k = a < b ? `${a}-${b}` : `${b}-${a}`;
+  let v = legCache.get(k);
+  if (v === undefined) {
+    const A = G.apt.get(a), B = G.apt.get(b);
+    const { x } = features(G.model, A, B, G.pairs);
+    v = 1 / (1 + Math.exp(-raw(G.model.exists, x)));
+    const far = new Set(["AS", "AF", "SA", "OC"]);
+    const covered = G.model.covered.includes(A.cc) || G.model.covered.includes(B.cc);
+    if (!covered && (far.has(A.cont) || far.has(B.cont)) && G.model.remote_shift) {
+      v = 1 / (1 + Math.exp(-(Math.log(v / (1 - v)) + G.model.remote_shift)));
+    }
+    if (legCache.size > 200000) legCache.clear();
+    legCache.set(k, v);
+  }
+  return v;
+}
+
 /** One-stop ways to make the trip: hubs where both legs fit an aircraft's range and the detour is
  * under 40%. A leg counts as flown when a source reports it (1,000+ passengers in the year);
  * otherwise it carries the model's chance that comparable pairs have a nonstop. */
@@ -144,7 +165,7 @@ export function oneStop(G, a, b, maxMi, hoursFor, n = 4) {
     if (d1 > maxMi || d2 > maxMi || d1 + d2 > direct * 1.4) continue;
     const legs = [[a, C.iata, d1], [C.iata, b, d2]].map(([x, y, d]) => {
       const o = G.pairs.get(key(x, y));
-      return { from: x, to: y, dist: d, observed: o ? o.pax : null, p: o ? 1 : estimate(G, x, y).exists };
+      return { from: x, to: y, dist: d, observed: o ? o.pax : null, p: o ? 1 : legExists(G, x, y) };
     });
     out.push({ hub: C, legs, dist: d1 + d2, score: legs[0].p * legs[1].p, hours: hoursFor(d1) + hoursFor(d2) });
   }

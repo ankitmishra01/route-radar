@@ -228,14 +228,16 @@ function checkInternational(D, A, B, dist) {
     html += `<h3>Flown today</h3><dl class="kv"><dt>Airlines</dt><dd>${esc(e[8])}</dd><dt>Passengers a year</dt><dd>${fmtInt(e[4])}</dd><dt>Seats filled</dt><dd>${fmtPct(e[4] / e[5])}</dd><dt>Round trips a year</dt><dd>${fmtInt(e[6])}</dd></dl>`;
   }
   if (topFx.length > 1 || (topFx.length && topFx[0][0] !== fx.i)) {
-    html += `<h3>Where US flights to ${esc(countryName)} land</h3><table class="carrier-table"><tbody>${topFx.slice(0, 5).map(([g, pax]) => `<tr${g === fx.i ? ' class="here"' : ""}><td>${esc(g)} · ${esc(D.apt.get(g)?.c || "")}</td><td class="n">${fmtInt(pax)} passengers</td></tr>`).join("")}${topFx.some(([g]) => g === fx.i) ? "" : `<tr class="here"><td>${esc(fx.i)} · ${esc(fx.c || fx.n)}</td><td class="n">none</td></tr>`}</tbody></table>`;
+    const rows5 = topFx.slice(0, 5);
+    if (!topFx.some(([g]) => g === fx.i)) rows5.push([fx.i, 0]);
+    html += `<h3>Where US flights to ${esc(countryName)} land</h3>${barList(D, rows5, fx.i, "passengers a year from the US")}`;
   }
   const gateways = d3.rollups(rows, (v) => d3.sum(v, (r) => r[4]), (r) => r[0]).sort((a, b) => b[1] - a[1]).slice(0, 5);
   if (gateways.length) {
-    html += `<h3>US airports with nonstops to ${esc(countryName)}</h3><table class="carrier-table"><tbody>${gateways.map(([g, pax]) => `<tr><td>${esc(g)} · ${esc(D.apt.get(g)?.c || "")}</td><td class="n">${fmtInt(pax)} passengers</td></tr>`).join("")}</tbody></table>`;
+    html += `<h3>US airports with nonstops to ${esc(countryName)}</h3>${barList(D, gateways, us.i, `passengers a year to ${countryName}`)}`;
   }
   html += aircraftBlock(D, dist, A, B);
-  html += `<p class="small">Source: BTS T-100 International Segment, all airlines, ${esc(D.meta.windows.live)}. Seat needs assume 80% of seats filled on ${sized ? `the shortest-range airliner that can fly it (${esc(sized.type)}, ${seats} seats)` : `a ${seats}-seat aircraft`}.</p>`;
+  html += `<p class="small v-source">Source: BTS T-100 International Segment, all airlines, ${esc(D.meta.windows.live)}. Seat needs assume 80% of seats filled on ${sized ? `the shortest-range airliner that can fly it (${esc(sized.type)}, ${seats} seats)` : `a ${seats}-seat aircraft`}.</p>`;
   return html;
 }
 
@@ -293,8 +295,8 @@ function place(a) {
 }
 function header(A, B, dist, badgeHtml = "") {
   const notes = ruleNotes(A, B, dist);
-  return `<div class="v-head"><div class="route-name">${esc(A.i)} – ${esc(B.i)}</div>
-    <div class="route-sub">${esc(place(A))} to ${esc(place(B))}, ${fmtMi(dist)} great-circle</div>${badgeHtml ? `<div>${badgeHtml}</div>` : ""}</div>${
+  return `<div class="v-head"><div class="v-title"><div class="route-name">${esc(A.i)} – ${esc(B.i)}</div>${badgeHtml}</div>
+    <div class="route-sub">${esc(place(A))} to ${esc(place(B))} · ${fmtMi(dist)} great-circle</div></div>${
     notes.length ? `<div class="callout rule-note">${notes.map((n) => `<p>${esc(n)}</p>`).join("")}</div>` : ""}`;
 }
 
@@ -323,9 +325,18 @@ function ruleNotes(A, B, dist) {
 function figures(items) {
   return `<div class="figs">${items.map(([v, l]) => `<div><b>${v}</b><span>${esc(l)}</span></div>`).join("")}</div>`;
 }
+/** Ranked airports as labelled bars on one scale; the route's own airport is highlighted. */
+function barList(D, rows, here, unit) {
+  const max = Math.max(...rows.map((r) => r[1]), 1);
+  return `<ol class="barlist" aria-label="${esc(unit)}">${rows.map(([g, pax]) => `<li${g === here ? ' class="here"' : ""}>
+    <span class="bl-name"><b>${esc(g)}</b> ${esc(D.apt.get(g)?.c || "")}</span>
+    <span class="bl-bar"><i style="width:${(pax / max * 100).toFixed(1)}%"></i></span>
+    <span class="bl-val">${pax ? fmtInt(pax) : "none"}</span></li>`).join("")}</ol><p class="small bl-unit">${esc(unit[0].toUpperCase() + unit.slice(1))}, both directions.</p>`;
+}
 function list(title, items, cls) {
   if (!items.length) return "";
-  return `<h3>${esc(title)}</h3><ul class="${cls}">${items.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>`;
+  const cap = (x) => x.charAt(0).toUpperCase() + x.slice(1);
+  return `<h3>${esc(title)}</h3><ul class="${cls}">${items.map((x) => `<li>${esc(cap(x))}</li>`).join("")}</ul>`;
 }
 
 /** Schedule, per-seat economics and pricing for one airline flying a new route. */
@@ -453,9 +464,9 @@ function intlSeatBlock(D, dist, sized, seats, need3x) {
   const cps = c.cost / seatsYr;
   return `<h3>Per seat, one way (rough guide)</h3><dl class="kv">
     <dt>Cost to fly one seat</dt><dd>${fmtMoney(cps)}</dd>
-    <dt>Break-even fare at ${fmtPct(lf)} full</dt><dd>${fmtMoney(cps / lf)} one way, about ${fmtMoney((2 * cps) / lf)} return</dd>
-    <dt>Cost of ${weekly} round trips a week</dt><dd>${fmtMoney(seatsYr * cps)} a year (${fmtInt(seatsYr)} seats${sized ? ` on the ${esc(sized.type)}` : ""})</dd>
-    <dt>Passengers needed a year</dt><dd>${fmtInt(need3x)} at that fare</dd></dl>
+    <dt>Break-even fare at ${fmtPct(lf)} full</dt><dd>${fmtMoney(cps / lf)} one way<span class="sub">about ${fmtMoney((2 * cps) / lf)} return</span></dd>
+    <dt>Cost of ${weekly} round trips a week</dt><dd>${fmtMoney(seatsYr * cps)} a year<span class="sub">${fmtInt(seatsYr)} seats${sized ? ` on the ${esc(sized.type)}` : ""}</span></dd>
+    <dt>Passengers needed a year</dt><dd>${fmtInt(need3x)}<span class="sub">at that fare</span></dd></dl>
     <p class="small">Cost = about ${c.hrs.toFixed(1)} airborne hours a flight × the cost per hour airlines report for a ${fmtInt(seats)}-seat aircraft (Form 41), plus the average overheads of American, Delta and United. Fitted on domestic flying, so read long-haul results as an order of magnitude.</p>`;
 }
 function aircraftBlock(D, dist, A, B) {
@@ -466,9 +477,9 @@ function aircraftBlock(D, dist, A, B) {
   const planes = D.meta.aircraft.filter((a) => usable(a) >= dist);
   if (!planes.length) return "";
   const nb = planes.filter((p) => p.kind === "narrowbody" || p.kind === "regional");
-  const list = (ps) => ps.map((p) => `${esc(p.type)} (${fmtInt(p.seats)} seats)`).join(", ");
-  if (nb.length) return `<p class="small">Single-aisle jets that can fly ${fmtMi(dist)} within 90% of its published range: ${list(nb)}. A widebody would only make sense on a very large market.</p>`;
-  return `<p class="small">No single-aisle jet can fly ${fmtMi(dist)} within 90% of its published range. Widebodies that can: ${list(planes)}. The 90% rule is cautious: airlines stretch some types further on light loads (United has flown San Francisco–Adelaide, about 8,080 mi, on a Boeing 787-9).</p>`;
+  const list = (ps) => `<ul class="planes">${ps.map((p) => `<li><span>${esc(p.type)}</span><span class="n">${fmtInt(p.seats)} seats</span></li>`).join("")}</ul>`;
+  if (nb.length) return `<h3>Aircraft that can fly it</h3>${list(nb)}<p class="small">Single-aisle jets that can fly ${fmtMi(dist)} within 90% of their published range. A widebody would only make sense on a very large market.</p>`;
+  return `<h3>Aircraft that can fly it</h3>${list(planes)}<p class="small">No single-aisle jet can fly ${fmtMi(dist)} within 90% of its published range; these widebodies can. The 90% rule is cautious: airlines stretch some types further on light loads (United has flown San Francisco–Adelaide, about 8,080 mi, on a Boeing 787-9).</p>`;
 }
 function percentile(q, p) {
   let i = 0;
@@ -494,6 +505,10 @@ export function checkRoute(D, A, B) {
   TURBOPROPS = D.meta.turboprops || [];
   DREF = D;
   const dist = haversine(A, B);
+  // two codes for one airfield (FAA and IATA codes, e.g. 61B and BLD): nothing to fly
+  if (A.i === B.i || dist < 1) {
+    return `${header(A, B, dist, badge("info", "Same airport"))}<p class="confidence">${A.i === B.i ? `Both ends are ${esc(A.i)}.` : `${esc(A.i)} and ${esc(B.i)} are two codes for the same airfield (${esc(A.n || B.n)}).`} Pick two different airports to check a route.</p>`;
+  }
   const domestic = D.served.has(A.i) && D.served.has(B.i);
   if (domestic) return checkDomestic(D, A, B, dist);
   if (US_CODES.has(A.co) !== US_CODES.has(B.co)) return checkInternational(D, A, B, dist);
