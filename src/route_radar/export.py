@@ -387,4 +387,7 @@ def run() -> None:
     print(f"[export] {len(index)} airline files, {len(pair_obj['rows']):,} pairs, {len(intl_rows):,} intl routes")
     from . import export_global
     acc = export_global.run()
+    gled = ledger.run_global(SITE_DATA)
+    print(f"[export] global ledger: {sum(b['n'] for b in gled['books'])} frozen region picks, "
+          f"{'pending' if gled['books'] and gled['books'][0]['pending'] else 'scored'}")
     print(f"[export] global: {acc['training_routes']:,} training routes, {acc['pairs_scored']:,} pairs scored")

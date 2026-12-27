@@ -64,6 +64,11 @@ jobs:
             git push
             echo "changed=true" >> "$GITHUB_OUTPUT"
           fi
+      - name: Timestamp new forecast lists (one release per frozen ledger file)
+        if: steps.commit.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/release_ledgers.sh
 
   deploy:
     needs: refresh

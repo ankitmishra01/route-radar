@@ -83,3 +83,46 @@ def run(con: duckdb.DuckDBPyConnection, site_data: Path, national: dict, tb: dic
     index = {"latest_data": latest, "latest_data_label": _ym_label(latest), "books": books[::-1]}
     (site_data / "ledger" / "index.json").write_text(json.dumps(index, separators=(",", ":")))
     return index
+
+
+GLOBAL_PER_REGION = 5  # top picks frozen per world region
+GLOBAL_MIN_PAX = 10_000  # same "regular route" bar the region lists use
+
+
+def run_global(site_data: Path) -> dict:
+    """Freeze each region's top picks from global/ideas.json once per data year, and score them.
+
+    A pick comes true when a later year of published passenger counts (observed.json) shows the
+    pair at GLOBAL_MIN_PAX or more. Until a source publishes a year after the frozen one, the
+    book is pending. Like the US lists, a written file is never rewritten.
+    """
+    led = site_data / "ledger"
+    led.mkdir(parents=True, exist_ok=True)
+    ideas = json.loads((site_data / "global" / "ideas.json").read_text())
+    obs = json.loads((site_data / "global" / "observed.json").read_text())
+    year = ideas["year"]
+    path = led / f"global-{year}.json"
+    if not path.exists():
+        path.write_text(json.dumps({
+            "data_year": year, "published": dt.date.today().isoformat(),
+            "rule": f"a covering source counts at least {GLOBAL_MIN_PAX:,} passengers a year on the pair, "
+                    f"in a year after {year}",
+            "regions": [{"key": r["key"], "name": r["name"],
+                         "picks": [{"a": a, "b": b, "pax_est": pax, "p": p}
+                                   for a, b, pax, p, _ in r["rows"][:GLOBAL_PER_REGION]]}
+                        for r in ideas["regions"]]}, indent=1))
+    ci = {c: i for i, c in enumerate(obs["cols"])}
+    seen = {tuple(sorted((r[ci["a"]], r[ci["b"]]))): r[ci["pax"]] for r in obs["rows"]}
+    books = []
+    for f in sorted(led.glob("global-[0-9][0-9][0-9][0-9].json")):
+        s = json.loads(f.read_text())
+        pending = obs["year"] <= s["data_year"]
+        regions = [{**r, "picks": [{**p, "pax_seen": None if pending else seen.get(tuple(sorted((p["a"], p["b"]))))}
+                                   for p in r["picks"]]} for r in s["regions"]]
+        n = sum(len(r["picks"]) for r in regions)
+        hits = 0 if pending else sum(1 for r in regions for p in r["picks"] if (p["pax_seen"] or 0) >= GLOBAL_MIN_PAX)
+        books.append({"file": f.name, "data_year": s["data_year"], "published": s["published"], "rule": s["rule"],
+                      "observed_year": obs["year"], "pending": pending, "n": n, "hits": hits, "regions": regions})
+    index = {"books": books[::-1]}
+    (led / "global-index.json").write_text(json.dumps(index, separators=(",", ":")))
+    return index

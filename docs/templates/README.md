@@ -81,6 +81,17 @@ The models were tested twice, each time trained only on what was known at the te
 
 **Are the dollar figures right?** The {sz_n} routes airlines launched after the {test_window} window were sized with that window's data and compared with what they carried in {outcome_window}. The median estimate was {sz_med} actual passengers. Single routes vary a lot: {sz_within} of estimates were within 1.5× of the truth. Routes estimated to make money did so {sz_pp} of the time, against {sz_pn} for routes estimated to lose, so the site shows a **chance of making money**, measured on those launches: the share of routes with a similar estimated margin that made money.
 
+### Forecast record
+
+Backtests can be tuned after the fact, so Route Radar also publishes picks *before* the outcome is known and scores them later. Each list is frozen in `site/data/ledger/`, attached to a GitHub release with its SHA-256 when published, and `route-radar verify` fails if a published list ever changes.
+
+| List | Published | Picks | Counts as a hit when | Status |
+|---|---|---|---|---|
+| Airline launch picks (US and Canada–US), data through {fr_us_thru} | {fr_us_pub} | {fr_us_n} | {fr_us_rule} | {fr_us_status} |
+| World region picks, from {fr_g_year} counts | {fr_g_pub} | {fr_g_n} | {fr_g_rule} | {fr_g_status} |
+
+The site's **Track record** panel shows every pick and its result as data arrives.
+
 ## How it works
 
 **Data, all free and public:**

@@ -88,6 +88,17 @@ The baseline edges the model on average precision for launches in Oct 2022 – S
 
 **Are the dollar figures right?** The 587 routes airlines launched after the Oct 2023 – Sep 2024 window were sized with that window's data and compared with what they carried in Oct 2025 – Sep 2026. The median estimate was 5% below actual passengers. Single routes vary a lot: 21% of estimates were within 1.5× of the truth. Routes estimated to make money did so 65% of the time, against 32% for routes estimated to lose, so the site shows a **chance of making money**, measured on those launches: the share of routes with a similar estimated margin that made money.
 
+### Forecast record
+
+Backtests can be tuned after the fact, so Route Radar also publishes picks *before* the outcome is known and scores them later. Each list is frozen in `site/data/ledger/`, attached to a GitHub release with its SHA-256 when published, and `route-radar verify` fails if a published list ever changes.
+
+| List | Published | Picks | Counts as a hit when | Status |
+|---|---|---|---|---|
+| Airline launch picks (US and Canada–US), data through Sep 2026 | 2026-12-26 | 36 (2 more withdrawn on publication day, kept with the reason) | at least 8 departures a month for at least 3 months after Sep 2026 | no months of data after Sep 2026 yet, so none is scored |
+| World region picks, from 2024 counts | 2026-12-27 | 40 | a covering source counts at least 10,000 passengers a year on the pair, in a year after 2024 | waiting for sources to publish totals after 2024 |
+
+The site's **Track record** panel shows every pick and its result as data arrives.
+
 ## How it works
 
 **Data, all free and public:**

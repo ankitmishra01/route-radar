@@ -219,6 +219,20 @@ async function initTrack(D) {
       <p class="small">A pick counts as launched when an airline schedules ${esc(b.rule)} (for US picks, it must be the airline named). Each list is saved in the public repository on the day it is published, so any later edit would show in its history.</p>
       ${wd.length ? `<p class="small">Withdrawn (struck through, not counted): ${wd.map((p) => esc(`${p.us}–${p.ca}`)).join(" and ")}, on ${esc(fmtDate(wd[0].withdrawn.date))}. ${esc(wd[0].withdrawn.why)}</p>` : ""}
     </div>`;
+  }).join("") + await worldBooks();
+}
+
+/** The world region picks, frozen the same way and scored when a later year of counts is published. */
+async function worldBooks() {
+  const G = await getJSON("data/ledger/global-index.json").catch(() => null);
+  if (!G || !G.books.length) return "";
+  return G.books.map((b) => {
+    const rows = b.regions.map((r) => `<div class="hit-row"><div class="hit-name"><b>${esc(r.name)}</b><span>top ${fmtInt(r.picks.length)}</span></div><span class="hit-picks">${
+      r.picks.map((p) => `<span class="pick${(p.pax_seen || 0) >= 10000 ? " hit" : ""}" title="${esc(`${fmtPct(p.p, 0)} chance comparable pairs have a nonstop; about ${fmtInt(p.pax_est)} passengers a year estimated${p.pax_seen != null ? `; ${fmtInt(p.pax_seen)} counted` : ""}`)}">${esc(`${p.a}–${p.b}`)}</span>`).join("")}</span></div>`).join("");
+    const head = b.pending
+      ? `<b>${fmtInt(b.n)} world picks</b>, frozen ${esc(fmtDate(b.published))} from ${b.data_year} counts. They are checked when the statistics agencies publish ${b.data_year + 1} totals.`
+      : `<b>${fmtInt(b.hits)} of ${fmtInt(b.n)}</b> world picks launched, checked against ${b.observed_year} counts. Frozen ${esc(fmtDate(b.published))}.`;
+    return `<div class="track-book"><p class="track-head">${head}</p>${rows}<p class="small">A world pick counts when ${esc(b.rule)}.</p></div>`;
   }).join("");
 }
 const ymLabel = (ym) => new Date(Math.floor(ym / 100), ym % 100 - 1, 1).toLocaleDateString("en-US", { month: "short", year: "numeric" });
@@ -244,10 +258,11 @@ function initRail() {
   set("checker");
 }
 
-/** Three reasons to trust the numbers, all read from the published data, none typed. */
+/** Reasons to trust the numbers, all read from the published data, none typed. */
 async function initProof(D) {
-  const [wn, chk, acc] = await Promise.all([getJSON("data/global/network.json"), d3.json("data/checks.json").catch(() => null),
-    getJSON("data/global/accuracy.json")]);
+  const [wn, chk, acc, L, G] = await Promise.all([getJSON("data/global/network.json"), d3.json("data/checks.json").catch(() => null),
+    getJSON("data/global/accuracy.json"), getJSON("data/ledger/index.json").catch(() => null),
+    getJSON("data/ledger/global-index.json").catch(() => null)]);
   const agencies = new Set(wn.sources.map((s) => (s.startsWith("T100") ? "T100" : s))).size;
   const auc = d3.median(acc.exists_holdout, (r) => r.auc);
   const items = [
@@ -255,6 +270,16 @@ async function initProof(D) {
     [fmtInt(wn.n_published_all), `routes with ${wn.year} passenger counts from ${agencies} national statistics agencies${chk ? `, with ${fmtInt(chk.n)} automated data checks on every build` : ""}`, "#method"],
     [`${Math.round(auc * 100)} in 100`, `times the model ranked a real route above a pair nobody flies, tested on whole regions it never saw (${acc.exists_holdout.map((r) => r.region.replace(/ \(.*\)/, "")).join(", ")})`, "#method"],
   ];
+  const us = L && L.books.length ? L.books[L.books.length - 1] : null;  // the oldest list is scored first
+  if (us) {
+    const n = L.books.reduce((s, b) => s + b.us.length + b.canada.length - (b.n_withdrawn || 0), 0) +
+      (G ? G.books.reduce((s, b) => s + b.n, 0) : 0);
+    const hits = L.books.reduce((s, b) => s + b.hits_us + b.hits_canada, 0) + (G ? G.books.reduce((s, b) => s + b.hits, 0) : 0);
+    const first = us.data_through % 100 > 9 ? us.data_through + 91 : us.data_through + 3;  // three months of newer data
+    items.push([fmtInt(n), hits || us.months_of_new_data >= 3
+      ? `predictions frozen in public since ${fmtDate(us.published)}; ${fmtInt(hits)} have come true so far`
+      : `route predictions frozen in public on ${fmtDate(us.published)} and scored as new data arrives; the first check comes with the ${ymLabel(first)} data`, "#track"]);
+  }
   document.getElementById("proof-list").innerHTML = items.map(([big, txt, href]) =>
     `<li><a href="${href}"><b>${esc(big)}</b><span>${esc(txt)}</span></a></li>`).join("");
 }

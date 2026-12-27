@@ -4,9 +4,10 @@ from pathlib import Path
 import pytest
 
 DB = Path(__file__).resolve().parents[1] / "data" / "route_radar.duckdb"
-pytestmark = pytest.mark.skipif(not DB.exists(), reason="needs the built database")
+needs_db = pytest.mark.skipif(not DB.exists(), reason="needs the built database")
 
 
+@needs_db
 def test_launch_rule():
     import duckdb
     from route_radar.ledger import _launched
@@ -21,3 +22,27 @@ def test_launch_rule():
     assert _launched(con, "monthly", "a", "b", a, b, 209912, brand) is None
     # a pair nobody flies
     assert _launched(con, "monthly", "a", "b", "AAA", "ZZZ", 201801) is None
+
+
+def test_global_ledger_frozen_and_scored(tmp_path):
+    """World picks are written once, stay pending until a later year exists, then count real routes."""
+    import json
+    from route_radar.ledger import run_global
+    g = tmp_path / "global"
+    g.mkdir()
+    ideas = {"year": 2024, "regions": [{"key": "af", "name": "Africa",
+                                        "rows": [["CPT", "MAD", 400000, 0.6, 5000], ["CDG", "CPT", 300000, 0.7, 5800]]}]}
+    (g / "ideas.json").write_text(json.dumps(ideas))
+    (g / "observed.json").write_text(json.dumps({"year": 2024, "cols": ["a", "b", "pax", "src"], "rows": []}))
+    first = run_global(tmp_path)["books"][0]
+    assert first["pending"] and first["n"] == 2 and first["hits"] == 0
+    frozen = (tmp_path / "ledger" / "global-2024.json").read_text()
+    # new ideas the next run must not overwrite the frozen file
+    ideas["regions"][0]["rows"] = [["JNB", "LIS", 1, 0.1, 1]]
+    (g / "ideas.json").write_text(json.dumps(ideas))
+    (g / "observed.json").write_text(json.dumps({"year": 2025, "cols": ["a", "b", "pax", "src"],
+                                                 "rows": [["MAD", "CPT", 52000, "ESTAT"], ["CDG", "CPT", 900, "ESTAT"]]}))
+    idx = run_global(tmp_path)
+    assert (tmp_path / "ledger" / "global-2024.json").read_text() == frozen
+    book = [b for b in idx["books"] if b["file"] == "global-2024.json"][0]
+    assert not book["pending"] and book["hits"] == 1  # CPT-MAD at 52,000 counts; CDG-CPT at 900 does not

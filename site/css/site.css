@@ -403,7 +403,8 @@ button.btn-quiet:hover { background: var(--water); }
 
 /* proof strip under the opening map */
 .proof { background: var(--paper); border-bottom: 1px solid var(--rule); }
-.proof ul { list-style: none; margin: 0 auto; padding: 22px 40px; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 32px; max-width: 1360px; }
+.proof ul { list-style: none; margin: 0 auto; padding: 22px 40px; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 28px; max-width: 1360px; }
+@media (max-width: 1180px) { .proof ul { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .proof a { display: block; color: inherit; text-decoration: none; border-left: 3px solid var(--course); padding-left: 14px; }
 .proof a:hover b, .proof a:focus-visible b { text-decoration: underline; }
 .proof b { display: block; font: 700 30px/1.1 var(--font-cond); color: var(--ink); margin-bottom: 4px; }

@@ -1,0 +1,295 @@
+{
+ "data_year": 2024,
+ "published": "2026-12-27",
+ "rule": "a covering source counts at least 10,000 passengers a year on the pair, in a year after 2024",
+ "regions": [
+  {
+   "key": "af",
+   "name": "Africa",
+   "picks": [
+    {
+     "a": "CPT",
+     "b": "MAD",
+     "pax_est": 410000,
+     "p": 0.592
+    },
+    {
+     "a": "CDG",
+     "b": "CPT",
+     "pax_est": 303000,
+     "p": 0.692
+    },
+    {
+     "a": "JNB",
+     "b": "MAD",
+     "pax_est": 417000,
+     "p": 0.498
+    },
+    {
+     "a": "ACC",
+     "b": "CDG",
+     "pax_est": 208000,
+     "p": 0.682
+    },
+    {
+     "a": "CDG",
+     "b": "HRG",
+     "pax_est": 212000,
+     "p": 0.625
+    }
+   ]
+  },
+  {
+   "key": "sas",
+   "name": "South Asia",
+   "picks": [
+    {
+     "a": "DEL",
+     "b": "PEK",
+     "pax_est": 354000,
+     "p": 0.797
+    },
+    {
+     "a": "DEL",
+     "b": "TRZ",
+     "pax_est": 253000,
+     "p": 0.961
+    },
+    {
+     "a": "BER",
+     "b": "DEL",
+     "pax_est": 289000,
+     "p": 0.706
+    },
+    {
+     "a": "ATQ",
+     "b": "AUH",
+     "pax_est": 307000,
+     "p": 0.614
+    },
+    {
+     "a": "DEL",
+     "b": "LAX",
+     "pax_est": 250000,
+     "p": 0.722
+    }
+   ]
+  },
+  {
+   "key": "me",
+   "name": "Middle East",
+   "picks": [
+    {
+     "a": "BER",
+     "b": "DXB",
+     "pax_est": 773000,
+     "p": 0.81
+    },
+    {
+     "a": "IST",
+     "b": "TLV",
+     "pax_est": 660000,
+     "p": 0.897
+    },
+    {
+     "a": "AYT",
+     "b": "DXB",
+     "pax_est": 427000,
+     "p": 0.797
+    },
+    {
+     "a": "AYT",
+     "b": "DOH",
+     "pax_est": 362000,
+     "p": 0.86
+    },
+    {
+     "a": "DXB",
+     "b": "HEL",
+     "pax_est": 288000,
+     "p": 0.75
+    }
+   ]
+  },
+  {
+   "key": "eas",
+   "name": "East and South-East Asia",
+   "picks": [
+    {
+     "a": "DEL",
+     "b": "PEK",
+     "pax_est": 354000,
+     "p": 0.797
+    },
+    {
+     "a": "TNA",
+     "b": "TPE",
+     "pax_est": 268000,
+     "p": 0.718
+    },
+    {
+     "a": "BKK",
+     "b": "FCO",
+     "pax_est": 277000,
+     "p": 0.696
+    },
+    {
+     "a": "BER",
+     "b": "ICN",
+     "pax_est": 240000,
+     "p": 0.775
+    },
+    {
+     "a": "PER",
+     "b": "TPE",
+     "pax_est": 187000,
+     "p": 0.91
+    }
+   ]
+  },
+  {
+   "key": "eu",
+   "name": "Europe",
+   "picks": [
+    {
+     "a": "BER",
+     "b": "DXB",
+     "pax_est": 773000,
+     "p": 0.81
+    },
+    {
+     "a": "IST",
+     "b": "TLV",
+     "pax_est": 660000,
+     "p": 0.897
+    },
+    {
+     "a": "AYT",
+     "b": "BJV",
+     "pax_est": 814000,
+     "p": 0.491
+    },
+    {
+     "a": "AYT",
+     "b": "MXP",
+     "pax_est": 455000,
+     "p": 0.86
+    },
+    {
+     "a": "AYT",
+     "b": "FCO",
+     "pax_est": 415000,
+     "p": 0.874
+    }
+   ]
+  },
+  {
+   "key": "lat",
+   "name": "Latin America",
+   "picks": [
+    {
+     "a": "SCL",
+     "b": "VCP",
+     "pax_est": 850000,
+     "p": 0.843
+    },
+    {
+     "a": "DFW",
+     "b": "LIM",
+     "pax_est": 420000,
+     "p": 0.765
+    },
+    {
+     "a": "EZE",
+     "b": "VCP",
+     "pax_est": 350000,
+     "p": 0.898
+    },
+    {
+     "a": "HAV",
+     "b": "JFK",
+     "pax_est": 497000,
+     "p": 0.561
+    },
+    {
+     "a": "LIM",
+     "b": "ORD",
+     "pax_est": 507000,
+     "p": 0.528
+    }
+   ]
+  },
+  {
+   "key": "nam",
+   "name": "US and Canada",
+   "picks": [
+    {
+     "a": "DFW",
+     "b": "LIM",
+     "pax_est": 420000,
+     "p": 0.765
+    },
+    {
+     "a": "HAV",
+     "b": "JFK",
+     "pax_est": 497000,
+     "p": 0.561
+    },
+    {
+     "a": "LIM",
+     "b": "ORD",
+     "pax_est": 507000,
+     "p": 0.528
+    },
+    {
+     "a": "EWR",
+     "b": "HAV",
+     "pax_est": 454000,
+     "p": 0.567
+    },
+    {
+     "a": "MEX",
+     "b": "SAN",
+     "pax_est": 397000,
+     "p": 0.639
+    }
+   ]
+  },
+  {
+   "key": "oc",
+   "name": "Oceania",
+   "picks": [
+    {
+     "a": "PER",
+     "b": "TPE",
+     "pax_est": 187000,
+     "p": 0.91
+    },
+    {
+     "a": "BNE",
+     "b": "CGK",
+     "pax_est": 213000,
+     "p": 0.603
+    },
+    {
+     "a": "CPT",
+     "b": "SYD",
+     "pax_est": 234000,
+     "p": 0.438
+    },
+    {
+     "a": "CPT",
+     "b": "MEL",
+     "pax_est": 232000,
+     "p": 0.432
+    },
+    {
+     "a": "AUH",
+     "b": "BNE",
+     "pax_est": 128000,
+     "p": 0.613
+    }
+   ]
+  }
+ ]
+}

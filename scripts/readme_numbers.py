@@ -73,6 +73,21 @@ def main() -> None:
         g_within=pct(m["global"]["bands"]["far"]["within_band"], 0),
         g_lo=f"{m['global']['bands']['far']['p10']:.2f}", g_hi=f"{m['global']['bands']['far']['p90']:.2f}",
     )
+    led = json.loads((ROOT / "site/data/ledger/index.json").read_text())
+    gled = json.loads((ROOT / "site/data/ledger/global-index.json").read_text())
+    b0, g0 = led["books"][0], gled["books"][0]
+    n_wd = b0.get("n_withdrawn", 0)
+    n_us = len(b0["us"]) + len(b0.get("canada", [])) - n_wd
+    scored = [x for x in b0["us"] + b0.get("canada", []) if x.get("launched") is not None]
+    vals.update(
+        fr_us_n=str(n_us) + (f" ({n_wd} more withdrawn on publication day, kept with the reason)" if n_wd else ""), fr_us_pub=b0["published"], fr_us_thru=b0["data_through_label"],
+        fr_us_rule=b0["rule"],
+        fr_us_status=(f"{sum(1 for x in scored if x['launched'])} of {len(scored)} scored picks have launched"
+                      if scored else f"no months of data after {b0['data_through_label']} yet, so none is scored"),
+        fr_g_n=str(g0["n"]), fr_g_pub=g0["published"], fr_g_year=str(g0["data_year"]), fr_g_rule=g0["rule"],
+        fr_g_status=("waiting for sources to publish totals after " + str(g0["data_year"]) if g0["pending"]
+                     else f"{g0['hits']} of {g0['n']} have reached that level"),
+    )
     tpl = (ROOT / "docs/templates/README.md").read_text()
     out = re.sub(r"\{(\w+)\}", lambda mm: vals[mm.group(1)] if mm.group(1) in vals else mm.group(0), tpl)
     left = re.findall(r"\{(\w+)\}", out)

@@ -365,15 +365,17 @@ def run() -> int:
     import subprocess
     led_dir = SITE_DATA / "ledger"
     books = sorted(led_dir.glob("[0-9][0-9][0-9][0-9]-[0-9][0-9].json")) if led_dir.exists() else []
+    gbooks = sorted(led_dir.glob("global-[0-9][0-9][0-9][0-9].json")) if led_dir.exists() else []
     changed = []
-    for f in books:
+    for f in books + gbooks:
         rel = str(f.relative_to(SITE_DATA.parents[1]))
         tracked = subprocess.run(["git", "ls-files", "--error-unmatch", rel], cwd=SITE_DATA.parents[1], capture_output=True).returncode == 0
         if tracked:  # the picks, date and rule are frozen; only dated withdrawals may be added
             old = json.loads(subprocess.run(["git", "show", f"HEAD:{rel}"], cwd=SITE_DATA.parents[1],
                                             capture_output=True, text=True).stdout)
             new = json.loads(f.read_text())
-            frozen = ("us", "canada", "published", "data_through", "rule")
+            frozen = ("regions", "published", "data_year", "rule") if f.name.startswith("global-") else \
+                ("us", "canada", "published", "data_through", "rule")
             if any(old.get(k) != new.get(k) for k in frozen) or \
                     any(w not in new.get("withdrawn", []) for w in old.get("withdrawn", [])):
                 changed.append(f.name)
@@ -381,9 +383,15 @@ def run() -> int:
     same = all(len(b["us"]) == len(json.loads((led_dir / b["file"]).read_text())["us"]) and
                [(p["a"], p["b"]) for p in b["us"]] == [(p["a"], p["b"]) for p in json.loads((led_dir / b["file"]).read_text())["us"]]
                for b in idx["books"])
+    gidx = json.loads((led_dir / "global-index.json").read_text()) if (led_dir / "global-index.json").exists() else {"books": []}
+    gsame = len(gidx["books"]) == len(gbooks) and all(
+        [(p["a"], p["b"]) for r in b["regions"] for p in r["picks"]] ==
+        [(p["a"], p["b"]) for r in json.loads((led_dir / b["file"]).read_text())["regions"] for p in r["picks"]]
+        for b in gidx["books"])
     rec("14", "Track record: frozen pick lists unchanged in git, site scores read from them",
-        "PASS" if books and not changed and same and len(idx["books"]) == len(books) else "CHECK",
-        f"{len(books)} list(s); changed after publishing: {changed or 'none'}; index matches files: {same}")
+        "PASS" if books and gbooks and not changed and same and gsame and len(idx["books"]) == len(books) else "CHECK",
+        f"{len(books)} US/Canada list(s) and {len(gbooks)} world list(s); changed after publishing: {changed or 'none'}; "
+        f"index matches files: {same and gsame}")
 
     # (11, 17) Statistics Canada airport traffic: matched by name to the right codes, drops listed
     ca = json.loads((SITE_DATA / "canada_airports.json").read_text())
