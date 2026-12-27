@@ -144,3 +144,10 @@ export function servedNearby(G, A, B, minPax = 10000) {
   }
   return best;
 }
+
+/** People travelling the pair today with a connection: the nonstop estimate with the measured
+ * first-nonstop effect taken out (passengers grow by e^effect when a first nonstop starts; the
+ * effect is a difference-in-differences on real US launches, meta.effects.stimulation). */
+export function travelToday(pax, effects) {
+  return pax / Math.exp(effects.stimulation.effect);
+}

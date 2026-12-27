@@ -4,7 +4,7 @@ import {
   pairSeason, scoreLaunch, showTip, sizeRoute, topReasons, MONTHS, routeCost, breakEvenLf, brandOdRev, perimeterBreak, usable,
 } from "./util.js";
 import { downloadWorkbook, newBase } from "./workbook.js";
-import { distMi, estimate, loadGlobal, nearActive, oneStop, servedNearby } from "./global.js";
+import { distMi, estimate, loadGlobal, nearActive, oneStop, servedNearby, travelToday } from "./global.js";
 import { resolve } from "./search.js";
 import { bindEcon, compute, econPanel, fareEstimate } from "./econ.js";
 
@@ -558,19 +558,24 @@ async function checkGlobal(D, A, B, dist) {
       : need && e.lo >= need ? ["good", "Big enough for a regular nonstop"]
       : need && e.pax >= need ? ["warn", "Could fill a minimal nonstop"] : ["bad", "Probably too small for a nonstop"];
     html = header(A, B, dist, badge(verdict[0], verdict[1]));
+    const st = D.meta.effects.stimulation, grow = Math.exp(st.effect) - 1;
+    const today = [e.pax, e.lo, e.hi].map((v) => round(travelToday(v, D.meta.effects)));
     html += figures([[fmtInt(round(e.pax)), "passengers a year if a regular nonstop ran"],
-      [`${fmtInt(round(e.lo))}–${fmtInt(round(e.hi))}`, "likely range"], [odds, "comparable pairs with a nonstop"]]);
+      [`${fmtInt(round(e.lo))}–${fmtInt(round(e.hi))}`, "likely range"],
+      [`about ${fmtInt(today[0])}`, "travel it today with a connection (estimate)"],
+      [odds, "comparable pairs with a nonstop"]]);
     const seen = coveringSource(G, e.A, e.B);
     const shared = SHARED[e.A.iata] || SHARED[e.B.iata];
     const nb = servedNearby(G, e.A, e.B);
     if (nb) html += `<p class="confidence"><b>The two cities are already linked.</b> ${esc(nb.a)}–${esc(nb.b)}, between airports within 80 km of these two, carried ${fmtInt(nb.pax)} passengers in ${G.obsYear} (${esc(SRC_NAME[nb.src] || nb.src)}). A nonstop on this exact pair would mostly split that traffic.</p>`;
-    if (seen && shared) html += `<p class="confidence"><b>Not counted separately.</b> ${esc(shared.note)}; check the pair with ${esc(shared.with)} for the published figure. The figures above are what a regular nonstop would carry.</p>`;
-    else if (seen) html += `<p class="confidence"><b>No regular nonstop in ${G.obsYear}.</b> ${esc(seen.name)} counts passengers on every route to and from ${esc(D.countryName[seen.cc] || seen.cc)} and shows none on this pair (or fewer than 1,000 in the year). The figures above are what a regular nonstop would carry.</p>`;
+    if (seen && shared) html += `<p class="confidence"><b>Not counted separately.</b> ${esc(shared.note)}; check the pair with ${esc(shared.with)} for the published figure. The first two figures are what a regular nonstop would carry.</p>`;
+    else if (seen) html += `<p class="confidence"><b>No regular nonstop in ${G.obsYear}.</b> ${esc(seen.name)} counts passengers on every route to and from ${esc(D.countryName[seen.cc] || seen.cc)} and shows none on this pair (or fewer than 1,000 in the year). The first two figures are what a regular nonstop would carry.</p>`;
     const ioCc = (G.model.intl_only || []).includes(e.A.cc) && e.A.cc === e.B.cc ? e.A.cc : null;
     const why = ioCc ? `Estimated: ${esc(D.countryName[ioCc] || ioCc)} publishes passengers on its international routes only${ioCc === "NO" ? " (Eurostat marks its domestic routes confidential)" : ""}, so a nonstop may already fly.`
       : "Estimated: no published count of passengers exists for this pair, and neither country publishes route statistics, so a nonstop may already fly.";
     html += `<p class="confidence">${seen ? "How the estimate works:" : why} Learned from ${fmtInt(G.acc.training_routes)} routes flown in ${G.obsYear} in the US, UK, Europe, Brazil, Australia, India and Taiwan (population near each airport, income, airport size, distance, how many reporting countries each airport already reaches, and how many are within its reach). On regions the model never saw, 8 in 10 real routes fell inside the likely range. Passengers are both directions, including people connecting onward.</p>`;
     const notes = [];
+    notes.push(`Travel today: without a nonstop, people still make this trip by changing planes. A first nonstop grows travel between two airports by about ${fmtPct(grow)} (${fmtPct(Math.exp(st.lo) - 1)}–${fmtPct(Math.exp(st.hi) - 1)}, measured on ${fmtInt(st.n_treated)} US airport pairs that gained one), so about ${fmtInt(today[0])} a year (${fmtInt(today[1])}–${fmtInt(today[2])}) likely travel it today. This is the nonstop figure with that growth taken out, not a count: no free source counts connecting trips between these airports, and the ${fmtPct(grow)} comes from US routes.${unlike ? " Few pairs like this one have a nonstop, so this is an upper bound too." : ""}${nb ? ` Some of these travellers already fly ${nb.a}–${nb.b} nearby.` : ""}`);
     if (e.remote) notes.push(`Neither airport's country publishes route statistics, so the "comparable pairs" figure is corrected upward by how far the model fell short when whole regions were hidden from it (Asia, Africa, Latin America and Oceania together). For the most isolated places it may still be low.`);
     if (unlike) notes.push(`Fewer than ${UNLIKE * 100} in 100 pairs like this one (similar size, income and distance) have a regular nonstop, so few real routes resemble it. The passenger figure is what such a route would carry if it behaved like flown routes; treat it as an upper-bound sketch, not a forecast.`);
     if (small && need) {

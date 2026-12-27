@@ -1,6 +1,6 @@
 // Checks the browser's tree evaluator against sklearn's own predictions (accuracy.json samples).
 import { readFileSync } from "node:fs";
-import { predict } from "../site/js/global.js";
+import { predict, travelToday } from "../site/js/global.js";
 import { compute } from "../site/js/econ.js";
 const dir = new URL("../site/data/global/", import.meta.url);
 const J = (f) => JSON.parse(readFileSync(new URL(f, dir)));
@@ -32,5 +32,8 @@ for (const dist of [3000, 7852, 10576]) {
     if (Math.abs(atBe.revFl / atBe.costFl - 1) > 1e-9) econOk = false;
   }
 }
-console.log(JSON.stringify({ n: acc.samples.length, off, worst_pax_rel: worstP, worst_exists_abs: worstE, economics_close: econOk }));
+// Travel today = nonstop estimate / (1 + measured first-nonstop growth); tied to meta.effects.
+const tt = travelToday(176000, meta.effects), ttOk = Math.abs(tt * Math.exp(meta.effects.stimulation.effect) - 176000) < 1e-6 && tt < 176000;
+econOk = econOk && ttOk;
+console.log(JSON.stringify({ travel_today_ok: ttOk, n: acc.samples.length, off, worst_pax_rel: worstP, worst_exists_abs: worstE, economics_close: econOk }));
 process.exit(off <= acc.samples.length * 0.02 && worstP < 0.05 && worstE < 0.01 && econOk ? 0 : 1);
