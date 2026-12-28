@@ -1,7 +1,7 @@
 // India and Europe pages: every route a public source counts there, the likeliest new nonstops and
 // every airport, with an estimated profit for each route at one airline's published costs and fares.
 // No source here says which airline flies a route, so each route is one market (all airlines).
-import { esc, fmtInt, fmtMi, fmtMoney, fmtPct, getJSON } from "./util.js";
+import { CSV_BTN, bindCSV, esc, fmtInt, fmtMi, fmtMoney, fmtPct, getJSON } from "./util.js";
 import { loadGlobal } from "./global.js";
 import { bestPlan, compute, fareEstimate } from "./econ.js";
 
@@ -109,6 +109,21 @@ export async function initMarket(D, onPick) {
     document.getElementById("mk-method").innerHTML = `How the profit is estimated: for each route, the aircraft and weekly schedule that make the most money carrying its passengers, filling at most the chosen airline's own share of seats, ${l.mix ? `costed on ${esc(l.name)}'s own published cost lines (${esc(l.mix.source)}), sorted into what drives them: per passenger ${fmtPct(l.mix.shares.pax)} (airport and handling, selling), per seat-km ${fmtPct(l.mix.shares.km)} (fuel, navigation), per block hour ${fmtPct(l.mix.shares.hour)} (crew, maintenance, aircraft) and per seat ${fmtPct(l.mix.shares.seat)} (the rest), flying ${esc((l.fleet || []).join(', ') || 'its usual type')}, and priced at US airlines' average fare at that trip length scaled to its ${esc(l.note || "")}` : `using US airlines' measured cost per airborne hour and average fare at that trip length (Form 41, ${esc(String(E.year))}), scaled to ${esc(l.name)}: ${esc(l.note || "published cost per seat-km and revenue per passenger-km")}`}. It is one market-wide estimate, not any airline's real result: real airlines share routes, carry connecting passengers and cargo, and price by season. Passengers: ${key === "in" ? `India's DGCA (international: ${esc(G.when("DGCA"))}; domestic: ${esc(G.when("DGCA", "DEL", "BOM"))})` : `Eurostat (avia_par, ${esc(G.when("ESTAT"))}) and the UK CAA (${esc(G.when("CAA"))})`}${routes.some((r) => r.src === "T100I") ? `, and US DOT T-100 for routes to the US` : ""}. Click any row for the full check.`;
     Object.keys(limit).forEach(draw);
   };
+  // the download: every filtered row, in the table's order, values unformatted, at the chosen cost level
+  const lvlName = () => levels[+lvlSel.value].name;
+  const pair = [["from", "a"], ["from_place", (r) => nm(r.a)], ["to", "b"], ["to_place", (r) => nm(r.b)]];
+  const planCols = [["plane", (r) => r.plan?.a.type], ["round_trips_a_week", (r) => r.plan?.weekly],
+    ["note", (r) => ({ "‡": `over ${LONG} mi: US long-haul costs and fares`, "†": `under ${SHORT} mi: least reliable` })[mark(r)] || ""],
+    ["costs_and_fares_of", lvlName]];
+  const CSV = {
+    new: [...pair, ["domestic", "domestic"], ["distance_mi", "dist"], ["passengers_a_year_if_flown", "pax"], ["comparable_pairs_with_nonstop", "p"],
+      ["est_profit_usd_a_year", "yr"], ["margin", "margin"], ...planCols],
+    routes: [...pair, ["domestic", "domestic"], ["passengers_a_year", "pax"], ["source", "src"], ["includes_through_passengers", "through"],
+      ["distance_mi", "dist"], ["est_profit_usd_a_year", "yr"], ["margin", "margin"], ["status", (r) => (r.margin == null ? "" : status(r.margin)[0])], ...planCols],
+    airports: [["airport", "apt"], ["place", (r) => nm(r.apt)], ["passengers_on_counted_routes", "pax"], ["routes", "n"],
+      ["est_profit_of_its_routes_usd_a_year", "yr"], ["routes_estimated_to_lose_money", "losing"],
+      ["best_new_route", (r) => (r.best ? `${r.best.a}-${r.best.b}` : "")], ["costs_and_fares_of", lvlName]],
+  };
   const PAGE = 25, limit = { new: PAGE, routes: PAGE, airports: PAGE };
   const draw = (k) => {
     const s = spec[k], a = aptIn.value.trim().toUpperCase(), kind = kindSel.value;
@@ -121,7 +136,8 @@ export async function initMarket(D, onPick) {
     host.innerHTML = `<table><thead><tr>${s.cols.map(([h, , fk, n]) =>
       `<th class="${n ? "n" : ""}" data-k="${fk}" ${fk === f ? `aria-sort="${dir > 0 ? "ascending" : "descending"}"` : ""} tabindex="0">${h}${fk === f ? (dir > 0 ? " ↑" : " ↓") : ""}</th>`).join("")}</tr></thead>
       <tbody>${shown.map((r, i) => `<tr tabindex="0" data-i="${i}">${s.cols.map(([, fn, , n]) => `<td class="${n ? "n" : ""}">${fn(r)}</td>`).join("")}</tr>`).join("")}</tbody></table>
-      ${rows.length > shown.length ? `<p class="more-row"><span class="small">Top ${fmtInt(shown.length)} of ${fmtInt(rows.length)}</span> <button type="button" class="ghost more">Show ${fmtInt(Math.min(PAGE * 4, rows.length - shown.length))} more</button></p>` : rows.length ? "" : `<p class="small">Nothing matches. Clear a filter.</p>`}`;
+      ${rows.length > shown.length ? `<p class="more-row"><span class="small">Top ${fmtInt(shown.length)} of ${fmtInt(rows.length)}</span> <button type="button" class="ghost more">Show ${fmtInt(Math.min(PAGE * 4, rows.length - shown.length))} more</button> ${CSV_BTN}</p>` : rows.length ? `<p class="more-row">${CSV_BTN}</p>` : `<p class="small">Nothing matches. Clear a filter.</p>`}`;
+    bindCSV(host, k === "new" ? "new-routes" : k, CSV[k], rows);
     host.querySelector(".more")?.addEventListener("click", () => { limit[k] += PAGE * 4; draw(k); });
     host.querySelectorAll("th").forEach((th) => {
       const go = () => { const fk = th.dataset.k; s.sort = [fk, s.sort[0] === fk ? -s.sort[1] : (["a", "apt"].includes(fk) ? 1 : -1)]; draw(k); };

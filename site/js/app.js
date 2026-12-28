@@ -10,7 +10,7 @@ import { initExplore, relatedLinks } from "./explore.js";
 import { initCanada } from "./canada.js";
 import { initUltra } from "./ultra.js";
 import { periodText, fmtYm } from "./global.js";
-import { esc, fmtInt, fmtMoney, fmtPct, hideTip, showTip, getJSON } from "./util.js";
+import { CSV_BTN, bindCSV, esc, fmtInt, fmtMoney, fmtPct, hideTip, showTip, getJSON } from "./util.js";
 
 /** The months behind a source's count in a file with "windows" (India: domestic or international). */
 function whenOf(D, obj, src, a, b) {
@@ -36,24 +36,37 @@ const loadBrand = (b) => {
   return brandCache.get(b);
 };
 
-// First paint needs only meta and airports. The US pair, international and Canada–US files
-// (~0.8 MB) load only when a US or Canadian airport is checked or a US section comes near:
-// reading D.ready starts them.
-async function loadData() {
-  const [meta, airports] = await Promise.all([d3.json("data/meta.json"), d3.json("data/airports.json")]);
-  const D = { meta, airports, served: new Set() };
-  D.apt = new Map(airports.map((a) => [a.i, a]));
+// First paint needs only meta, plus the airport table (data/airports.json, ~0.6 MB) on pages that
+// draw or name airports from it (apts). The global airport table (~0.55 MB) that ranks search
+// results loads on the first focus of a search box or the first check: reading D.searchReady
+// starts it. The US pair, international and Canada–US files (~2.5 MB) load only when a US or
+// Canadian airport is checked or a US section needs them: reading D.ready starts them (D.tbReady,
+// the Canada–US file alone).
+async function loadData({ apts = false } = {}) {
+  const D = { served: new Set(), apt: new Map(), airports: null };
   // country names for every ISO code (the BTS names cover only countries with US flights)
   const dn = new Intl.DisplayNames(["en"], { type: "region" });
   D.countryName = new Proxy({}, { get: (_, code) => { try { return dn.of(String(code)); } catch { return String(code); } } });
-  // search works at once; the global table (airport sizes) then ranks each city's main airport first
-  D.searchIndex = buildIndex(airports, null, (c) => D.countryName[c]);
-  D.searchReady = getJSON("data/global/airports.json")
-    .then((g) => { D.searchIndex = buildIndex(airports, g, (c) => D.countryName[c]); })
-    .catch(() => {});
+  let aptP = null;
+  D.loadApts = () => (aptP ||= d3.json("data/airports.json").then((airports) => {
+    Object.assign(D, { airports, apt: new Map(airports.map((a) => [a.i, a])) });
+    // search works at once; the global table (airport sizes) then ranks each city's main airport first
+    D.searchIndex = buildIndex(airports, null, (c) => D.countryName[c]);
+    return D;
+  }));
+  const [meta] = await Promise.all([d3.json("data/meta.json"), apts ? D.loadApts() : null]);
+  D.meta = meta;
+  let srch = null;
+  Object.defineProperty(D, "searchReady", { get: () => (srch ||= D.loadApts()
+    .then(() => getJSON("data/global/airports.json"))
+    .then((g) => { D.searchIndex = buildIndex(D.airports, g, (c) => D.countryName[c]); })
+    .catch(() => {})) });
+  let tbP = null;
+  Object.defineProperty(D, "tbReady", { get: () => (tbP ||= Promise.all([getJSON("data/transborder.json"), D.loadApts()])
+    .then(([tb]) => { D.tb = tb; return D; })) });
   let us = null;
   Object.defineProperty(D, "ready", { get: () => (us ||= Promise.all([d3.json("data/pairs.json"), d3.json("data/intl.json"),
-    d3.json("data/transborder.json"), d3.json("data/canada_airports.json")])
+    getJSON("data/transborder.json"), d3.json("data/canada_airports.json"), D.loadApts()])
     .then(([pairs, intl, tb, caApts]) => {
       Object.assign(D, { pairs, intl, tb, caApts });
       const ci = Object.fromEntries(pairs.cols.map((c, i) => [c, i]));
@@ -83,7 +96,10 @@ async function initChecker(D) {
     exploreBtn.hidden = false;
     exploreBtn.click();
   }
-  for (const inp of [from, to]) bindCombo(inp, () => D.searchIndex);
+  for (const inp of [from, to]) {
+    bindCombo(inp, () => D.searchIndex);
+    inp.addEventListener("focus", () => D.searchReady, { once: true });  // rank results by airport size
+  }
   // swap From and To; with only From filled, the button lists that airport's best new routes
   to.removeAttribute("required");
   const submitBtn = document.querySelector("#route-form button[type=submit]");
@@ -340,7 +356,11 @@ async function initIdeas(D, pickRoute) {
     body.innerHTML = !R.rows.length ? `<p class="small">No pair here passes the tests.</p>` :
       `<table class="carrier-table region-table"><thead><tr><th>Route</th><th class="n">Distance</th><th class="n">Passengers a year if a nonstop ran</th><th class="n">Comparable pairs with a nonstop</th></tr></thead><tbody>
       ${R.rows.map(([a, b, pax, p, mi]) => `<tr data-pair="${esc(a)}-${esc(b)}" tabindex="0"><td><b>${esc(a)}–${esc(b)}</b><br><span class="small">${city(a)}, ${esc(D.countryName[A(a).co])} to ${city(b)}, ${esc(D.countryName[A(b).co])}</span></td><td class="n">${fmtMiles(mi)}</td><td class="n">${fmtInt(pax)}</td><td class="n">${oddsText(p)}</td></tr>`).join("")}
-      </tbody></table>`;
+      </tbody></table><p class="more-row">${CSV_BTN}</p>`;
+    const plain = (c) => METRO[c] || String(A(c).c || c).replace(/\s*\(.*\)\s*$/, "");
+    if (R.rows.length) bindCSV(body, `new-routes-${R.key}`, [["region", () => R.name], ["from", 0], ["from_city", (r) => plain(r[0])],
+      ["from_country", (r) => D.countryName[A(r[0]).co]], ["to", 1], ["to_city", (r) => plain(r[1])], ["to_country", (r) => D.countryName[A(r[1]).co]],
+      ["distance_mi", 4], ["passengers_a_year_if_flown", 2], ["comparable_pairs_with_nonstop", 3]], R.rows);
   };
   tabs.innerHTML = I.regions.map((r) => `<button role="tab" data-key="${esc(r.key)}" aria-selected="false">${esc(r.name)}</button>`).join("");
   tabs.addEventListener("click", (e) => { const k = e.target.closest("button")?.dataset.key; if (k) show(k); });
@@ -383,7 +403,12 @@ function initBacktest(D) {
     document.getElementById("bt-folds").innerHTML = `<h3>Did it work in other years too?</h3>
       <p class="small">We ran the same test from two starting points. It beat the rule of thumb both times. The earlier one (${esc(folds("launch")[0].test_window.split("– ")[1])}) fell in the COVID recovery, when airlines were rebuilding their networks, so it was harder to call. The last column scores the whole ranking, not just the top 20: 0.5 is a coin toss, 1.0 is perfect.</p>
       <table class="carrier-table"><thead><tr><th>Picks</th><th>Model's data ends</th><th>Checked against</th><th class="n model-col">Route Radar top 20</th><th class="n">Rule of thumb</th><th class="n">Random</th><th class="n">Ranking score (AUC)</th></tr></thead>
-      <tbody>${["launch", "cut"].flatMap((k) => folds(k).map((f, i) => row(k, f, i))).join("")}</tbody></table>`;
+      <tbody>${["launch", "cut"].flatMap((k) => folds(k).map((f, i) => row(k, f, i))).join("")}</tbody></table><p class="more-row">${CSV_BTN}</p>`;
+    bindCSV(document.getElementById("bt-folds"), "backtests", [["picks", (x) => (x.k === "launch" ? "New routes" : "Cuts")],
+      ["model_data_ends", (x) => x.f.test_window.split("– ")[1]], ["checked_against", (x) => x.f.outcome_window],
+      ["route_radar_top_20_share", (x) => x.f.p_at_20_model], ["rule_of_thumb_share", (x) => x.f.p_at_20_baseline],
+      ["random_share", (x) => x.f.p_at_20_random], ["ranking_score_auc", (x) => x.f.model.auc]],
+    ["launch", "cut"].flatMap((k) => folds(k).map((f) => ({ k, f }))));
   }
   drawCalibration(bt);
 
@@ -442,8 +467,10 @@ function drawCalibration(bt) {
       .on("mousemove", (ev, r) => showTip(ev, `<b>Group ${r.decile} of 10</b><br>Average score ${fmtPct(r.pred, 1)}<br>Really happened ${fmtPct(r.obs, 1)} (${fmtInt(r.hits)} of ${fmtInt(r.n)})`))
       .on("mouseleave", hideTip);
     const tbl = `<details><summary class="small">Table</summary><table class="carrier-table"><thead><tr><th>Group</th><th class="n">Avg. score</th><th class="n">Happened</th><th class="n">Routes</th></tr></thead><tbody>${rows.map((r) =>
-      `<tr><td>${r.decile}</td><td class="n">${fmtPct(r.pred, 1)}</td><td class="n">${fmtPct(r.obs, 1)}</td><td class="n">${fmtInt(r.n)}</td></tr>`).join("")}</tbody></table></details>`;
+      `<tr><td>${r.decile}</td><td class="n">${fmtPct(r.pred, 1)}</td><td class="n">${fmtPct(r.obs, 1)}</td><td class="n">${fmtInt(r.n)}</td></tr>`).join("")}</tbody></table><p class="more-row">${CSV_BTN}</p></details>`;
     document.getElementById(`calib-${kind}`).insertAdjacentHTML("beforeend", tbl);
+    bindCSV(document.getElementById(`calib-${kind}`), `calibration-${kind}`, [["group", "decile"], ["average_score", "pred"],
+      ["share_that_happened", "obs"], ["happened", "hits"], ["routes", "n"]], rows);
   }
 }
 
@@ -465,7 +492,7 @@ function initMethod(D) {
     <li><b>Everything else</b> (airports, ground staff, sales, head office): the airline's remaining reported costs, shared out by seats flown, passengers carried and distance flown.</li>
   </ul>
   <p><b>The check.</b> Because every dollar of each airline's reported revenue and cost is shared out, the routes add up to what the airline told the government:</p>
-  <table><thead><tr><th>Airline</th><th>Routes</th><th>Cost per seat-mile</th><th>Margin it reported</th><th>Margin from adding up its routes</th></tr></thead><tbody>${airlines}</tbody></table>
+  <table><thead><tr><th>Airline</th><th>Routes</th><th>Cost per seat-mile</th><th>Margin it reported</th><th>Margin from adding up its routes</th></tr></thead><tbody>${airlines}</tbody></table><p class="more-row">${CSV_BTN}</p>
   <p class="small">The small gaps are the revenue and cost of scheduled routes flown too rarely to count as regular routes (under 3 months of 8+ round trips), which this table leaves out. Charter flights are not in either column. Margins are before government subsidies.</p>
   <p><b>Connecting revenue.</b> A small route can lose money on its own yet feed passengers who then pay for the airline's long flights. Route Radar shows that revenue for every route and never suggests a cut when it would lose more than it saves.</p>
 
@@ -513,6 +540,8 @@ function initMethod(D) {
     <li><b>Fares:</b> market fares in the Route Checker are moved to today's prices with the airline-fare CPI (×${m.fare_cpi.factor.toFixed(3)}). Cut tests are repeated under four overhead splits (the airline's own expense lines, all by seats, all by passengers, all by seat-miles).</li>
     <li><b>Database:</b> every table is in one DuckDB file you can open from Python, R or SQL. See the repository README.</li>
   </ul></details>`;
+  bindCSV(document.getElementById("method-body"), "airline-margins", [["airline", "name"], ["routes", "routes"], ["cost_per_seat_mile_cents", "casm"],
+    ["margin_reported", (a) => (a.reported_rev - a.reported_exp) / a.reported_rev], ["margin_from_its_routes", (a) => (a.rev - a.cost) / a.rev]], m.airlines);
 }
 
 // links shared before the site had separate pages pointed at sections of one page: send them on
@@ -524,8 +553,9 @@ if (moved && document.body.dataset.page === "index") location.replace(moved);
 (async function main() {
   const has = (id) => !!document.getElementById(id);
   try {
-    const D = await loadData();
     const home = has("checker-map");
+    // the airport table up front only where the page draws or names airports from it at once
+    const D = await loadData({ apts: home || has("region-tabs") });
     if (home) await initChecker(D);
     // a route picked on any page opens in the Route Checker (on the home page, in place)
     const pickRoute = (a, b) => {
@@ -547,7 +577,7 @@ if (moved && document.body.dataset.page === "index") location.replace(moved);
     if (has("market")) quiet(initMarket(D, pickRoute));
     if (has("explore")) quiet(initExplore(D));
     if (has("ultra")) quiet(initUltra(D, pickRoute));
-    if (has("canada")) quiet(D.ready.then(() => initCanada(D, pickRoute)));
+    if (has("canada")) quiet(D.tbReady.then(() => initCanada(D, pickRoute)));
     if (has("airlines")) quiet(D.ready.then(() => initAirlines(D, loadBrand)));
   } catch (err) {
     console.error(err);

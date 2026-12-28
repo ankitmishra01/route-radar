@@ -35,7 +35,7 @@ export async function initExplore(D) {
   const pat = D.meta.p_at_20?.launch;
   const CARDS = {
     index: ["Check a route", "./",
-      `Pick any two of <b>${fmtInt(D.airports?.length || T.airports)}</b> airports. See the travellers, the plane and the profit in a second.`, "Check a route"],
+      `Pick any two of <b class="xc-napts">${D.airports ? fmtInt(D.airports.length) : ""}</b> airports. See the travellers, the plane and the profit in a second.`, "Check a route"],
     world: ["New routes worldwide", "world.html",
       T.world ? `<b>${fmtInt(T.world.pax)}</b> people a year would fly ${route(T.world)}. No airline does.` : "The likeliest new nonstops in every region of the world.",
       "See the best gap in every region"],
@@ -65,4 +65,16 @@ export async function initExplore(D) {
     const [page, href, line, cta] = CARDS[k];
     return `<a class="xc" href="${href}"><span class="xc-page">${esc(page)}</span><span class="xc-line">${line}</span><span class="xc-cta">${esc(cta)}</span></a>`;
   }).join("");
+  // pages that don't load the airport table for themselves fetch it (for its count) only when
+  // these links come near the screen; without it, the count the teasers file carries
+  const nApts = host.querySelector(".xc-napts:empty");
+  if (nApts && D.loadApts) {
+    const io = new IntersectionObserver((es) => {
+      if (!es.some((e) => e.isIntersecting)) return;
+      io.disconnect();
+      D.loadApts().then(() => { nApts.textContent = fmtInt(D.airports.length); })
+        .catch(() => { nApts.textContent = T.airports ? fmtInt(T.airports) : ""; });
+    }, { rootMargin: "600px 0px" });
+    io.observe(host);
+  } else if (nApts) nApts.textContent = T.airports ? fmtInt(T.airports) : "";
 }

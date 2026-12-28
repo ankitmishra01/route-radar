@@ -537,6 +537,10 @@ main > section:first-child { border-top: 0; padding-top: 40px; }
 #mk-method { max-width: 1180px; margin-top: 28px; }
 .more-row .more { width: auto; flex: none; margin: 0; }
 .more-row .small { white-space: nowrap; }
+/* CSV download: beside "Show more", or alone under a table that shows every row */
+.more-row { flex-wrap: wrap; }
+.more-row .csv, button.ghost.csv { width: auto; flex: none; margin: 0; font-size: 14px; padding: 6px 12px; }
+.more-row.csv-top { margin: 0 0 10px; }
 
 /* headline profit or loss on world pairs */
 .callout.pl { border-left: 4px solid var(--ink-3); background: #fff; padding: 12px 16px; margin: 14px 0; border-radius: var(--radius-s); }

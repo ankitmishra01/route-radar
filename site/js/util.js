@@ -252,6 +252,41 @@ export function getJSON(url) {
   return jsonCache.get(url);
 }
 
+// ---------- CSV download ----------
+/** The button every data table carries, beside "Show more". */
+export const CSV_BTN = `<button type="button" class="ghost csv" title="Download every row this table holds with the current filters, as a CSV file">Download CSV</button>`;
+
+/** CSV text: a header row, then one line per row. cols: [[header, key or (row) => value], ...].
+ * Values go out raw (numbers unformatted, shares as fractions); text is quoted when it needs it. */
+export function toCSV(cols, rows) {
+  const cell = (v) => {
+    if (v == null || (typeof v === "number" && !isFinite(v))) return "";
+    const s = String(v);
+    return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  };
+  const val = (r, f) => (typeof f === "function" ? f(r) : r[f]);
+  return [cols.map(([h]) => cell(h)).join(","), ...rows.map((r) => cols.map(([, f]) => cell(val(r, f))).join(","))].join("\r\n") + "\r\n";
+}
+
+/** Save rows as route-radar-<page>-<table>.csv. */
+export function downloadCSV(table, cols, rows) {
+  const page = document.body.dataset.page || "site";
+  const url = URL.createObjectURL(new Blob(["﻿" + toCSV(cols, rows)], { type: "text/csv;charset=utf-8" }));
+  const a = Object.assign(document.createElement("a"), { href: url, download: `route-radar-${page}-${table}.csv` });
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+
+/** Wire the .csv button inside host to download rows (an array, or a function giving one). */
+export function bindCSV(host, table, cols, rows) {
+  host?.querySelector(".csv")?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    downloadCSV(table, cols, typeof rows === "function" ? rows() : rows);
+  });
+}
+
 /** Distance an aircraft can fly in service: published range less a 10% reserve, or, for an
  * aircraft whose figure is its planned mission (Project Sunrise), that mission. */
 export function usable(a) {
