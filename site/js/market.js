@@ -123,7 +123,17 @@ export async function initMarket(D, onPick) {
       tr.addEventListener("keydown", (e) => { if (e.key === "Enter") go(); });
     });
   };
-  const reset = () => { Object.keys(limit).forEach((k) => (limit[k] = PAGE)); Object.keys(limit).forEach(draw); };
+  // filters live in the address, so a link can open the page on one airport and a view can be shared
+  const q = new URLSearchParams(location.search);
+  if (q.get("apt")) aptIn.value = q.get("apt").toUpperCase().slice(0, 4);
+  if (["dom", "intl"].includes(q.get("routes"))) kindSel.value = q.get("routes");
+  const sync = () => {
+    const p = new URLSearchParams();
+    if (aptIn.value.trim()) p.set("apt", aptIn.value.trim().toUpperCase());
+    if (kindSel.value) p.set("routes", kindSel.value);
+    history.replaceState(null, "", `${location.pathname}${p.toString() ? `?${p}` : ""}`);
+  };
+  const reset = () => { sync(); Object.keys(limit).forEach((k) => (limit[k] = PAGE)); Object.keys(limit).forEach(draw); };
   aptIn.addEventListener("input", reset);
   kindSel.addEventListener("change", reset);
   lvlSel.addEventListener("change", recompute);

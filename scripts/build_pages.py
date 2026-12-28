@@ -38,6 +38,20 @@ PAGES = [
 ]
 
 
+# where each page leads next: the three most natural follow-on questions (the home page shows all)
+NEXT = {
+    "index": ["world", "ultra", "india", "europe", "us-routes", "track-record"],
+    "world": ["india", "europe", "track-record"],
+    "airlines": ["us-routes", "canada", "track-record"],
+    "us-routes": ["airlines", "india", "europe"],
+    "canada": ["airlines", "us-routes", "world"],
+    "india": ["europe", "world", "index"],
+    "europe": ["india", "ultra", "index"],
+    "track-record": ["method", "world", "us-routes"],
+    "method": ["track-record", "index", "world"],
+}
+
+
 def href(name: str) -> str:
     return "./" if name == "index" else f"{name}.html"
 
@@ -98,6 +112,11 @@ def page(name: str, label: str, title: str, desc: str, body: str) -> str:
 
 <main id="main" class="page-{name}">
 {body.rstrip()}
+
+<section class="explore" aria-labelledby="explore-h">
+  <h2 id="explore-h">{"Explore what the data found" if name == "index" else "Keep exploring"}</h2>
+  <div id="explore" class="explore-grid" data-next="{" ".join(NEXT.get(name, []))}"></div>
+</section>
 </main>
 
 <footer class="foot">

@@ -784,6 +784,28 @@ def run() -> int:
                 "PASS" if not badm else "CHECK",
                 f"{len(Mk['routes']):,} routes, {len(Mk['new'])} new, levels: " + ", ".join(f"{l['name']} {l['cask_usc']}c/ASK {l['yield_usc']}c/RPK" for l in lv)
                 if not badm else "; ".join(badm[:6]))
+        # (8, 14) the links between pages quote the pages' own rows: each teaser equals its source row
+        tp = gdir / "teasers.json"
+        if tp.exists():
+            T = json.loads(tp.read_text()); badt = []
+            gap = next(c for c in I["cards"] if c["kind"] == "gap")
+            if (T["world"]["a"], T["world"]["b"], T["world"]["pax"]) != (gap["a"], gap["b"], gap["pax"]): badt.append("world")
+            U = json.loads((gdir / "ulh.json").read_text()); uc = {c: i for i, c in enumerate(U["cols"])}
+            u0 = next(r for r in U["rows"] if r[uc["new"]])
+            if (T["ultra"]["a"], T["ultra"]["b"], T["ultra"]["dist"]) != (u0[0], u0[1], u0[uc["dist"]]): badt.append("ultra")
+            for mk in ("in", "eu"):
+                Mk = json.loads((gdir / f"market_{mk}.json").read_text())
+                if [T[mk]["new"]["a"], T[mk]["new"]["b"], T[mk]["new"]["pax"]] not in [r[:3] for r in Mk["new"]]: badt.append(mk)
+                if T[mk]["routes"] != len(Mk["routes"]): badt.append(f"{mk} count")
+            N = json.loads((SITE_DATA / "national.json").read_text()); nc = {c: i for i, c in enumerate(N["launch_cols"])}
+            if "us" in T and not any((r[nc["brand"]], r[nc["a"]], r[nc["b"]], r[nc["margin"]]) == (T["us"]["brand"], T["us"]["a"], T["us"]["b"], T["us"]["margin"]) for r in N["launch"]):
+                badt.append("us")
+            pairs = [tuple(sorted((T[k]["a"], T[k]["b"]))) for k in ("world", "ultra")] + [tuple(sorted((T[k]["new"]["a"], T[k]["new"]["b"]))) for k in ("in", "eu")]
+            if len(pairs) != len(set(pairs)): badt.append("two links tell the same route")
+            rec("8", "Links between pages: every teaser equals the row its page shows", "PASS" if not badt else "CHECK",
+                f"world {T['world']['a']}-{T['world']['b']}, ultra {T['ultra']['a']}-{T['ultra']['b']}, India {T['in']['new']['a']}-{T['in']['new']['b']}, "
+                f"Europe {T['eu']['new']['a']}-{T['eu']['new']['b']}" + (f", US {T['us']['brand']} {T['us']['a']}-{T['us']['b']}" if "us" in T else "")
+                if not badt else "mismatch: " + ", ".join(badt))
         # (8, 9) routes known to fly now must read as flown: Paris-Cape Town has no Eurostat figure
         # after 2019, and no source counts Jakarta-Bali
         known = [("CDG", "CPT"), ("CGK", "DPS"), ("CGK", "SIN"), ("BOM", "DEL")]

@@ -6,6 +6,7 @@ import { METRO, buildIndex } from "./search.js";
 import { initAirlines } from "./airlines.js";
 import { initNational } from "./national.js";
 import { initMarket } from "./market.js";
+import { initExplore, relatedLinks } from "./explore.js";
 import { initCanada } from "./canada.js";
 import { initUltra } from "./ultra.js";
 import { periodText, fmtYm } from "./global.js";
@@ -109,6 +110,7 @@ async function initChecker(D) {
     map.dimNetwork(true);
     panel.classList.add("entering");
     let html = await checkRoute(D, A, B);
+    if (A.i !== B.i) html += await relatedLinks(D, A, B);
     if (example) html = `<p class="example-note">Example: one of the model's top picks for a route no airline flies today. Pick any two airports to check your own.</p>` + html;
     else history.replaceState(null, "", `#check=${A.i}-${B.i}`);
     exploreBtn.hidden = false;
@@ -186,16 +188,23 @@ async function initChecker(D) {
     },
     hubClick: (h) => { hideTip(); exploreAirport(h.a.i); },
   });
-  const m = location.hash.match(/^#check=([A-Z0-9]{3})-([A-Z0-9]{3})$/);
-  const f = location.hash.match(/^#from=([A-Z0-9]{3})$/);  // an airport picked on another page
-  if (m && D.apt.has(m[1]) && D.apt.has(m[2])) {
-    from.value = m[1]; to.value = m[2];
-    document.getElementById("route-form").requestSubmit();
-  } else if (f && D.apt.has(f[1])) {
-    from.value = f[1]; syncBtn();
-    exploreAirport(f[1]);
-    to.focus();
-  }
+  // a route or airport in the address: on load, and when a link on this page changes it
+  // ("The best new routes from ..." under a check), scrolling back up to the checker
+  const fromHash = (scroll) => {
+    const m = location.hash.match(/^#check=([A-Z0-9]{3})-([A-Z0-9]{3})$/);
+    const f = location.hash.match(/^#from=([A-Z0-9]{3})$/);
+    if (m && D.apt.has(m[1]) && D.apt.has(m[2])) {
+      from.value = m[1]; to.value = m[2];
+      document.getElementById("route-form").requestSubmit();
+    } else if (f && D.apt.has(f[1])) {
+      from.value = f[1]; to.value = ""; syncBtn();
+      exploreAirport(f[1]);
+      to.focus({ preventScroll: true });
+    } else return;
+    if (scroll) document.getElementById("checker").scrollIntoView({ behavior: "smooth", block: "start" });
+  };
+  fromHash(false);
+  window.addEventListener("hashchange", () => fromHash(true));
 }
 
 /** Map key: what the two line styles mean, with counts read from the data, plus the busiest
@@ -536,6 +545,7 @@ if (moved && document.body.dataset.page === "index") location.replace(moved);
     if (home || has("region-tabs")) quiet(initIdeas(D, pickRoute));
     if (has("national")) quiet(initNational(D, pickRoute));
     if (has("market")) quiet(initMarket(D, pickRoute));
+    if (has("explore")) quiet(initExplore(D));
     if (has("ultra")) quiet(initUltra(D, pickRoute));
     if (has("canada")) quiet(D.ready.then(() => initCanada(D, pickRoute)));
     if (has("airlines")) quiet(D.ready.then(() => initAirlines(D, loadBrand)));

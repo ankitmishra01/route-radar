@@ -72,9 +72,21 @@ export function initNational(D, onPick) {
         tr.addEventListener("keydown", (e) => { if (e.key === "Enter") go(); });
       });
     };
-    const both = () => { Object.keys(limit).forEach((k) => (limit[k] = PAGE)); draw("launch"); draw("actions"); draw("airports"); };
+    // filters live in the address (?airline=DL&apt=ATL&action=Cut), so a link can open a filtered view
+    const q = new URLSearchParams(location.search);
+    if (q.get("apt")) aptIn.value = q.get("apt").toUpperCase().slice(0, 4);
+    if (q.get("airline") && [...brandSel.options].some((o) => o.value === q.get("airline"))) brandSel.value = q.get("airline");
+    if (q.get("action") && [...actSel.options].some((o) => o.value === q.get("action"))) actSel.value = q.get("action");
+    const sync = () => {
+      const p = new URLSearchParams();
+      if (brandSel.value) p.set("airline", brandSel.value);
+      if (aptIn.value.trim()) p.set("apt", aptIn.value.trim().toUpperCase());
+      if (actSel.value) p.set("action", actSel.value);
+      history.replaceState(null, "", `${location.pathname}${p.toString() ? `?${p}` : ""}`);
+    };
+    const both = () => { sync(); Object.keys(limit).forEach((k) => (limit[k] = PAGE)); draw("launch"); draw("actions"); draw("airports"); };
     brandSel.addEventListener("change", both);
-    actSel.addEventListener("change", () => { limit.actions = PAGE; draw("actions"); });
+    actSel.addEventListener("change", () => { sync(); limit.actions = PAGE; draw("actions"); });
     aptIn.addEventListener("input", both);
     both();
   });

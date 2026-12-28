@@ -102,6 +102,41 @@ def market(key: str, apt, obs, through: set) -> dict:
             "new_cols": ["a", "b", "pax", "p", "dist"], "new": new, "min_pax": int(g.MIN_PAX)}
 
 
+def teasers(apt, idx: dict, ulh: dict) -> dict:
+    """One headline finding per page, for the links between pages: each straight from the data the
+    page shows (its top row), so a link never promises what the page doesn't say."""
+    def city(c):
+        for col in ("city", "municipality", "name"):
+            if col in apt.columns and isinstance(apt.at[c, col], str) and apt.at[c, col]:
+                return apt.at[c, col]
+        return c
+    pair = lambda a, b, **k: {"a": a, "b": b, "ca": city(a), "cb": city(b), **k}
+    out = {}
+    g_ = next(c for c in idx["cards"] if c["kind"] == "gap")
+    out["world"] = pair(g_["a"], g_["b"], pax=g_["pax"], n=sum(len(R["rows"]) for R in idx["regions"]))
+    uc = {c: i for i, c in enumerate(ulh["cols"])}
+    u = next(r for r in ulh["rows"] if r[uc["new"]])
+    out["ultra"] = pair(u[0], u[1], pax=u[uc["pax"]], dist=u[uc["dist"]], n=ulh["n_new"])
+    # each market's biggest new route by passengers (the order its page opens in), not one already
+    # used above, so no two links on a page tell the same story
+    used = {tuple(sorted((out[x]["a"], out[x]["b"]))) for x in ("world", "ultra")}
+    for k in MARKETS:
+        Mk = json.loads((OUT / f"market_{k}.json").read_text())
+        top = Mk["routes"][0]
+        nw = max((r for r in Mk["new"] if tuple(sorted(r[:2])) not in used), key=lambda r: (r[2], r[0], r[1]))
+        used.add(tuple(sorted(nw[:2])))
+        out[k] = {"routes": len(Mk["routes"]), "top": pair(top[0], top[1], pax=top[2]), "new": pair(nw[0], nw[1], pax=nw[2]),
+                  "home_cc": Mk["home_cc"]}
+    nat = ROOT / "site" / "data" / "national.json"
+    if nat.exists():
+        N = json.loads(nat.read_text()); c = {x: i for i, x in enumerate(N["launch_cols"])}
+        likely = [r for r in N["launch"] if r[c["prob"]] >= 0.5] or N["launch"]
+        b = max(likely, key=lambda r: r[c["margin"]])
+        out["us"] = pair(b[c["a"]], b[c["b"]], brand=b[c["brand"]], margin=b[c["margin"]], prob=b[c["prob"]], n=len(N["launch"]))
+    out["airports"] = int(len(apt))
+    return out
+
+
 def ulh_new(ulh: dict, apt, obs, idx: dict) -> None:
     """Mark the ultra-long pairs that are new routes: no count of 1,000+ in the data year, none of
     10,000+ since 2017, on no airport timetable, a source that would count them if they flew, and not
@@ -455,6 +490,7 @@ def run() -> dict:
     ulh = ultra_long(apt, mp, me, obs, bands, remote_shift, covered)
     ulh_new(ulh, apt, obs, idx)
     (OUT / "ulh.json").write_text(json.dumps(ulh, separators=(",", ":"), allow_nan=False))
+    (OUT / "teasers.json").write_text(json.dumps(teasers(apt, idx, ulh), separators=(",", ":"), allow_nan=False, ensure_ascii=False))
 
     # reference predictions from sklearn itself, so the browser's tree evaluator can be checked
     rng = np.random.default_rng(7)

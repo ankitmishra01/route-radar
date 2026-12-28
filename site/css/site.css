@@ -544,3 +544,24 @@ main > section:first-child { border-top: 0; padding-top: 40px; }
 .callout.pl-loss { border-left-color: var(--critical); }
 .callout.pl-gain { border-left-color: var(--good); }
 .callout.pl .facts { margin: 4px 0 6px; }
+
+/* links between pages, each led by the finding the page opens with */
+.explore { max-width: 1180px; margin: 56px 0 8px; padding-top: 28px; border-top: 1px solid var(--rule); }
+.explore h2 { font: 700 26px/1.2 var(--font-cond); margin: 0 0 18px; }
+.explore-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 16px; }
+.xc { display: flex; flex-direction: column; gap: 10px; padding: 18px 20px 16px; background: var(--paper); border: 1px solid var(--rule);
+  border-top: 3px solid var(--ink); border-radius: var(--radius-s); text-decoration: none; color: var(--ink); min-height: 168px; }
+.xc:hover, .xc:focus-visible { border-top-color: var(--course); }
+.xc:hover .xc-cta, .xc:focus-visible .xc-cta { color: var(--course); }
+.xc-page { font: 600 14px var(--font-cond); color: var(--ink-2); }
+.xc-line { font: 500 19px/1.35 var(--font-cond); flex: 1; }
+.xc-line b { font-weight: 700; color: var(--course); }
+.xc-cta { font: 600 15px var(--font); text-decoration: underline; text-underline-offset: 3px; color: var(--ink); }
+@media (max-width: 640px) { .explore-grid { grid-template-columns: 1fr; } .xc { min-height: 0; } }
+
+/* from a route check to the pages that cover its airports */
+.related { margin: 18px 0 4px; padding: 14px 16px; background: var(--water); border-radius: var(--radius-s); }
+.related h3 { margin: 0 0 8px; font: 700 17px var(--font-cond); }
+.related ul { margin: 0; padding-left: 18px; }
+.related li { margin: 4px 0; }
+.page-index .explore { max-width: 1360px; margin: 0 auto; padding: 36px var(--gutter) 48px; border-top: 0; }
