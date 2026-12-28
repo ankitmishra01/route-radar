@@ -10,6 +10,7 @@ import { initForecast } from "./forecast.js";
 import { initExplore, relatedLinks } from "./explore.js";
 import { initCanada } from "./canada.js";
 import { initUltra } from "./ultra.js";
+import { initAbout, initValidation } from "./report.js";
 import { airLine, loadAirspace } from "./airspace.js";
 import { periodText, fmtYm } from "./global.js";
 import { CSV_BTN, bindCSV, chanceCell, cityName, esc, fmtInt, fmtMi, fmtMoney, fmtPct, hideTip, poss, showTip, getJSON } from "./util.js";
@@ -672,6 +673,8 @@ if (document.body.dataset.page === "index" && /^#(check|from|to)=/.test(location
     if (has("bt-sub")) initBacktest(D);
     if (has("track")) quiet(initTrack(D));
     if (has("method-body")) initMethod(D);
+    if (has("about-proof")) quiet(initAbout(D));
+    if (has("validation-body")) quiet(initValidation(D));
     if (landing) quiet(initLanding(D));
     if (home || landing || has("region-tabs")) quiet(initIdeas(D, pickRoute));
     if (has("national")) quiet(initNational(D, pickRoute));

@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- Written by scripts/build_pages.py from pages/about.html: edit those, then run it. -->
+<title>About this build · Route Radar</title>
+<meta name="description" content="Who built Route Radar, how it was built with Claude Code and automated quality gates, and what it shows.">
+<meta name="theme-color" content="#13294b">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="canonical" href="https://ankitmishra01.github.io/route-radar/about.html">
+<meta property="og:type" content="website">
+<meta property="og:title" content="About this build · Route Radar">
+<meta property="og:description" content="Who built Route Radar, how it was built with Claude Code and automated quality gates, and what it shows.">
+<meta property="og:url" content="https://ankitmishra01.github.io/route-radar/about.html">
+<meta property="og:image" content="https://ankitmishra01.github.io/route-radar/og.png">
+<meta property="og:image:width" content="1280">
+<meta property="og:image:height" content="640">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="About this build · Route Radar">
+<meta name="twitter:description" content="Who built Route Radar, how it was built with Claude Code and automated quality gates, and what it shows.">
+<meta name="twitter:image" content="https://ankitmishra01.github.io/route-radar/og.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@500;600;700&family=Barlow:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="css/site.css">
+</head>
+<body data-page="about">
+<a class="skip" href="#main">Skip to content</a>
+<header class="rail">
+  <a class="brand" href="./"><img src="img/logo-mark.svg" alt="" width="36" height="36">Route Radar</a>
+  <p class="rail-tag">Which airline routes should exist, anywhere in the world, and would they pay?</p>
+  <nav aria-label="Pages">
+    <a href="./">Overview</a>
+    <a href="check.html">Check a route</a>
+    <a href="forecast.html">Forecast</a>
+    <a href="world.html">New routes worldwide</a>
+    <span class="rail-group" aria-hidden="true">United States</span>
+    <a href="airlines.html">Airline plans</a>
+    <a href="us-routes.html">All US routes</a>
+    <a href="canada.html">Canada–US</a>
+    <span class="rail-group" aria-hidden="true">India and Europe</span>
+    <a href="india.html">India</a>
+    <a href="europe.html">Europe</a>
+    <span class="rail-group" aria-hidden="true">Evidence</span>
+    <a href="track-record.html">Track record</a>
+    <a href="method.html">Method and data</a>
+    <a href="validation.html">Validation report</a>
+    <a href="about.html" aria-current="page">About this build</a>
+  </nav>
+  <a class="rail-foot" href="https://github.com/ankitmishra01/route-radar">Source code and data</a>
+</header>
+
+<main id="main" class="page-about">
+<section class="about" aria-labelledby="about-title">
+  <div class="section-head">
+    <h1 id="about-title">About this build</h1>
+    <p class="page-lede">Route Radar was built by <a href="https://www.ankitmishra.ca">Ankit Mishra</a>, an economist and AI builder, to show one thing end to end: complex public data turned into decisions anyone can check, with the model's record kept in public.</p>
+  </div>
+</section>
+
+<section class="proof" aria-label="The build in four numbers">
+  <ul id="about-proof"></ul>
+</section>
+
+<section class="lp-sec" aria-labelledby="shows-h">
+  <h2 id="shows-h">What it shows</h2>
+  <p class="sub">Four kinds of work, each with the page where you can check it.</p>
+  <div class="who-grid about-grid">
+    <article class="who">
+      <h3>Data engineering</h3>
+      <p id="ab-data">Official passenger counts from transport ministries and regulators on four continents, matched airport by airport into one database, with every source's window and freshness checked on each build.</p>
+      <a href="method.html#m-data">See the sources</a>
+    </article>
+    <article class="who">
+      <h3>Economics</h3>
+      <p id="ab-econ">Route revenue and cost that add up to what each US airline reported to the government, and market effects measured from real route entries by difference-in-differences.</p>
+      <a href="method.html#m-money">Read the method</a>
+    </article>
+    <article class="who">
+      <h3>Forecasting tested against reality</h3>
+      <p id="ab-fcst">Models scored on years and whole regions they never saw, and new picks frozen in public, with a hash, before airlines decide.</p>
+      <a href="track-record.html">See the track record</a>
+    </article>
+    <article class="who">
+      <h3>AI-built, with quality gates</h3>
+      <p id="ab-ai">Written with Claude Code. Nothing ships unless every automated data check and test passes, and no number on the site is typed by hand.</p>
+      <a href="validation.html">Read the validation report</a>
+    </article>
+  </div>
+</section>
+
+<section class="lp-sec" aria-labelledby="built-h">
+  <h2 id="built-h">How it was built</h2>
+  <div class="prose about-prose" id="about-built">
+    <p>One person, working with Claude Code as the engineer, starting on 25 December 2026. The AI wrote most of the code; the economist set the questions, chose the methods, read the results against the sources and decided what could be published.</p>
+    <p>The working rules came from data-quality reviews of earlier projects, and most are enforced by a check on every build:</p>
+    <ul>
+      <li><b>No typed numbers.</b> Every figure on the site, in the README and in the teaching case is written by code from the database, and a check fails if a page and the database disagree.</li>
+      <li><b>Tie out to the source.</b> Route revenue and cost add up to each airline's filed accounts; national counts add up to each agency's printed totals.</li>
+      <li><b>Test on what the model never saw.</b> Later years for the airline models, whole hidden regions for the world passenger model.</li>
+      <li><b>Freeze predictions before the outcome.</b> Pick lists are released with a SHA-256 hash; withdrawals go in a separate file with the date and reason, so the list itself never changes.</li>
+      <li><b>Independent review.</b> Separate AI agents have audited the live site for wrong numbers; each finding was reproduced by hand and turned into a new check.</li>
+    </ul>
+    <p>A GitHub Action refreshes the data every month and twice a year pulls new national files. The code, the database and the checks are open: <a href="https://github.com/ankitmishra01/route-radar">source code</a>, <a href="https://github.com/ankitmishra01/route-radar/releases/latest">database</a>.</p>
+  </div>
+</section>
+
+<section class="lp-sec" aria-labelledby="who-built-h">
+  <h2 id="who-built-h">Who built it</h2>
+  <div class="prose about-prose">
+    <p><b>Ankit Mishra</b> is an economist and AI builder with 14 years in economic analysis, strategy and venture building, from research for the OECD and the IEA to growth roles at venture-backed startups in data and fintech. He builds and runs teams of AI agents that turn public and firm-level data into decisions, and teaches as an Entrepreneur-in-Residence at Ivey Business School and a mentor at Sciences Po.</p>
+    <p><a href="https://www.ankitmishra.ca">ankitmishra.ca</a> · <a href="https://github.com/ankitmishra01">GitHub</a></p>
+  </div>
+</section>
+
+<section class="explore" aria-labelledby="explore-h">
+  <h2 id="explore-h">Keep exploring</h2>
+  <div id="explore" class="explore-grid" data-next="check validation track-record"></div>
+</section>
+</main>
+
+<footer class="foot">
+  <p>Built by <a href="https://www.ankitmishra.ca">Ankit Mishra</a>, economist and AI builder, with Claude Code, from public data: US DOT, Statistics Canada, national aviation statistics and airport timetables (see <a href="method.html#m-data">Data sources</a>). Estimates, not airline guidance.</p>
+  <p><a href="https://github.com/ankitmishra01/route-radar">Source code</a> · <a href="https://github.com/ankitmishra01/route-radar/releases/latest">Download the database</a> · <a href="https://github.com/ankitmishra01/route-radar/blob/main/notebooks/route_radar_exercises.ipynb">Teaching notebook</a> · <a href="https://github.com/ankitmishra01/route-radar/blob/main/docs/teaching_case.md">Teaching case</a> · <a href="validation.html">Validation report</a> · <a href="about.html">About this build</a></p>
+</footer>
+
+<div id="tooltip" class="tooltip" role="tooltip" hidden></div>
+<script defer src="https://cdn.jsdelivr.net/npm/d3@7.9.0/dist/d3.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/topojson-client@3.1.0/dist/topojson-client.min.js"></script>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>

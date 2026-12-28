@@ -39,6 +39,10 @@ PAGES = [
      "Route Radar's past predictions checked against what airlines really did, and new picks frozen in public before airlines decide."),
     ("method", "Method and data", "Evidence", "Method and data · Route Radar",
      "How Route Radar estimates what every route earns and costs, how its models learn from airline decisions, and the data behind it."),
+    ("validation", "Validation report", "Evidence", "Model validation report · Route Radar",
+     "Each Route Radar model's purpose, data, tests, monitoring and limits, set out the way model-risk guidelines ask for."),
+    ("about", "About this build", "Evidence", "About this build · Route Radar",
+     "Who built Route Radar, how it was built with Claude Code and automated quality gates, and what it shows."),
 ]
 
 
@@ -54,7 +58,9 @@ NEXT = {
     "europe": ["india", "ultra", "check"],
     "track-record": ["method", "forecast", "world"],
     "forecast": ["track-record", "us-routes", "world"],
-    "method": ["track-record", "check", "world"],
+    "method": ["track-record", "validation", "check"],
+    "validation": ["track-record", "method", "about"],
+    "about": ["check", "validation", "track-record"],
 }
 
 
@@ -127,7 +133,7 @@ def page(name: str, label: str, title: str, desc: str, body: str) -> str:
 
 <footer class="foot">
   <p>Built by <a href="https://www.ankitmishra.ca">Ankit Mishra</a>, economist and AI builder, with Claude Code, from public data: US DOT, Statistics Canada, national aviation statistics and airport timetables (see <a href="method.html#m-data">Data sources</a>). Estimates, not airline guidance.</p>
-  <p><a href="https://github.com/ankitmishra01/route-radar">Source code</a> · <a href="https://github.com/ankitmishra01/route-radar/releases/latest">Download the database</a> · <a href="https://github.com/ankitmishra01/route-radar/blob/main/notebooks/route_radar_exercises.ipynb">Teaching notebook</a> · <a href="https://github.com/ankitmishra01/route-radar/blob/main/docs/teaching_case.md">Teaching case</a></p>
+  <p><a href="https://github.com/ankitmishra01/route-radar">Source code</a> · <a href="https://github.com/ankitmishra01/route-radar/releases/latest">Download the database</a> · <a href="https://github.com/ankitmishra01/route-radar/blob/main/notebooks/route_radar_exercises.ipynb">Teaching notebook</a> · <a href="https://github.com/ankitmishra01/route-radar/blob/main/docs/teaching_case.md">Teaching case</a> · <a href="validation.html">Validation report</a> · <a href="about.html">About this build</a></p>
 </footer>
 
 <div id="tooltip" class="tooltip" role="tooltip" hidden></div>

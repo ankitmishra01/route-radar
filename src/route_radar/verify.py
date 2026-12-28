@@ -927,7 +927,9 @@ def run() -> int:
     # the site quotes how many checks ran; no timestamp so identical data gives an identical file
     (SITE_DATA / "checks.json").write_text(json.dumps({
         "n": len(results), "pass": sum(r[2] == "PASS" for r in results), "info": sum(r[2] == "INFO" for r in results),
-        "check": n_check}))
+        "check": n_check,
+        # each check's data-quality-audit class, name and result, for the validation report's monitoring table
+        "items": [[str(r[0]), str(r[1]), r[2]] for r in results]}))
     return n_check
 
 

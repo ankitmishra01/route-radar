@@ -64,6 +64,10 @@ export async function initExplore(D) {
       "Say how likely each airline route call was, then see whether you forecast better than the model.", "Take the challenge"],
     method: ["Method and data", "method.html",
       "Where every number comes from, how sure each estimate is, and what the model cannot know.", "Read how it works"],
+    validation: ["Validation report", "validation.html",
+      "Each model's purpose, data, out-of-sample tests, monitoring and limits, set out the way model-risk guidelines ask for.", "Read the report"],
+    about: ["About this build", "about.html",
+      "Who built Route Radar, and how one economist and Claude Code built it with a check on every number.", "See how it was built"],
   };
   host.innerHTML = keys.filter((k) => CARDS[k]).map((k) => {
     const [page, href, line, cta] = CARDS[k];
