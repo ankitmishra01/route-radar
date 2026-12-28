@@ -1,7 +1,7 @@
 // Airline view: network map + launch / cut / timing lists + monthly detail.
 import { MapView } from "./geo.js";
 import { downloadWorkbook, flownBase, newBase } from "./workbook.js";
-import { breakEvenLf, esc, poss, fmtInt, fmtMoney, fmtPct, fmtSignedPct, hideTip, MONTHS, pairSeason, showTip } from "./util.js";
+import { CSV_BTN, bindCSV, breakEvenLf, esc, poss, fmtInt, fmtMoney, fmtPct, fmtSignedPct, hideTip, MONTHS, pairSeason, showTip } from "./util.js";
 
 let map, D, loadBrand, state = { brand: null, tab: "launch", data: null, selected: null };
 
@@ -77,7 +77,8 @@ function renderList() {
     timing: `Routes that make money overall but lose it in some months. Trimming those months is often better than cutting the route.`,
     network: `${esc(poss(name))} busiest routes with estimated economics.`,
   };
-  let html = `<p class="rec-note">${notes[state.tab]}</p>`;
+  // the list scrolls, so its download sits at the top, under the note
+  let html = `<p class="rec-note">${notes[state.tab]}</p>${rows.length ? `<p class="more-row csv-top">${CSV_BTN}</p>` : ""}`;
   rows.forEach((r, i) => {
     const key = `${r.a}-${r.b}`;
     let right = "", why = "";
@@ -98,8 +99,21 @@ function renderList() {
       <span class="rank">${i + 1}</span><span class="name">${esc(r.a)}–${esc(r.b)}</span>
       <span class="num">${right}</span><span class="why">${esc(why)}</span></button>`;
   });
-  if (!rows.length) html += `<p class="rec-note">Nothing to show here.</p>`;
-  el.innerHTML = html;
+  if (!rows.length) html += `<p class="rec-note">Nothing to show here.</p>`;  el.innerHTML = html;
+  // the download: the rows this list shows, values unformatted
+  const pair = [["airline", () => name], ["from", "a"], ["to", "b"], ["distance_mi", "dist"]];
+  const CSV = {
+    launch: [...pair, ["launch_score", "prob"], ["est_margin_usd_a_year", "margin"], ["margin_share", "mpct"], ["chance_of_profit", "p_profit"],
+      ["passengers_a_year", "pax"], ["seats_a_year", "seats"], ["round_trips_a_week", "weekly"], ["fare_usd", "fare"], ["revenue_usd", "rev"], ["cost_usd", "cost"],
+      ["seats_filled_share", "lf"], ["break_even_share", "be_lf"], ["break_even_fare_usd", "be_fare"], ["margin_per_air_hour_usd", "mph"],
+      ["season", "season"], ["resumption", (r) => (r.resume ? 1 : 0)], ["reasons", (r) => r.reasons.join("; ")]],
+    cut: [...pair, ["cut_score", "prob"], ["est_margin_usd_a_year", "margin"], ["margin_share", "mpct"], ["passengers_a_year", "pax"],
+      ["seats_filled_share", "lf"], ["revenue_usd", "rev"], ["cost_usd", "cost"], ["season", "season"], ["reasons", (r) => r.reasons.join("; ")]],
+    timing: [...pair, ["lost_in_weak_months_usd", "lost"], ["full_year_margin_usd", "margin"], ["trim", "trim"]],
+    network: [...pair, ["action", "act"], ["est_margin_usd_a_year", "margin"], ["margin_share", "mpct"], ["passengers_a_year", "pax"], ["seats_a_year", "seats"],
+      ["seats_filled_share", "lf"], ["break_even_share", "be"], ["fare_usd", "fare"], ["revenue_usd", "rev"], ["cost_usd", "cost"], ["season", "season"]],
+  };
+  bindCSV(el, `${state.brand}-${state.tab === "network" ? "busiest" : state.tab}`, CSV[state.tab] || CSV.network, rows);
   el.onclick = (e) => {
     const k = e.target.closest(".rec")?.dataset.key;
     if (k) focusRoute(k);

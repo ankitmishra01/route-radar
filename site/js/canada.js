@@ -1,6 +1,6 @@
 // Canada–US section: traffic by airline, the most likely next routes (with backtest), the biggest
 // routes today and the routes lost since before COVID. Every number comes from transborder.json.
-import { esc, fmtInt, fmtPct } from "./util.js";
+import { CSV_BTN, bindCSV, esc, fmtInt, fmtPct } from "./util.js";
 
 const city = (D, code) => {
   const a = D.apt.get(code);
@@ -61,16 +61,16 @@ export function initCanada(D, onPick) {
       <div>
         <h3>Most likely next routes</h3>
         <p class="small">Airport pairs with no regular flight today, ranked by a model trained on which Canada–US routes airlines actually started. Last flown = passengers a year when it was last flown regularly; 2018 city trips = Statistics Canada's count for the two metro areas, all airports together (the same figure appears on every airport pair in those cities). Click a route for the full check.</p>
-        <div class="nat-table"><table><thead><tr><th class="n">#</th><th>Route</th><th>Best placed</th><th class="n">Last flown</th><th class="n">2018 city trips</th></tr></thead><tbody>${pickRows}</tbody></table></div>
+        <div class="nat-table"><table><thead><tr><th class="n">#</th><th>Route</th><th>Best placed</th><th class="n">Last flown</th><th class="n">2018 city trips</th></tr></thead><tbody>${pickRows}</tbody></table></div><p class="more-row">${CSV_BTN}</p>
       </div>
       <div>
         <h3>Biggest routes today</h3>
-        <div class="nat-table"><table><thead><tr><th>Route</th><th class="n">Passengers</th><th class="n">vs 2019</th><th class="n">Seats filled</th><th>Airlines</th></tr></thead><tbody>${routeRows}</tbody></table></div>
+        <div class="nat-table"><table><thead><tr><th>Route</th><th class="n">Passengers</th><th class="n">vs 2019</th><th class="n">Seats filled</th><th>Airlines</th></tr></thead><tbody>${routeRows}</tbody></table></div><p class="more-row">${CSV_BTN}</p>
       </div>
       <div>
         <h3>Routes lost since before COVID</h3>
         <p class="small">Flown regularly in ${esc(T.windows.before)}, not today.</p>
-        <div class="nat-table"><table><thead><tr><th>Route</th><th class="n">Passengers then</th><th class="n">Now</th></tr></thead><tbody>${lostRows}</tbody></table></div>
+        <div class="nat-table"><table><thead><tr><th>Route</th><th class="n">Passengers then</th><th class="n">Now</th></tr></thead><tbody>${lostRows}</tbody></table></div><p class="more-row">${CSV_BTN}</p>
       </div>
     </div>
     <details class="cb-more"><summary>How the Canada–US picks were tested, and what this section can't tell you</summary>
@@ -79,4 +79,15 @@ export function initCanada(D, onPick) {
     </details>`;
 
   host.querySelectorAll("tr[data-a]").forEach((tr) => tr.addEventListener("click", () => onPick(tr.dataset.a, tr.dataset.b)));
+
+  // downloads: the rows each table shows, values unformatted
+  const [, pk, rt, lt] = host.querySelectorAll(".cb-grid > div");
+  bindCSV(pk, "likely-next-routes", [["rank", (r) => T.picks.rows.indexOf(r) + 1], ["us_airport", P.us], ["us_city", (r) => city(D, r[P.us])],
+    ["canada_airport", P.ca], ["canada_city", (r) => city(D, r[P.ca])], ["best_placed", P.best],
+    ["last_flown_passengers_a_year", P.hist_pax], ["statcan_2018_city_trips", P.statcan_2018]], T.picks.rows.slice(0, 15));
+  bindCSV(rt, "biggest-routes", [["us_airport", R.us], ["canada_airport", R.ca], ["passengers", R.pax], ["passengers_before_covid", R.pax_before],
+    ["change_vs_before", (r) => chg(r[R.pax], r[R.pax_before])], ["seats_filled_share", R.lf],
+    ["airlines", (r) => r[R.carriers].slice(0, 3).map((c) => c[0]).join("; ")]], T.routes.rows.slice(0, 15));
+  bindCSV(lt, "routes-lost", [["us_airport", L.us], ["us_city", (r) => city(D, r[L.us])], ["canada_airport", L.ca], ["canada_city", (r) => city(D, r[L.ca])],
+    ["passengers_then", L.pax_before], ["passengers_now", L.pax_now]], T.lost.rows.slice(0, 10));
 }

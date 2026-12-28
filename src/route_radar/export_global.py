@@ -159,6 +159,19 @@ def ulh_new(ulh: dict, apt, obs, idx: dict) -> None:
     ulh["n_new"] = sum(r[-1] for r in ulh["rows"])
 
 
+def ulh_places(ulh: dict, apt, sched_read) -> None:
+    """Each listed airport's place name and country, and the date the timetables were read, so the
+    world page's ultra list names its airports without loading the global model files (about
+    3.5 MB). The place is the airport's town, or its name where the town is blank: what
+    site/js/ultra.js showed from airports.json (city || name)."""
+    def place(c):
+        m = apt.at[c, "municipality"]
+        return m if isinstance(m, str) and m else apt.at[c, "name"]
+    codes = sorted({c for r in ulh["rows"] for c in r[:2]})
+    ulh["places"] = {c: [place(c), apt.at[c, "iso_country"]] for c in codes}
+    ulh["sched_read"] = sched_read
+
+
 N_PUB = 1800
 EST_QUOTA = {"AS": 330, "AF": 110, "NA": 110, "SA": 60, "OC": 50, "EU": 40}  # estimated routes per region
 EST_MIN_P, EST_MIN_MI = 0.5, 100
@@ -496,6 +509,7 @@ def run() -> dict:
         (OUT / f"market_{k}.json").write_text(json.dumps(market(k, apt, obs, thr), separators=(",", ":"), allow_nan=False))
     ulh = ultra_long(apt, mp, me, obs, bands, remote_shift, covered)
     ulh_new(ulh, apt, obs, idx)
+    ulh_places(ulh, apt, wiki_routes.read_date())
     (OUT / "ulh.json").write_text(json.dumps(ulh, separators=(",", ":"), allow_nan=False))
     (OUT / "teasers.json").write_text(json.dumps(teasers(apt, idx, ulh), separators=(",", ":"), allow_nan=False, ensure_ascii=False))
 

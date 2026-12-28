@@ -3,16 +3,17 @@ import { reducedMotion } from "./util.js";
 
 const WORLD = "https://cdn.jsdelivr.net/npm/world-atlas@2.0.2/countries-50m.json";
 const STATES = "https://cdn.jsdelivr.net/npm/us-atlas@3.0.1/states-10m.json";
-let basePromise = null;
+let basePromise = null, statesPromise = null;
 
+/** Countries (every map). */
 export function loadBase() {
-  if (!basePromise) {
-    basePromise = Promise.all([d3.json(WORLD), d3.json(STATES)]).then(([w, s]) => ({
-      land: topojson.feature(w, w.objects.countries),
-      states: topojson.mesh(s, s.objects.states, (a, b) => a !== b),
-    }));
-  }
+  basePromise ||= d3.json(WORLD).then((w) => ({ land: topojson.feature(w, w.objects.countries) }));
   return basePromise;
+}
+/** US state lines: the US map draws them at once; the world map adds them after its first paint. */
+export function loadStates() {
+  statesPromise ||= d3.json(STATES).then((s) => topojson.mesh(s, s.objects.states, (a, b) => a !== b));
+  return statesPromise;
 }
 
 export class MapView {
@@ -39,14 +40,19 @@ export class MapView {
   }
 
   async init() {
-    const base = await loadBase();
+    const [base, states] = await Promise.all([loadBase(), this.kind === "us" ? loadStates() : null]);
     this.base = base;
     const [w, h] = this.size();
     this.svg.attr("viewBox", `0 0 ${w} ${h}`);
     this.gBase.append("path").datum({ type: "Sphere" }).attr("class", "sphere");
     this.gBase.append("path").datum(d3.geoGraticule10()).attr("class", "graticule");
     this.gBase.append("path").datum(base.land).attr("class", "land");
-    this.gBase.append("path").datum(base.states).attr("class", "states");
+    // same place in the layer order either way; empty until the lines arrive
+    const st = this.gBase.append("path").datum(states || { type: "MultiLineString", coordinates: [] }).attr("class", "states");
+    if (!states) {
+      const later = window.requestIdleCallback || ((f) => setTimeout(f, 200));
+      later(() => loadStates().then((s) => st.datum(s).attr("d", this.path)).catch(() => {}));
+    }
     this.fitTo({ type: "Sphere" }, 0);
     return this;
   }

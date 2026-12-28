@@ -1,5 +1,5 @@
 // "Across all airlines": best new routes and an action for every flown route, filterable and sortable.
-import { esc, fmtInt, fmtMoney, fmtPct, getJSON } from "./util.js";
+import { CSV_BTN, bindCSV, esc, fmtInt, fmtMoney, fmtPct, getJSON } from "./util.js";
 
 const ACTION_TEXT = {
   Cut: "loses money every month it flies, needs far more seats sold than it fills, and its connecting revenue does not cover the loss",
@@ -46,6 +46,16 @@ export function initNational(D, onPick) {
         ["Airlines", (r) => fmtInt(r.airlines), "airlines", 1], ["Route margin", (r) => fmtMoney(r.margin), "margin", 1],
         ["Biggest airline", (r) => esc(name(r.top)), "top"]] },
     };
+    // the download: every filtered row, in the table's order, values unformatted
+    const air = [["airline", (r) => name(r.brand)], ["airline_code", "brand"], ["from", "a"], ["to", "b"]];
+    const CSV = {
+      launch: [...air, ["fit", "prob"], ["fare_usd", "fare"], ["must_fill_share", "be_lf"], ["est_margin_usd_a_year", "margin"],
+        ["chance_of_profit", "p_profit"], ["margin_per_air_hour_usd", "mph"]],
+      actions: [...air, ["action", "action"], ["margin_usd_a_year", "margin"], ["seats_filled_share", "lf"], ["break_even_share", "be_lf"],
+        ["margin_per_air_hour_usd", "mph"], ["subsidy_usd_a_year", "sub"]],
+      airports: [["airport", "apt"], ["travellers_a_year", "od"], ["must_connect_share", "conn_share"], ["nonstop_routes", "routes"],
+        ["airlines", "airlines"], ["route_margin_usd_a_year", "margin"], ["biggest_airline", (r) => name(r.top)], ["biggest_airline_code", "top"]],
+    };
     const PAGE = 25, limit = { launch: PAGE, actions: PAGE, airports: PAGE };  // short first, more on request
     const draw = (key) => {
       const s = spec[key], b = brandSel.value, a = aptIn.value.trim().toUpperCase(), act = actSel.value;
@@ -57,8 +67,9 @@ export function initNational(D, onPick) {
       document.getElementById(`nat-${key}`).innerHTML = `<table><thead><tr>${s.cols.map(([h, , f, n]) =>
         `<th class="${n ? "n" : ""}" data-k="${f}" ${f === k ? `aria-sort="${dir > 0 ? "ascending" : "descending"}"` : ""} tabindex="0">${h}${f === k ? (dir > 0 ? " ↑" : " ↓") : ""}</th>`).join("")}</tr></thead>
         <tbody>${shown.map((r, i) => `<tr tabindex="0" data-i="${i}">${s.cols.map(([, fn, , n]) => `<td class="${n ? "n" : ""}">${fn(r)}</td>`).join("")}</tr>`).join("")}</tbody></table>
-        ${rows.length > shown.length ? `<p class="more-row"><span class="small">Top ${fmtInt(shown.length)} of ${fmtInt(rows.length)}</span> <button type="button" class="ghost more">Show ${fmtInt(Math.min(PAGE * 4, rows.length - shown.length))} more</button></p>` : rows.length ? "" : `<p class="small">No routes match. Clear a filter.</p>`}`;
+        ${rows.length > shown.length ? `<p class="more-row"><span class="small">Top ${fmtInt(shown.length)} of ${fmtInt(rows.length)}</span> <button type="button" class="ghost more">Show ${fmtInt(Math.min(PAGE * 4, rows.length - shown.length))} more</button> ${CSV_BTN}</p>` : rows.length ? `<p class="more-row">${CSV_BTN}</p>` : `<p class="small">No routes match. Clear a filter.</p>`}`;
       const host = document.getElementById(`nat-${key}`);
+      bindCSV(host, key, CSV[key], rows);
       host.querySelector(".more")?.addEventListener("click", () => { limit[key] += PAGE * 4; draw(key); });
       host.querySelectorAll("th").forEach((th) => {
         const go = () => { const f = th.dataset.k; s.sort = [f, s.sort[0] === f ? -s.sort[1] : (["brand", "a", "action", "apt", "top"].includes(f) ? 1 : -1)]; draw(key); };

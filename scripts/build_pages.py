@@ -128,8 +128,8 @@ def page(name: str, label: str, title: str, desc: str, body: str) -> str:
 </footer>
 
 <div id="tooltip" class="tooltip" role="tooltip" hidden></div>
-<script src="https://cdn.jsdelivr.net/npm/d3@7.9.0/dist/d3.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/topojson-client@3.1.0/dist/topojson-client.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/d3@7.9.0/dist/d3.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/topojson-client@3.1.0/dist/topojson-client.min.js"></script>
 <script type="module" src="js/app.js"></script>
 </body>
 </html>
