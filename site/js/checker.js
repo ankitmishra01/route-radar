@@ -6,7 +6,7 @@ import {
 import { downloadWorkbook, newBase } from "./workbook.js";
 import { distMi, estimate, loadGlobal, nearActive, oneStop, servedNearby, travelToday } from "./global.js";
 import { resolve } from "./search.js";
-import { bindEcon, compute, econPanel, fareEstimate } from "./econ.js";
+import { bindEcon, compute, econPanel, fareEstimate, headlinePL } from "./econ.js";
 
 export const US_CODES = new Set(["US", "PR", "VI", "GU", "AS", "MP"]);
 const ICON = {
@@ -600,6 +600,20 @@ async function checkGlobal(D, A, B, dist) {
         [`${fmtInt(round(e.lo))}–${fmtInt(round(e.hi))}`, "likely range"],
         [`about ${fmtInt(today[0])}`, "travel it today with a connection (estimate)"],
         [odds, "comparable pairs with a nonstop"]]);
+    // the answer to "would it pay?", up top: the calculator below has every line of the sum
+    const pl = !sch && small ? headlinePL(D, small, dist, round(e.pax)) : null;
+    if (pl) {
+      const yr = pl.r.profitFl * pl.r.flights, M = (v) => (Math.abs(v) >= 1e6 ? `$${(Math.abs(v) / 1e6).toFixed(1)} million` : `$${fmtInt(Math.round(Math.abs(v) / 1000) * 1000)}`);
+      const lose = yr < 0;
+      html += `<div class="callout pl ${lose ? "pl-loss" : "pl-gain"}"><p><b>${lose ? `Would lose about ${M(yr)} a year` : `Could make about ${M(yr)} a year`}</b> (${lose ? "−" : "+"}$${fmtInt(Math.round(Math.abs(pl.r.profitFl) / 100) * 100)} a flight), flying the ${esc(pl.plane.type)} ${pl.weekly} round trips a week.</p>
+        <ul class="facts">
+          <li>It would carry about ${fmtInt(round(pl.r.paxYr))} of the ${fmtInt(round(e.pax))} travellers a year, filling ${fmtPct(pl.r.lfEff)} of its ${fmtInt(pl.r.seats)} seats (about ${fmtInt(pl.r.paxFl)} a flight)${pl.weekly === 3 && pl.r.lfEff < 0.8 ? ", even on the thinnest year-round schedule (3 a week)" : ""}.</li>
+          <li>Each flight costs about $${fmtInt(Math.round(pl.r.costFl / 100) * 100)} (${pl.r.hrs.toFixed(1)} hours in the air) and earns about $${fmtInt(Math.round(pl.r.revFl / 100) * 100)} at a $${fmtInt(pl.fare)} average one-way fare.</li>
+          <li>${lose ? `To break even it would need a $${fmtInt(Math.round(pl.beFare / 10) * 10)} fare, or ${pl.needPax ? `${fmtPct(pl.needPax / pl.r.seatsYr)} of seats filled at this fare (about ${fmtInt(round(pl.needPax))} travellers a year)` : "more passengers than the plane can carry on this schedule"}.` : (() => { const lo = headlinePL(D, small, dist, round(e.lo)); if (!lo) return ""; const v = lo.r.profitFl * lo.r.flights;
+            return `At the low end of the range (${fmtInt(round(e.lo))} travellers) it would ${v >= 0 ? `still make about ${M(v)}` : `lose about ${M(v)}`} a year.`; })()}</li>
+        </ul>
+        <p class="small">US airlines' measured costs and their average fare at this trip length (Form 41, ${esc(String(D.meta.global?.econ?.year ?? ""))}), smallest plane that reaches, schedule sized to the estimate (3 to 14 round trips a week). ${unlike ? "Few pairs like this one have a nonstop, so the traveller figure is an upper bound and the real result is likely worse. " : ""}Change any of it in "What would make it pay?" below.</p></div>`;
+    }
     const seen = sch || lap ? null : coveringSource(G, e.A, e.B);
     const schedDate = G.schedRead ? fmtMonth(G.schedRead) : "recently";
     if (sch) html += `<p class="confidence"><b>Flown now${sch.seasonal ? ", in season" : ""}.</b> The Wikipedia pages for these airports list ${sch.seasonal ? "seasonal" : ""} flights between them (read ${esc(schedDate)}; crowd-edited timetables, not a passenger count). These are almost always nonstop, but the tables also list some flights that stop on the way under one flight number. ${lap ? `${esc(SRC_NAME[lap.src] || lap.src)} last counted ${fmtInt(lap.pax)} passengers on it in ${lap.year} and published no figure since.` : `No published source counts passengers on this pair in ${G.latest}.`} The first two figures are the model's estimate for a regular year-round nonstop${sch.seasonal ? ", so a seasonal service carries fewer" : ""}.</p>`;

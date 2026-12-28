@@ -71,6 +71,28 @@ export function compute(D, x) {
     costYr: costFl * flights, revYr: revFl * flights, avgFare: revFl / Math.max(paxFl, 1e-9) };
 }
 
+/** The headline answer for a pair with no nonstop: the smallest plane that reaches, a schedule sized
+ * to the estimated travellers (80% full, 3 round trips a week at least), US airlines' measured costs
+ * and their average fare at this trip length. The same sums as the calculator's defaults. */
+export function headlinePL(D, plane, dist, demand) {
+  const fe = fareEstimate(D, dist);
+  if (!fe || !plane || !(demand > 0)) return null;
+  const seats = plane.seats;
+  const weekly = Math.max(3, Math.min(14, Math.round(demand / (seats * 2 * 52 * 0.8))));
+  const multi = plane.cabins && Object.keys(plane.cabins).length > 1;
+  const fare = Math.round((multi ? fe.econ : fe.avg) / 10) * 10;
+  const x = { dist, seats, cabins: plane.cabins, hull: plane.hull_seats, weekly, lf: 0.8, demand, fareY: fare, ulrExtra: 0.1 };
+  const r = compute(D, x);
+  const be = compute(D, { ...x, fareY: null });
+  // travellers a year it would take to break even on this schedule at this fare
+  let needPax = null;
+  for (let lf = 0.05; lf <= 1.0001; lf += 0.01) {
+    const t = compute(D, { ...x, lf, demand: null });
+    if (t.profitFl >= 0) { needPax = t.paxYr; break; }
+  }
+  return { r, weekly, fare, beFare: be.Y, needPax, plane, avgFare: r.avgFare };
+}
+
 /** ctx: { dist, planes (all aircraft), demand: { central, lo, hi, observed }, title } */
 export function econPanel(D, ctx) {
   const ok = ctx.planes.filter((a) => usable(a) >= ctx.dist);

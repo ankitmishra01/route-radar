@@ -63,6 +63,7 @@ def page(name: str, label: str, title: str, desc: str, body: str) -> str:
 <meta name="description" content="{d}">
 <meta name="theme-color" content="#13294b">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="canonical" href="{url}">
 <meta property="og:type" content="website">
 <meta property="og:title" content="{t}">
@@ -83,7 +84,7 @@ def page(name: str, label: str, title: str, desc: str, body: str) -> str:
 <body data-page="{name}">
 <a class="skip" href="#main">{skip}</a>
 <header class="rail">
-  <a class="brand" href="./">Route Radar</a>
+  <a class="brand" href="./"><img src="img/logo-mark.svg" alt="" width="36" height="36">Route Radar</a>
   <p class="rail-tag">Which airline routes should exist, anywhere in the world, and would they pay?</p>
   <nav aria-label="Pages">
 {rail(name)}

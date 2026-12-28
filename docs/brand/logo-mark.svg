@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Route Radar">
+  <rect width="64" height="64" rx="14" fill="#13294b"/>
+  <path d="M14 50L54.8 33.5A44 44 0 0 0 41.1 15.3Z" fill="#e0479b" opacity=".22"/>
+  <g fill="none" stroke="#8b98a8" stroke-width="2" opacity=".6"><path d="M30.0 50.0A16 16 0 0 0 14.0 34.0"/><path d="M42.0 50.0A28 28 0 0 0 14.0 22.0"/><path d="M54.0 50.0A40 40 0 0 0 14.0 10.0"/></g>
+  <path d="M14 50Q24 17.37354098697367 45.5 25.4" fill="none" stroke="#e0479b" stroke-width="4.5" stroke-linecap="round"/>
+  <circle cx="45.5" cy="25.4" r="8" fill="none" stroke="#e0479b" stroke-width="2"/>
+  <circle cx="14" cy="50" r="4.5" fill="#fff"/>
+  <circle cx="45.5" cy="25.4" r="4" fill="#fff"/>
+</svg>

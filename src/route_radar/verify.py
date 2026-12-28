@@ -741,6 +741,20 @@ def run() -> int:
             nearof = {c: {r0 for r in reg_rows for r0 in r[:2] if abs(A[r0][gi["lat"]] - A[c][gi["lat"]]) < 1 and dkm(c, r0) <= km} for c in ends}
             regpairs = {(r[0], r[1]) for r in reg_rows} | {(r[1], r[0]) for r in reg_rows}
             bad += [f"{r[0]}-{r[1]} (nearby served)" for r in rows if any((x, y) in regpairs for x in nearof[r[0]] for y in nearof[r[1]])]
+            # (8) every new route is listed once: no pair in two region tabs, and the ultra-long list
+            # shows no pair that flies, is timetabled, lapsed, unseen or already a region pick
+            keys = [tuple(sorted(r[:2])) for r in rows]
+            bad += [f"{a}-{b} (in two region lists)" for a, b in {x for x in keys if keys.count(x) > 1}]
+            up = gdir / "ulh.json"
+            if up.exists():
+                U = json.loads(up.read_text()); uc = {c: i for i, c in enumerate(U["cols"])}
+                if "new" not in uc:
+                    bad.append("ulh.json has no new flag")
+                else:
+                    picked = set(keys)
+                    bad += [f"{r[0]}-{r[1]} (ultra list, not new)" for r in U["rows"] if r[uc["new"]] and (
+                        (r[0], r[1]) in obs_pairs or (r[0], r[1]) in sched or (r[0], r[1]) in lapsed
+                        or tuple(sorted(r[:2])) in picked or not covered_pair(r[0], r[1]))]
             empty = [R["name"] for R in I["regions"] if not R["rows"]]
             rec("8", "Home page ideas: route cards and region lists", "PASS" if okc and not bad and not empty else "CHECK",
                 f"cards: busiest {k['busiest']['a']}-{k['busiest']['b']}, longest {k['longest']['a']}-{k['longest']['b']} ({k['longest']['dist']:,} mi), "

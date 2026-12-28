@@ -72,6 +72,25 @@ def ultra_long(apt, mp, me, obs, bands, shift: float = 0.0, covered: set | None 
             "pairs": len(rows), "need_daily": int(need), "min_mi": ULH_MIN, "max_mi": ULH_MAX, "seats": SUNRISE_SEATS}
 
 
+def ulh_new(ulh: dict, apt, obs, idx: dict) -> None:
+    """Mark the ultra-long pairs that are new routes: no count of 1,000+ in the data year, none of
+    10,000+ since 2017, on no airport timetable, a source that would count them if they flew, and not
+    already a pick in the region lists (Los Angeles-Melbourne is flown and was shown as a candidate)."""
+    from .sources import wiki_routes
+    o1k = obs[obs.pax >= 1000]
+    flown = {(a, b) for a, b in zip(o1k.a, o1k.b)} | {(a, b) for a, b in wiki_routes.load()}
+    flown |= {(r[0], r[1]) for r in lapsed(o1k)}
+    picked = {(r[0], r[1]) for R in idx["regions"] for r in R["rows"]}
+    flown |= {(b, a) for a, b in flown}
+    picked |= {(b, a) for a, b in picked}
+    a = [r[0] for r in ulh["rows"]]; b = [r[1] for r in ulh["rows"]]
+    seen = g.sees(apt.iso_country.reindex(a).to_numpy(), apt.iso_country.reindex(b).to_numpy(), a, b, obs)
+    ulh["cols"] = ulh["cols"] + ["new"]
+    for r, s_ in zip(ulh["rows"], seen):
+        r.append(int(bool(s_) and (r[0], r[1]) not in flown and (r[0], r[1]) not in picked))
+    ulh["n_new"] = sum(r[-1] for r in ulh["rows"])
+
+
 N_PUB = 1800
 EST_QUOTA = {"AS": 330, "AF": 110, "NA": 110, "SA": 60, "OC": 50, "EU": 40}  # estimated routes per region
 EST_MIN_P, EST_MIN_MI = 0.5, 100
@@ -267,8 +286,16 @@ def ideas(apt, mp, me, obs, covered: set, shift: float, wn: dict, through: set) 
     I["ra"] = ctry.reindex(I.a).map(lambda c: region_of(c, cont)).to_numpy()
     I["rb"] = ctry.reindex(I.b).map(lambda c: region_of(c, cont)).to_numpy()
     row = lambda r: [r.a, r.b, int(round(r.pax, -3 if r.pax >= 1e5 else -2)), round(float(r.p), 3), int(round(r.dist))]
-    regions = [{"key": k, "name": n, "rows": [row(r) for r in I[(I.ra == k) | (I.rb == k)].head(N_IDEAS).itertuples()]}
-               for k, n in REGIONS]
+    # each pair is listed once: a pair spanning two regions goes to the one with fewer picks so far
+    # (Bogota-Los Angeles was in both Latin America and US and Canada)
+    picks = {k: [] for k, _ in REGIONS}
+    for r in I.itertuples():
+        opts = [k for k in dict.fromkeys((r.ra, r.rb)) if k in picks and len(picks[k]) < N_IDEAS]
+        if opts:
+            picks[min(opts, key=lambda k: len(picks[k]))].append(row(r))
+        if all(len(v) >= N_IDEAS for v in picks.values()):
+            break
+    regions = [{"key": k, "name": n, "rows": picks[k]} for k, n in REGIONS]
 
     # cards
     lat, lon = apt.lat, apt.lon
@@ -385,13 +412,14 @@ def run() -> dict:
         {"visitors_period": f"12 months to {vis['last'].max()[:7]}", "canadians_quarters": nts.attrs["quarters"],
          "airports": ca}, separators=(",", ":")))
 
-    ulh = ultra_long(apt, mp, me, obs, bands, remote_shift, covered)
-    (OUT / "ulh.json").write_text(json.dumps(ulh, separators=(",", ":"), allow_nan=False))
     wn = world_network(apt, mp, me, obs, covered, remote_shift, bands)
     (OUT / "network.json").write_text(json.dumps(wn, separators=(",", ":"), allow_nan=False))
     th = obs.attrs.get("through", pd.DataFrame(columns=["a", "b"]))
     idx = ideas(apt, mp, me, obs, covered, remote_shift, wn, set(zip(th.a, th.b)) | set(zip(th.b, th.a)))
     (OUT / "ideas.json").write_text(json.dumps(idx, separators=(",", ":"), allow_nan=False, default=str))
+    ulh = ultra_long(apt, mp, me, obs, bands, remote_shift, covered)
+    ulh_new(ulh, apt, obs, idx)
+    (OUT / "ulh.json").write_text(json.dumps(ulh, separators=(",", ":"), allow_nan=False))
 
     # reference predictions from sklearn itself, so the browser's tree evaluator can be checked
     rng = np.random.default_rng(7)
