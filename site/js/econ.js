@@ -93,6 +93,31 @@ export function headlinePL(D, plane, dist, demand) {
   return { r, weekly, fare, beFare: be.Y, needPax, plane, avgFare: r.avgFare };
 }
 
+/** A whole market's route (all airlines together, no airline split in the source): the standard
+ * aircraft and weekly schedule that make the most money carrying `pax` a year, filling at most the airline's own share of seats (80% for US airlines),
+ * at one airline's published cost and fare levels (lvl: { cost, fare } factors vs US airlines). */
+export function bestPlan(D, dist, pax, lvl = { cost: 1, fare: 1, lf: 0.8 }) {
+  const fe = fareEstimate(D, dist);
+  if (!fe || !(pax > 0)) return null;
+  const fare = fe.avg * lvl.fare;
+  let best = null;
+  // airlines fly narrowbodies wherever they reach (frequency, fleet), a widebody only beyond that,
+  // up to US transcontinental length (2,500 mi), and a long-range variant only where the standard one can't reach
+  const nb = dist <= 2500 && D.meta.aircraft.some((a) => ["narrowbody", "regional"].includes(a.kind) && usable(a) >= dist);
+  const std = D.meta.aircraft.some((a) => a.kind === "narrowbody" && !/LR$/.test(a.type) && usable(a) >= dist);
+  for (const a of D.meta.aircraft) {
+    if (a.kind === "ultra-long-haul" || usable(a) < dist) continue;
+    if (nb && a.kind === "widebody") continue;
+    if (std && /LR$/.test(a.type)) continue;
+    const lf = lvl.lf || 0.8;
+    const weekly = Math.max(1, Math.min(1400, Math.round(pax / (a.seats * 2 * 52 * lf))));
+    const r = compute(D, { dist, seats: a.seats, weekly, lf, demand: pax, fareY: fare, ulrExtra: 0.1, costFactor: lvl.cost });
+    const yr = r.profitFl * r.flights;
+    if (!best || yr > best.yr) best = { a, weekly, r, yr, fare, margin: r.profitFl / r.revFl };
+  }
+  return best;
+}
+
 /** ctx: { dist, planes (all aircraft), demand: { central, lo, hi, observed }, title } */
 export function econPanel(D, ctx) {
   const ok = ctx.planes.filter((a) => usable(a) >= ctx.dist);

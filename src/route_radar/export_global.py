@@ -72,6 +72,36 @@ def ultra_long(apt, mp, me, obs, bands, shift: float = 0.0, covered: set | None 
             "pairs": len(rows), "need_daily": int(need), "min_mi": ULH_MIN, "max_mi": ULH_MAX, "seats": SUNRISE_SEATS}
 
 
+_CAND: dict = {}
+MARKETS = {"in": "India", "eu": "Europe"}
+N_MARKET_NEW = 100
+
+
+def market(key: str, apt, obs, through: set) -> dict:
+    """One country or region's page: every regular route touching it that a source counts (passengers,
+    source, distance) and its likeliest new nonstops (the same ranked candidates as the region lists).
+    No source here says which airline flies a route, so there is no airline split."""
+    cont = g.continents()
+    ctry = apt.iso_country
+    inm = (lambda c: c == "IN") if key == "in" else (lambda c: region_of(c, cont) == "eu")
+    o = obs[(obs.pax >= g.MIN_PAX) & obs.a.isin(apt.index) & obs.b.isin(apt.index)]
+    ca, cb = ctry.reindex(o.a).to_numpy(), ctry.reindex(o.b).to_numpy()
+    m = np.array([inm(x) or inm(y) for x, y in zip(ca, cb)])
+    o, ca, cb = o[m], ca[m], cb[m]
+    d = g.haversine_mi(apt.lat.reindex(o.a).to_numpy(), apt.lon.reindex(o.a).to_numpy(), apt.lat.reindex(o.b).to_numpy(), apt.lon.reindex(o.b).to_numpy())
+    routes = [[a, b, int(p_), SHORT[s_], int(round(dd)), int(x == y), int((a, b) in through)]
+              for a, b, p_, s_, dd, x, y in zip(o.a, o.b, o.pax, o.source, d, ca, cb)]
+    routes.sort(key=lambda r: -r[2])
+    I = _CAND["I"]
+    ia, ib = ctry.reindex(I.a).to_numpy(), ctry.reindex(I.b).to_numpy()
+    J = I[np.array([inm(x) or inm(y) for x, y in zip(ia, ib)])].head(N_MARKET_NEW)
+    new = [[r.a, r.b, int(round(r.pax, -3 if r.pax >= 1e5 else -2)), round(float(r.p), 3), int(round(r.dist))] for r in J.itertuples()]
+    home = sorted({c for c in ctry.dropna().unique() if inm(c)})
+    return {"key": key, "name": MARKETS[key], "home_cc": home, "year": obs_year(obs), "windows": windows(obs),
+            "route_cols": ["a", "b", "pax", "src", "dist", "domestic", "through"], "routes": routes,
+            "new_cols": ["a", "b", "pax", "p", "dist"], "new": new, "min_pax": int(g.MIN_PAX)}
+
+
 def ulh_new(ulh: dict, apt, obs, idx: dict) -> None:
     """Mark the ultra-long pairs that are new routes: no count of 1,000+ in the data year, none of
     10,000+ since 2017, on no airport timetable, a source that would count them if they flew, and not
@@ -322,6 +352,7 @@ def ideas(apt, mp, me, obs, covered: set, shift: float, wn: dict, through: set) 
         {"kind": "longest", "a": longest[0], "b": longest[1], "pax": longest[2], "src": longest[4], "dist": round(mi(longest[0], longest[1]))},
         {"kind": "estimated", "a": est[0], "b": est[1], "pax": est[2], "lo": est[5], "hi": est[6], "dist": round(mi(est[0], est[1]))},
     ]
+    _CAND["I"] = I  # every ranked candidate, for the India and Europe pages
     return {"year": obs_year(obs), "windows": windows(obs), "cards": cards, "regions": regions, "min_mi": IDEA_MIN_MI, "rail_min_mi": RAIL_MIN_MI,
             "rail_countries": sorted(RAIL_COUNTRIES), "domestic_only": sorted(DOMESTIC_ONLY), "min_traffic": 1_000_000, "near_km": NEAR_KM,
             "n_candidates": int(len(I))}
@@ -343,6 +374,7 @@ def econ_meta(meta: dict) -> dict:
     us_trip_km = float(j.rpm.sum() / j.pax.sum() * 1.609344)
     f["fare_levels"] = {"taper": round(taper, 4), "us_trip_km": round(us_trip_km), "us": ac.US_INTL_YIELD_2025,
                         "airlines": ac.fare_factors(us_trip_km, taper)}
+    f["market_levels"] = ac.market_levels()  # short-haul airlines for the India and Europe pages
     return f
 
 
@@ -417,6 +449,9 @@ def run() -> dict:
     th = obs.attrs.get("through", pd.DataFrame(columns=["a", "b"]))
     idx = ideas(apt, mp, me, obs, covered, remote_shift, wn, set(zip(th.a, th.b)) | set(zip(th.b, th.a)))
     (OUT / "ideas.json").write_text(json.dumps(idx, separators=(",", ":"), allow_nan=False, default=str))
+    thr = set(zip(th.a, th.b)) | set(zip(th.b, th.a))
+    for k in MARKETS:
+        (OUT / f"market_{k}.json").write_text(json.dumps(market(k, apt, obs, thr), separators=(",", ":"), allow_nan=False))
     ulh = ultra_long(apt, mp, me, obs, bands, remote_shift, covered)
     ulh_new(ulh, apt, obs, idx)
     (OUT / "ulh.json").write_text(json.dumps(ulh, separators=(",", ":"), allow_nan=False))

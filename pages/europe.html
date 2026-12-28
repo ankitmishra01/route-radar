@@ -1,0 +1,18 @@
+<section id="market" class="market national" data-market="eu" aria-labelledby="mk-title">
+  <div class="section-head">
+    <h1 id="mk-title">Europe routes</h1>
+    <p class="page-lede" id="mk-lede"></p>
+    <p id="mk-sub" class="sub"></p>
+  </div>
+  <div class="nat-controls">
+    <label>Airport<input id="mk-apt" size="6" placeholder="e.g. MAD" maxlength="4"></label>
+    <label>Routes<select id="mk-kind"><option value="">All</option><option value="dom">Domestic</option><option value="intl">International</option></select></label>
+    <label>Costs and fares of<select id="mk-lvl"></select></label>
+  </div>
+  <div class="nat-cols">
+    <div><h3>Best new routes</h3><p class="small" id="mk-new-note"></p><div class="nat-table" id="mk-new"></div></div>
+    <div><h3>Routes flown today</h3><p class="small" id="mk-routes-note"></p><div class="nat-table" id="mk-routes"></div></div>
+    <div class="nat-wide"><h3>Airports</h3><p class="small" id="mk-apt-note"></p><div class="nat-table" id="mk-airports"></div></div>
+  </div>
+  <p class="small" id="mk-method"></p>
+</section>

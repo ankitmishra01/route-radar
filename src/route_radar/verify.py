@@ -761,6 +761,29 @@ def run() -> int:
                 f"biggest gap {k['gap']['a']}-{k['gap']['b']}, top estimate {k['estimated']['a']}-{k['estimated']['b']}; "
                 f"{len(rows)} region rows, none flown in the year, each with one end a source covers"
                 if okc and not bad and not empty else f"cards ok: {okc}; bad rows: {bad[:5]}; empty regions: {empty}")
+        # (7, 8, 14) India and Europe pages: every route equals the published count and touches the market;
+        # every new route is unflown, untimetabled and covered; each cost/fare level has a source
+        orows = {(r[0], r[1]): r for r in o["rows"]}
+        econ = json.loads((SITE_DATA / "meta.json").read_text()).get("global", {}).get("econ", {})
+        for mk in ("in", "eu"):
+            mp_ = gdir / f"market_{mk}.json"
+            if not mp_.exists():
+                rec("8", f"Market page {mk}", "CHECK", "file missing"); continue
+            Mk = json.loads(mp_.read_text()); home = set(Mk["home_cc"])
+            badm = [f"{r[0]}-{r[1]} pax {r[2]}" for r in Mk["routes"] if (orows.get((r[0], r[1])) or [0, 0, None])[2] != r[2]]
+            badm += [f"{r[0]}-{r[1]} outside" for r in Mk["routes"] if A[r[0]][gi["cc"]] not in home and A[r[1]][gi["cc"]] not in home]
+            badm += [f"{r[0]}-{r[1]} under floor" for r in Mk["routes"] if r[2] < Mk["min_pax"]]
+            badm += [f"{r[0]}-{r[1]} new but flown" for r in Mk["new"] if (r[0], r[1]) in obs_pairs or (r[0], r[1]) in sched
+                     or (r[0], r[1]) in lapsed or not sees(r[0], r[1])]
+            kn = [tuple(sorted(r[:2])) for r in Mk["new"]]
+            badm += ["new routes repeat" for _ in [0] if len(kn) != len(set(kn))]
+            lv = [l for l in econ.get("market_levels", []) if mk in l["markets"]]
+            badm += [f"level {l['name']} lacks a source or figure" for l in lv if not l.get("source") or not (2 < l["cask_usc"] < 20) or not (2 < l["yield_usc"] < 20)]
+            if not lv: badm.append("no cost and fare level")
+            rec("8", f"Market page {Mk['name']}: routes equal published counts, new routes unflown, levels sourced",
+                "PASS" if not badm else "CHECK",
+                f"{len(Mk['routes']):,} routes, {len(Mk['new'])} new, levels: " + ", ".join(f"{l['name']} {l['cask_usc']}c/ASK {l['yield_usc']}c/RPK" for l in lv)
+                if not badm else "; ".join(badm[:6]))
         # (8, 9) routes known to fly now must read as flown: Paris-Cape Town has no Eurostat figure
         # after 2019, and no source counts Jakarta-Bali
         known = [("CDG", "CPT"), ("CGK", "DPS"), ("CGK", "SIN"), ("BOM", "DEL")]

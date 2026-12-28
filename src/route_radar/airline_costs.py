@@ -92,3 +92,43 @@ def fare_factors(us_trip_km: float, taper: float) -> list[dict]:
         out.append({"name": n, "year": y, "cents_rpk": c, "trip_km": trip, "adj_cents": round(adj, 3),
                     "factor": round(adj / us, 3), "scope": scope, "source": src})
     return out
+
+
+# Short-haul levels for the India and Europe pages (gathered 2026-12-27). Each airline's cost per
+# seat-km and revenue per passenger-km in its own currency, its average trip, and the Federal Reserve
+# H.10/G.5 monthly average rate over its financial year. Revenue includes ancillary (bags, seats)
+# where it can be read or derived, because cost per seat-km covers every cost; no cargo.
+# Air India publishes no unit costs or traffic (private; only SIA's associate note), so it is not here.
+FX = {  # US dollars per unit (= US cents per paisa, euro cent or penny), financial-year average of the Fed's monthly averages
+    "INR FY26": 1 / 88.3731, "EUR FY26": 1.1594, "GBP FY25": 1.3064,
+}
+MARKET_LEVELS = [
+    # name, year, markets, cost per ASK, revenue per RPK (paise, euro cents or pence), currency/FY, average trip km,
+    # seats filled (RPK/ASK: IndiGo slide 9 and easyJet p.25 published; Ryanair RPM/ASM and Wizz RPK/ASK derived), scope, sources
+    ("IndiGo, before currency losses", "FY2025-26", ["in"], 500 - 52, 849619 / 145.5e3 * 100, "INR FY26", 1180, 0.844,
+     "consolidated; cost per seat-km 5.00 rupees less the 0.52 forex loss on its dollar leases (slide 12); revenue = "
+     "revenue from operations / RPK (derived; includes ancillary and cargo, as costs do); average trip derived "
+     "from 145.5bn RPK and 123m+ passengers",
+     "InterGlobe Aviation, Earnings Presentation Q4 FY26 and FY26 (29 May 2026), slides 3, 9, 12 and glossary p.17; "
+     "Outcome of Board Meeting, 29 May 2026, p.5"),
+    ("IndiGo, all costs", "FY2025-26", ["in"], 500, 849619 / 145.5e3 * 100, "INR FY26", 1180, 0.844,
+     "consolidated; published cost per seat-km incl. a forex loss of 0.52 per seat-km; revenue = revenue from "
+     "operations / RPK (derived; includes ancillary and cargo)",
+     "InterGlobe Aviation, Earnings Presentation Q4 FY26 and FY26 (29 May 2026), slides 9, 12; Outcome of Board Meeting, 29 May 2026, p.5"),
+    ("easyJet", "FY2025", ["eu"], 6.14, 7.10, "GBP FY25", 1293, 0.898,
+     "airline (holidays excluded); headline total cost per seat-km; revenue is total airline revenue per RPK incl. ancillary",
+     "easyJet plc results for the 12 months to 30 Sep 2025 (RNS), pp.5, 7, 25"),
+    ("Ryanair", "FY2026", ["eu"], 7.57 / 1.609344, 9.48 / 1.609344, "EUR FY26", 1271, round(164 / 174, 3),
+     "group (Ryanair DAC, Buzz, Lauda, Malta Air, Ryanair UK); published per mile, converted to per km; revenue "
+     "is total revenue per RPM incl. ancillary",
+     "Ryanair Holdings Annual Report 2026, pp.170, 335-338"),
+    ("Wizz Air", "F2026", ["eu"], 4.35, (3161.4 + 2530.0) / 119877.458 * 100, "EUR FY26", 1717, round(119877.458 / 132030.723, 3),
+     "group; cost per seat-km includes net financial items; revenue = ticket + ancillary revenue / RPK (derived)",
+     "Wizz Air Holdings results for the 12 months to 31 Mar 2026, pp.1, 8, 14"),
+]
+
+
+def market_levels() -> list[dict]:
+    return [{"name": n, "year": y, "markets": m, "cask_local": round(c, 3), "yield_local": round(r, 3), "currency": cur,
+             "cask_usc": round(c * FX[cur], 3), "yield_usc": round(r * FX[cur], 3), "stage_km": km, "lf": lf, "scope": sc, "source": src}
+            for n, y, m, c, r, cur, km, lf, sc, src in MARKET_LEVELS]

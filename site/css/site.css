@@ -529,9 +529,12 @@ main > section:first-child { border-top: 0; padding-top: 40px; }
 .more-row .more { font-size: 14px; padding: 6px 12px; }
 .load-error { padding: 16px var(--gutter); }
 /* the US routes page: one table at a time, full width, no wrapped names or figures */
-.page-us-routes .nat-cols { grid-template-columns: minmax(0, 1fr); gap: 40px; max-width: 1180px; }
-.page-us-routes .nat-table td, .page-us-routes .nat-table th { white-space: nowrap; }
-.page-us-routes .nat-table { overflow-x: auto; max-height: none; }
+.page-us-routes .nat-cols, .page-india .nat-cols, .page-europe .nat-cols { grid-template-columns: minmax(0, 1fr); gap: 40px; max-width: 1180px; }
+.page-us-routes .nat-table td, .page-us-routes .nat-table th,
+.page-india .nat-table td, .page-india .nat-table th, .page-europe .nat-table td, .page-europe .nat-table th { white-space: nowrap; }
+.page-us-routes .nat-table, .page-india .nat-table, .page-europe .nat-table { overflow-x: auto; max-height: none; }
+.market .nat-table td .small { display: block; }
+#mk-method { max-width: 1180px; margin-top: 28px; }
 .more-row .more { width: auto; flex: none; margin: 0; }
 .more-row .small { white-space: nowrap; }
 

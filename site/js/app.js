@@ -5,6 +5,7 @@ import { bindCombo } from "./combo.js";
 import { METRO, buildIndex } from "./search.js";
 import { initAirlines } from "./airlines.js";
 import { initNational } from "./national.js";
+import { initMarket } from "./market.js";
 import { initCanada } from "./canada.js";
 import { initUltra } from "./ultra.js";
 import { periodText, fmtYm } from "./global.js";
@@ -485,6 +486,7 @@ function initMethod(D) {
     <li>Ticket data comes out about a year late, so today's routes are priced with fares from a year earlier, then matched to what each airline reported.</li>
     <li>International checks use traffic and aircraft range only: there is no public fare data for them. Canada–US gets its own launch model and traffic tables, but no margins: Canadian airlines publish no route costs.</li>
     <li><b>Anywhere else in the world:</b> pairs with no US airport show passenger counts for ${LATEST} where the UK Civil Aviation Authority, Brazil's ANAC, Australia's BITRE, India's DGCA, Taiwan's CAA or Eurostat publishes them${winList(D)}. Otherwise they get an estimate of yearly passengers if a regular nonstop ran, learned from ${fmtInt(D.meta.global.training_routes)} real routes flown in those months in those places, with a likely range. Tested on whole regions the model never saw (${esc(D.meta.global.regions.join("; "))}), the range is set so 8 in 10 real routes fell inside it. Fares outside the US are estimated from US airlines' own average international fares at the same trip length, and costs can be scaled to another airline's published cost per seat-km: both are estimates, labelled where they appear. Estimates for pairs far from any region with route data (Africa, much of Asia) rest on comparisons with routes elsewhere.</li>
+    <li><b>India and Europe pages:</b> DGCA, Eurostat and the UK CAA count passengers by route, not by airline, so each route is one market for all airlines together. Profit is estimated for the plane and weekly schedule that would earn the most carrying those passengers, using the US cost and fare curves scaled to one airline's published cost per seat-km and revenue per passenger-km, each compared at that airline's own average trip length: ${(D.meta.global?.econ?.market_levels || []).map((l) => `${esc(l.name)} ${esc(l.year)} (${esc(l.source)})`).join("; ")}. Air India publishes no unit costs, so it is not offered. Real airlines share routes, carry connecting passengers and cargo, and price by season, so treat each figure as an order of magnitude.</li>
     <li>Canada publishes no traffic by route except to the US. Pairs with a Canadian airport add Statistics Canada's visitor counts by airport and country (table 24-10-0055) and Canadians' trips abroad (24-10-0081), plus each airport's traffic (23-10-0253). Statistics Canada's Canada–US city-pair trip counts stop at 2018.</li>
     <li>Airport rules are applied: LaGuardia's and Reagan National's distance limits, and Toronto City (YTZ), where only turboprops may fly.</li>
     <li>Connecting revenue assumes those passengers would be lost with the route. Some would rebook with the same airline, so the real figure is lower.</li>
@@ -533,6 +535,7 @@ if (moved && document.body.dataset.page === "index") location.replace(moved);
     if (has("method-body")) initMethod(D);
     if (home || has("region-tabs")) quiet(initIdeas(D, pickRoute));
     if (has("national")) quiet(initNational(D, pickRoute));
+    if (has("market")) quiet(initMarket(D, pickRoute));
     if (has("ultra")) quiet(initUltra(D, pickRoute));
     if (has("canada")) quiet(D.ready.then(() => initCanada(D, pickRoute)));
     if (has("airlines")) quiet(D.ready.then(() => initAirlines(D, loadBrand)));
