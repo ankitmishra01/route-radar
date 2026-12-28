@@ -17,13 +17,16 @@ from .sources.names import NOT_OPEN, airports
 OUT = ROOT / "site" / "data" / "global"
 
 
-def _trees(m, link: str) -> dict:
+def _trees(m, link: str, feats: list | None = None) -> dict:
+    """feats: the model's own inputs, when a subset of g.FEATURES; their positions are mapped onto
+    g.FEATURES, the one input vector the browser builds for both models."""
+    pos = [g.FEATURES.index(f) for f in feats] if feats else None
     trees = []
     for (pred,) in m._predictors:
         n = pred.nodes
         # sklearn uses an infinite threshold for "missing vs everything else" splits; JSON has no Infinity,
         # and the largest finite double sends every real value left just the same
-        trees.append([[int(r["feature_idx"]), min(float(r["num_threshold"]), 1.7976931348623157e308), int(r["missing_go_to_left"]),
+        trees.append([[int(r["feature_idx"]) if pos is None or r["is_leaf"] else pos[int(r["feature_idx"])], min(float(r["num_threshold"]), 1.7976931348623157e308), int(r["missing_go_to_left"]),
                        int(r["left"]), int(r["right"]), float(r["value"]), int(r["is_leaf"])] for r in n])
     base = float(np.ravel(m._baseline_prediction)[0])
     return {"link": link, "baseline": base, "trees": trees}
@@ -49,7 +52,7 @@ def ultra_long(apt, mp, me, obs, bands, shift: float = 0.0, covered: set | None 
     lo_, hi_ = np.where(a < b, a, b), np.where(a < b, b, a)
     X = g.pair_features(apt.loc[lo_].reset_index(), apt.loc[hi_].reset_index(), g.regular_set(obs))
     pax = g.predict(mp, X)
-    ex = me.predict_proba(X[g.FEATURES].to_numpy(float))[:, 1]
+    ex = me.predict_proba(X[g.EX_FEATURES].to_numpy(float))[:, 1]
     rm = g.remote_mask(apt.iso_country.reindex(lo_).reset_index(drop=True), apt.iso_country.reindex(hi_).reset_index(drop=True), covered or g.COVERED)
     ex = np.where(rm, g.shift_p(ex, shift), ex)
     cont = g.continents()
@@ -180,7 +183,7 @@ EST_MIN_P, EST_MIN_MI = 0.5, 100
 def _score(apt, a, b, mp, me, obs, covered, shift):
     X = g.pair_features(apt.loc[a].reset_index(), apt.loc[b].reset_index(), g.regular_set(obs))
     pax = g.predict(mp, X)
-    ex = me.predict_proba(X[g.FEATURES].to_numpy(float))[:, 1]
+    ex = me.predict_proba(X[g.EX_FEATURES].to_numpy(float))[:, 1]
     rm = g.remote_mask(apt.iso_country.reindex(a).reset_index(drop=True), apt.iso_country.reindex(b).reset_index(drop=True), covered)
     return X.dist_mi.to_numpy(), pax, np.where(rm, g.shift_p(ex, shift), ex)
 
@@ -369,7 +372,10 @@ def ideas(apt, mp, me, obs, covered: set, shift: float, wn: dict, through: set) 
     I = I.sort_values(["score", "a", "b"], ascending=[False, True, True])
     I["ra"] = ctry.reindex(I.a).map(lambda c: region_of(c, cont)).to_numpy()
     I["rb"] = ctry.reindex(I.b).map(lambda c: region_of(c, cont)).to_numpy()
-    row = lambda r: [r.a, r.b, int(round(r.pax, -3 if r.pax >= 1e5 else -2)), round(float(r.p), 3), int(round(r.dist))]
+    def hub(a_, b_):  # the nearest airport beyond either city already flying to the other end: [end, hub, km]
+        h = g.nearby_hubs(a_, b_, apt)
+        return list(h[0]) if h else None
+    row = lambda r: [r.a, r.b, int(round(r.pax, -3 if r.pax >= 1e5 else -2)), round(float(r.p), 3), int(round(r.dist)), hub(r.a, r.b)]
     # each pair is listed once: a pair spanning two regions goes to the one with fewer picks so far
     # (Bogota-Los Angeles was in both Latin America and US and Canada)
     picks = {k: [] for k, _ in REGIONS}
@@ -457,8 +463,8 @@ def run() -> dict:
     covered = g.covered_set(obs)
     remote_shift = float(h_ex.loc[h_ex.region == g.FAR_REGION, "shift"].iloc[0])
     mp, me = g.fit(df), g.fit_exists(P)
-    model = {"features": g.FEATURES, "min_pax": g.MIN_PAX, "pax": _trees(mp, "exp"), "exists": _trees(me, "logit"),
-             "covered": sorted(covered), "complete": sorted(g.COMPLETE), "estat_airports": sorted(g.estat_airports()), "intl_only": sorted(g.intl_only(obs)), "nat": g.nat_airports(), "city_merged": g.CITY_MERGED, "gdp_default": 15000, "remote_shift": remote_shift}
+    model = {"features": g.FEATURES, "min_pax": g.MIN_PAX, "pax": _trees(mp, "exp"), "exists": _trees(me, "logit", g.EX_FEATURES),
+             "covered": sorted(covered), "complete": sorted(g.COMPLETE), "estat_airports": sorted(g.estat_airports()), "intl_only": sorted(g.intl_only(obs)), "nat": g.nat_airports(), "city_merged": g.CITY_MERGED, "gdp_default": 15000, "remote_shift": remote_shift, "near_r_km": g._NEAR["r_km"]}
     (OUT / "model.json").write_text(json.dumps(model, separators=(",", ":")))
 
     cont = g.continents()
@@ -521,7 +527,7 @@ def run() -> dict:
     A, B = apt.loc[sa[keep]].reset_index(), apt.loc[sb[keep]].reset_index()
     X = g.pair_features(A, B, g.regular_set(obs))
     samples = [[a, b, round(float(p), 3), round(float(e), 6)] for a, b, p, e in zip(
-        sa[keep], sb[keep], g.predict(mp, X), me.predict_proba(X[g.FEATURES].to_numpy(float))[:, 1])]
+        sa[keep], sb[keep], g.predict(mp, X), me.predict_proba(X[g.EX_FEATURES].to_numpy(float))[:, 1])]
 
     acc = {"samples": samples, "pax_holdout": h_pax.round(3).to_dict("records"), "exists_holdout": h_ex.round(3).to_dict("records"),
            "bands": bands, "training_routes": int(len(df)), "pairs_scored": int(len(P)),

@@ -761,6 +761,36 @@ def run() -> int:
                 f"biggest gap {k['gap']['a']}-{k['gap']['b']}, top estimate {k['estimated']['a']}-{k['estimated']['b']}; "
                 f"{len(rows)} region rows, none flown in the year, each with one end a source covers"
                 if okc and not bad and not empty else f"cards ok: {okc}; bad rows: {bad[:5]}; empty regions: {empty}")
+        # (8, 20) nearby hubs: every World idea names the nearest airport beyond either city (but within the
+        # model's ring) that already flies to the other end's city, recomputed here from the timetable list
+        if idp.exists():
+            mdl = json.loads((gdir / "model.json").read_text())
+            rk = mdl.get("near_r_km")
+            if rk:
+                part, yr = {}, {}
+                for a_, b_, *s_ in o.get("scheduled", []):
+                    if a_ in A and b_ in A and a_ != b_:
+                        part.setdefault(a_, set()).add(b_); part.setdefault(b_, set()).add(a_)
+                        if not (s_ and s_[0]) and A[a_][gi["cc"]] != A[b_][gi["cc"]]:
+                            yr[a_] = yr.get(a_, 0) + 1; yr[b_] = yr.get(b_, 0) + 1
+                def hub_of(a_, b_):
+                    best = None
+                    for x, y in ((a_, b_), (b_, a_)):
+                        cy = {c for c in A if abs(A[c][gi["lat"]] - A[y][gi["lat"]]) < 1 and dkm(c, y) <= 80}
+                        for kk in {k_ for c in cy for k_ in part.get(c, ())} - cy:
+                            d_ = dkm(x, kk)
+                            if 80 < d_ <= rk and A[kk][gi["cc"]] == A[x][gi["cc"]] and yr.get(kk, 0) >= yr.get(x, 0) and (best is None or d_ < best[2]):
+                                best = (x, kk, d_)
+                    return best
+                wrong, flagged = [], 0
+                for r in rows:
+                    h = hub_of(r[0], r[1]); got = r[5] if len(r) > 5 else None
+                    flagged += got is not None
+                    if (h is None) != (got is None) or (h and (h[1] != got[1] or abs(h[2] - got[2]) > 1)):
+                        wrong.append(f"{r[0]}-{r[1]}: {got} vs {h and (h[0], h[1], round(h[2]))}")
+                rec("8", "World ideas: nearby airports already flying the route are named", "PASS" if not wrong else "CHECK",
+                    f"{flagged} of {len(rows)} region rows have a better-connected airport in the same country within {rk} km of one end (beyond its city) already flying to the other city, "
+                    f"each named on the page; recomputed from {len(o.get('scheduled', [])):,} timetable nonstops" if not wrong else f"mismatch: {wrong[:5]}")
         # (7, 8, 14) India and Europe pages: every route equals the published count and touches the market;
         # every new route is unflown, untimetabled and covered; each cost/fare level has a source
         orows = {(r[0], r[1]): r for r in o["rows"]}
@@ -950,7 +980,7 @@ def check_forecast(con, site_data=SITE_DATA) -> tuple[bool, str]:
                      key=lambda t: (-t[0], t[1], t[2], t[3])), lambda t: t[1], sum(q["kind"] == "cut" for q in oq))
     if [(q["model"], q["brand"], q["a"], q["b"]) for q in oq if q["kind"] == "cut"] != C:
         bad.append("open cuts are not the likeliest routes marked Cut, one per airline")
-    W = first(sorted((-p_, R["key"], a, b, R["name"]) for R in ideas["regions"] for a, b, _x, p_, _d in R["rows"]),
+    W = first(sorted((-p_, R["key"], a, b, R["name"]) for R in ideas["regions"] for a, b, _x, p_, _d, *_ in R["rows"]),
               lambda t: t[1], sum(q["kind"] == "world" for q in oq))
     if [(q["a"], q["b"], q["model"], q["region"]) for q in oq if q["kind"] == "world"] != \
             [(a, b, -m, n) for m, _k, a, b, n in W]:

@@ -17,8 +17,26 @@ from .config import RAW
 from .sources.airport_codes import IATA_FIX
 from .sources.names import airports
 
-FEATURES = ["lreach_lo", "lreach_hi", "lpop_lo", "lpop_hi", "lgdp_lo", "lgdp_hi", "lwd_lo", "lwd_hi", "large_n",
-            "ldist", "same_country", "lconn_lo", "lconn_hi", "lnat"]
+BASE_FEATURES = ["lreach_lo", "lreach_hi", "lpop_lo", "lpop_hi", "lgdp_lo", "lgdp_hi", "lwd_lo", "lwd_hi", "large_n",
+                 "ldist", "same_country", "lconn_lo", "lconn_hi", "lnat"]
+# Nearby hubs: how many other airports within NEAR_R_KM of one end fly nonstop to the other end's city
+# (airport timetables, so it is known everywhere and hides nothing in the region hold-outs), and how
+# far the nearest is. Ottawa-Delhi: Montreal (160 km) and Toronto (350 km) already fly to Delhi.
+NEAR_FEATURES = ["lnear_n_lo", "lnear_n_hi", "lnear_mi_lo", "lnear_mi_hi"]
+# Onward network: year-round nonstop destinations abroad on each end's timetable (the pair's own route left out). A
+# Delhi flight to Paris fills with people connecting on to the Americas; one to Nice has few onward flights.
+ONWARD_FEATURES = ["ldeg_lo", "ldeg_hi"]
+# The passenger model's inputs. Tested on hidden regions (2026-12-28), the onward network improved or
+# held every region (median error UK 1.97x -> 1.89x, Canada 1.86 -> 1.71, Australia 2.14 -> 1.99,
+# Brazil 2.10 -> 2.10); adding the nearby-hub features as well made Brazil (2.12x) and Australia
+# (2.19x) worse, so nearby hubs are a stated rule on the site (checker, World page), not a model input.
+FEATURES = BASE_FEATURES + ONWARD_FEATURES
+# The route-odds model keeps its inputs: with the onward network it ranked pairs no better on hidden
+# regions (AUC 0.992-0.999 either way) and its route counts drifted further from the real ones
+# (Brazil 527 -> 252 of 485, India 593 -> 408 of 915)
+EX_FEATURES = list(BASE_FEATURES)
+NEAR_R_KM = 400
+CITY_KM = 80  # airports this close count as one city (servedNearby on the site)
 HOLDOUT = {  # region name -> test whether a pair touches it
     "United Kingdom": lambda c: c.isin(["GB", "JE", "GG", "IM"]),
     "Canada (transborder)": lambda c: c.eq("CA"),
@@ -39,7 +57,98 @@ def airport_table() -> pd.DataFrame:
     a = a.merge(raw.drop_duplicates("iata"), on="iata")
     a = a[a.type.isin(["large_airport", "medium_airport"])].drop_duplicates("iata")
     apt = fg.airport_features(a[["iata", "name", "municipality", "lat", "lon", "iso_country", "type"]]).set_index("iata")
-    return add_connectivity(apt, observed.build())
+    apt = add_connectivity(apt, observed.build())
+    init_near(apt)
+    return apt
+
+
+_NEAR: dict | None = None
+
+
+def init_near(apt: pd.DataFrame, r_km: float | None = None, links: set | None = None) -> dict:
+    """For every ordered airport pair (a, b): N = how many airports within r_km of a (not a itself, not
+    in b's city) have a timetable nonstop to an airport in b's city (within CITY_KM of b); K = miles to
+    the nearest of them (inf if none). Distances in miles with the site's own formula, so the browser
+    (global.js nearFeatures) gets the same answer."""
+    global _NEAR
+    from .sources import wiki_routes
+    r_mi = (NEAR_R_KM if r_km is None else r_km) / 1.609344
+    codes = apt.index.to_numpy()
+    idx = {c: i for i, c in enumerate(codes)}
+    lat, lon = apt.lat.to_numpy(float), apt.lon.to_numpy(float)
+    cc = apt.iso_country.to_numpy()
+    n = len(codes)
+    D = np.empty((n, n), dtype=np.float64)
+    for i in range(n):
+        D[i] = haversine_mi(lat[i], lon[i], lat, lon)
+    city = D <= CITY_KM / 1.609344
+    W = np.zeros((n, n), dtype=np.float32)
+    Y = np.zeros((n, n), dtype=bool)  # year-round only: Europe's airport pages list many seasonal holiday
+    # routes and Brazil's few, so counting those made the same-sized hub look 1.8x bigger in France than Brazil
+    L = wiki_routes.load() if links is None else links
+    for a, b in L:
+        if a in idx and b in idx and a != b:
+            W[idx[a], idx[b]] = W[idx[b], idx[a]] = 1
+            # onward network = year-round INTERNATIONAL destinations: a domestic count reads differently
+            # by country (Brazil's few, fat domestic routes vs Europe's many thin ones: Brazil's hold-out
+            # error rose from 2.10x to 2.54x with all destinations counted)
+            if not (L[(a, b)] if isinstance(L, dict) else 0) and cc[idx[a]] != cc[idx[b]]:
+                Y[idx[a], idx[b]] = Y[idx[b], idx[a]] = True
+    T = (W @ city.astype(np.float32)) > 0  # T[k, b]: k flies to some airport in b's city
+    T &= ~city                              # ... and k is not itself in b's city
+    np.fill_diagonal(D, np.inf)             # a never counts as its own neighbour
+    N = np.zeros((n, n), dtype=np.int16)
+    K = np.full((n, n), np.inf, dtype=np.float64)
+    for b in range(n):
+        ks = np.nonzero(T[:, b])[0]
+        if not len(ks):
+            continue
+        sub = D[:, ks]
+        inside = sub <= r_mi
+        N[:, b] = inside.sum(axis=1)
+        K[:, b] = np.where(inside, sub, np.inf).min(axis=1)
+    np.fill_diagonal(D, 0)
+    _NEAR = {"idx": idx, "N": N, "K": K, "W": W > 0, "Y": Y, "deg": Y.sum(axis=1), "r_km": NEAR_R_KM if r_km is None else r_km}
+    return _NEAR
+
+
+def nearby_hubs(a: str, b: str, apt: pd.DataFrame, beyond_km: float = CITY_KM) -> list:
+    """Airports in the same country as one end, beyond its city (beyond_km) but within the ring, with a timetable nonstop
+    to the other end's city: [(end, hub, km)], nearest first. The names behind the lnear features."""
+    if _NEAR is None:
+        return []
+    idx, W, r_mi = _NEAR["idx"], _NEAR["W"], _NEAR["r_km"] / 1.609344
+    codes = list(idx)
+    lat, lon = apt.lat.reindex(codes).to_numpy(float), apt.lon.reindex(codes).to_numpy(float)
+    cc = apt.iso_country.reindex(codes).to_numpy()
+    out = []
+    for x, y in ((a, b), (b, a)):
+        if x not in idx or y not in idx:
+            continue
+        # a substitute is one travellers reach by road or a domestic flight: same country, so no
+        # Larnaca for Antalya across the sea or Almeria for Oran across the Mediterranean
+        dx = haversine_mi(lat[idx[x]], lon[idx[x]], lat, lon)
+        dy = haversine_mi(lat[idx[y]], lon[idx[y]], lat, lon)
+        city_y = dy <= CITY_KM / 1.609344
+        to_city = W[:, city_y].any(axis=1) & ~city_y
+        # ...and at least as well connected abroad (year-round international nonstops): travellers move
+        # from a small airport to a bigger hub, not from Barcelona to Palma or Athens to Heraklion
+        big = _NEAR["deg"] >= _NEAR["deg"][idx[x]]
+        for k in np.nonzero(to_city & (dx <= r_mi) & (dx > beyond_km / 1.609344) & (cc == cc[idx[x]]) & big)[0]:
+            out.append((x, codes[k], round(float(dx[k]) * 1.609344)))
+    return sorted(out, key=lambda t: t[2])
+
+
+def near_lookup(a_codes, b_codes):
+    """(count, miles) arrays for each ordered pair; airports outside the table count no neighbours."""
+    if _NEAR is None:
+        return np.zeros(len(a_codes)), np.full(len(a_codes), np.inf)
+    idx = _NEAR["idx"]
+    ia = np.array([idx.get(c, -1) for c in a_codes]); ib = np.array([idx.get(c, -1) for c in b_codes])
+    ok = (ia >= 0) & (ib >= 0)
+    n = np.zeros(len(ia)); k = np.full(len(ia), np.inf)
+    n[ok] = _NEAR["N"][ia[ok], ib[ok]]; k[ok] = _NEAR["K"][ia[ok], ib[ok]]
+    return n, k
 
 
 def haversine_mi(lat1, lon1, lat2, lon2):
@@ -244,7 +353,35 @@ def pair_features(A: pd.DataFrame, B: pd.DataFrame, reg: set | None = None) -> p
         "lnat": np.where(A.iso_country.to_numpy() == B.iso_country.to_numpy(),
                          np.log1p(A.iso_country.map(nat_airports()).fillna(0).to_numpy(float)), 0.0),
         "dist_mi": d,
+        **near_cols(A, B),
     })
+
+
+def degree(a_codes, b_codes) -> np.ndarray:
+    """Year-round international timetable nonstop destinations of each a, not counting b (so a flown pair never gives itself away)."""
+    if _NEAR is None:
+        return np.zeros(len(a_codes))
+    idx = _NEAR["idx"]
+    ia = np.array([idx.get(c, -1) for c in a_codes]); ib = np.array([idx.get(c, -1) for c in b_codes])
+    out = np.zeros(len(ia))
+    ok = ia >= 0
+    out[ok] = _NEAR["deg"][ia[ok]]
+    both = ok & (ib >= 0)
+    out[both] -= _NEAR["Y"][ia[both], ib[both]]
+    return out
+
+
+def near_cols(A: pd.DataFrame, B: pd.DataFrame) -> dict:
+    ac = A["iata"].to_numpy() if "iata" in A else np.array([""] * len(A))
+    bc = B["iata"].to_numpy() if "iata" in B else np.array([""] * len(B))
+    na, ka = near_lookup(ac, bc)   # neighbours of A flying to B's city
+    nb, kb = near_lookup(bc, ac)   # neighbours of B flying to A's city
+    lka = np.where(np.isfinite(ka), np.log(np.maximum(ka, 1.0)), np.nan)
+    lkb = np.where(np.isfinite(kb), np.log(np.maximum(kb, 1.0)), np.nan)
+    da, db = degree(ac, bc), degree(bc, ac)
+    return {"ldeg_lo": np.log1p(np.minimum(da, db)), "ldeg_hi": np.log1p(np.maximum(da, db)),
+            "lnear_n_lo": np.log1p(np.minimum(na, nb)), "lnear_n_hi": np.log1p(np.maximum(na, nb)),
+            "lnear_mi_lo": np.fmin(lka, lkb), "lnear_mi_hi": np.fmax(lka, lkb)}
 
 
 MIN_PAX = 10_000  # a regular route: about 3 weekly round trips on a 70-seat plane carries ~17k a year.
@@ -346,7 +483,7 @@ def fit_exists(P: pd.DataFrame):
     # every hidden region better (UK AUC 0.92 -> 0.99)
     m = HistGradientBoostingClassifier(max_iter=300, learning_rate=0.08, max_leaf_nodes=31,
                                        min_samples_leaf=1000, l2_regularization=5.0, random_state=0)
-    return m.fit(P[FEATURES].to_numpy(float), P.y.to_numpy())
+    return m.fit(P[EX_FEATURES].to_numpy(float), P.y.to_numpy())
 
 
 def with_conn(P: pd.DataFrame, apt: pd.DataFrame, obs: pd.DataFrame, covered: set) -> pd.DataFrame:
@@ -378,7 +515,7 @@ def holdout_exists(P: pd.DataFrame, apt: pd.DataFrame | None = None, obs: pd.Dat
         Q = with_conn(P, apt, obs, covered - hidden) if apt is not None and hidden else P
         m = fit_exists(Q[~mask])
         te = Q[mask]
-        p = m.predict_proba(te[FEATURES].to_numpy(float))[:, 1]
+        p = m.predict_proba(te[EX_FEATURES].to_numpy(float))[:, 1]
         ps.append(p)
         rows.append({"region": name, "pairs": int(len(te)), "routes": int(te.y.sum()),
                      "predicted_routes": round(float(p.sum())), "auc": float(roc_auc_score(te.y, p)),

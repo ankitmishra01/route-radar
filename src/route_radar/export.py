@@ -487,7 +487,7 @@ def forecast_data(con, site_data=SITE_DATA) -> dict:
                        "rule": f"Yes if the airline flies the pair {ABSENT_MAX_DEPS} or fewer times in all of {target} "
                                "(the backtest's rule for a dropped route).",
                        "check": f"Checked when US DOT data through {target.split('– ')[-1]} is out."})
-    wq = sorted(((-p, R["key"], a, b, R["name"], pax, p) for R in ideas["regions"] for a, b, pax, p, _d in R["rows"]))
+    wq = sorted(((-p, R["key"], a, b, R["name"], pax, p) for R in ideas["regions"] for a, b, pax, p, _d, *_ in R["rows"]))
     wrule = (f"a covering source counts at least {GLOBAL_MIN_PAX:,} passengers a year on the pair, "
              f"in a year after {ideas['year']}")
     for _, key, a, b, rname, pax, p in _one_each(wq, lambda t: t[1], FC_OPEN_WORLD):

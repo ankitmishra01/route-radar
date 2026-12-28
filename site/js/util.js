@@ -305,9 +305,15 @@ export const CITY_NAME = {
   VKO: "Moscow", DPS: "Bali", EDI: "Edinburgh", EMA: "East Midlands", ACE: "Lanzarote", ADB: "Izmir", ATH: "Athens",
   DJE: "Djerba", FEZ: "Fez", GOI: "Goa", GOX: "Goa", MCT: "Muscat", MFM: "Macau", NAP: "Naples", PTY: "Panama City",
   CAN: "Guangzhou", TFU: "Chengdu", KHH: "Kaohsiung", MNL: "Manila", SYD: "Sydney", NQZ: "Astana",
+  MRS: "Marseille", LYS: "Lyon", NCE: "Nice", TLS: "Toulouse", BSL: "Basel", MUC: "Munich", FRA: "Frankfurt",
+  AMS: "Amsterdam", RTM: "Rotterdam", MAN: "Manchester", BHX: "Birmingham", BRS: "Bristol", NBE: "Enfidha",
+  RAK: "Marrakesh", RBA: "Rabat", CMN: "Casablanca", ALG: "Algiers", ORN: "Oran", COV: "Adana", ASR: "Kayseri",
+  ESB: "Ankara", SAW: "Istanbul", IST: "Istanbul", COK: "Kochi", CCJ: "Kozhikode", IXC: "Chandigarh", ATQ: "Amritsar",
+  PUJ: "Punta Cana", SDQ: "Santo Domingo", REC: "Recife", NAT: "Natal", BEL: "Belém", SSA: "Salvador",
+  NKG: "Nanjing", HFE: "Hefei", HGH: "Hangzhou", SZX: "Shenzhen", ECN: "Nicosia (Ercan)", PFO: "Paphos",
 };
 export const cityName = (code, raw) =>
-  CITY_NAME[code] || String(raw || code).replace(/\s*\(.*?\)/g, "").split(",")[0].trim() || code;
+  CITY_NAME[code] || String(raw || code).replace(/\s*\(.*?\)/g, "").split(/[,/]/)[0].trim() || code;
 // "34 in 100" with a short bar, for a probability column
 export const chanceCell = (p) => {
   const t = p >= 0.995 ? "99+ in 100" : p >= 0.01 ? `${Math.round(p * 100)} in 100` : "under 1 in 100";

@@ -43,7 +43,8 @@ export async function loadGlobal() {
     if (w && !("start" in w)) w = a && b && apt.get(a)?.cc === "IN" && apt.get(b)?.cc === "IN" ? w.dom : w.intl;
     return periodText(w, obs.year);
   };
-  G = { apt, model, pairs, through, throughSrc, activeList, sources, active, obsYear: obs.year, acc, ca,
+  const near = nearIndex(apt, obs.scheduled || [], model.near_r_km);
+  G = { apt, model, pairs, near, through, throughSrc, activeList, sources, active, obsYear: obs.year, acc, ca,
     sched, announced, lapsed, schedRead: obs.scheduled_read, estat, windows: win, when,
     latest: "the latest 12 months each source has published" };
   return G;
@@ -67,8 +68,57 @@ export function distMi(A, B) {
   return R_MI * 2 * Math.asin(Math.sqrt(h));
 }
 
-/** The same features as global_model.pair_features, in model.features order. */
-export function features(model, A, B, pairs) {
+const CITY_MI = 80 / 1.609344;
+
+/** Nearby hubs, as global_model.init_near: for a pair (A, B), the airports within r km of A (not A,
+ * not in B's city) with a timetable nonstop to an airport within 80 km of B, and the nearest one's
+ * miles. links: timetable pairs [a, b, seasonal] (observed.json "scheduled", the same list the model used). */
+export function nearIndex(apt, links, rKm = 400) {
+  const list = [...apt.values()], rMi = rKm / 1.609344;
+  const partners = new Map(), yearRound = new Map();
+  const add = (m, a, b) => { (m.get(a) || m.set(a, new Set()).get(a)).add(b); (m.get(b) || m.set(b, new Set()).get(b)).add(a); };
+  for (const [a, b, seasonal] of links) {
+    if (a === b || !apt.has(a) || !apt.has(b)) continue;
+    add(partners, a, b);
+    if (!seasonal && apt.get(a).cc !== apt.get(b).cc) add(yearRound, a, b);  // as global_model: abroad only
+  }
+  const cityCache = new Map(), linkCache = new Map();
+  const city = (B) => {
+    let c = cityCache.get(B.iata);
+    if (!c) { c = new Set(list.filter((X) => Math.abs(X.lat - B.lat) < 1.5 && distMi(B, X) <= CITY_MI).map((X) => X.iata)); cityCache.set(B.iata, c); }
+    return c;
+  };
+  // airports with a nonstop into B's city, outside it
+  const linked = (B) => {
+    let s = linkCache.get(B.iata);
+    if (!s) {
+      const c = city(B); s = new Set();
+      for (const x of c) for (const k of partners.get(x) || []) if (!c.has(k)) s.add(k);
+      linkCache.set(B.iata, s);
+    }
+    return s;
+  };
+  /** { n, mi, hubs: [{ iata, mi, to }] }: A's neighbours flying to B's city */
+  const side = (A, B) => {
+    const hubs = [];
+    for (const k of linked(B)) {
+      const K = apt.get(k);
+      // same country and at least as well connected abroad, as global_model.nearby_hubs
+      if (k === A.iata || K.cc !== A.cc || (yearRound.get(k)?.size ?? 0) < (yearRound.get(A.iata)?.size ?? 0)) continue;
+      const d = distMi(A, K);
+      if (d <= rMi) hubs.push({ iata: k, mi: d, to: [...(partners.get(k) || [])].filter((x) => city(B).has(x)) });
+    }
+    hubs.sort((x, y) => x.mi - y.mi);
+    return { n: hubs.length, mi: hubs.length ? hubs[0].mi : Infinity, hubs };
+  };
+  // year-round international timetable nonstop destinations of a, not counting b (as global_model.degree)
+  const degree = (a, b) => { const p = yearRound.get(a); return p ? p.size - (p.has(b) ? 1 : 0) : 0; };
+  return { side, city, rKm, partners, degree };
+}
+
+/** The same features as global_model.pair_features, in model.features order. ctx: anything with
+ * .near (a nearIndex), such as the loaded global layer. */
+export function features(model, A, B, ctx) {
   const lp = (x) => Math.log1p(x ?? 0);
   const lg = (x) => Math.log(x ?? model.gdp_default);
   const lw = (x) => (x == null ? NaN : Math.log1p(x));
@@ -92,6 +142,16 @@ export function features(model, A, B, pairs) {
     ldist: Math.log(Math.max(d, 50)), same_country: A.cc === B.cc ? 1 : 0,
     lnat: A.cc === B.cc ? Math.log1p((model.nat || {})[A.cc] ?? 0) : 0,
   };
+  if (model.features.includes("lnear_n_lo")) {
+    const sa = ctx.near.side(A, B), sb = ctx.near.side(B, A);
+    const lk = (m) => (Number.isFinite(m) ? Math.log(Math.max(m, 1)) : NaN);
+    Object.assign(f, { lnear_n_lo: Math.log1p(Math.min(sa.n, sb.n)), lnear_n_hi: Math.log1p(Math.max(sa.n, sb.n)),
+      lnear_mi_lo: fmin(lk(sa.mi), lk(sb.mi)), lnear_mi_hi: fmax(lk(sa.mi), lk(sb.mi)) });
+  }
+  if (model.features.includes("ldeg_lo")) {
+    const da = ctx.near.degree(A.iata, B.iata), db = ctx.near.degree(B.iata, A.iata);
+    Object.assign(f, { ldeg_lo: Math.log1p(Math.min(da, db)), ldeg_hi: Math.log1p(Math.max(da, db)) });
+  }
   return { x: model.features.map((k) => f[k]), dist: d };
 }
 
@@ -109,8 +169,8 @@ function raw(m, x) {
   return s;
 }
 
-export function predict(model, A, B, pairs) {
-  const { x, dist } = features(model, A, B, pairs);
+export function predict(model, A, B, ctx) {
+  const { x, dist } = features(model, A, B, ctx);
   return { dist, pax: Math.exp(raw(model.pax, x)), exists: 1 / (1 + Math.exp(-raw(model.exists, x))) };
 }
 
@@ -119,7 +179,7 @@ export function estimate(G, a, b) {
   const A = G.apt.get(a), B = G.apt.get(b);
   if (!A || !B) return null;
   const key = a < b ? `${a}-${b}` : `${b}-${a}`;
-  const p = predict(G.model, A, B, G.pairs);
+  const p = predict(G.model, A, B, G);
   const far = new Set(["AS", "AF", "SA", "OC"]);
   const bandKey = far.has(A.cont) || far.has(B.cont) ? "far" : "near";
   const band = G.acc.bands[bandKey];
@@ -140,7 +200,7 @@ function legExists(G, a, b) {
   let v = legCache.get(k);
   if (v === undefined) {
     const A = G.apt.get(a), B = G.apt.get(b);
-    const { x } = features(G.model, A, B, G.pairs);
+    const { x } = features(G.model, A, B, G);
     v = 1 / (1 + Math.exp(-raw(G.model.exists, x)));
     const far = new Set(["AS", "AF", "SA", "OC"]);
     const covered = G.model.covered.includes(A.cc) || G.model.covered.includes(B.cc);
@@ -166,12 +226,17 @@ export function oneStop(G, a, b, maxMi, hoursFor, n = 4) {
     const d1 = distMi(A, C), d2 = distMi(C, B);
     if (d1 > maxMi || d2 > maxMi || d1 + d2 > direct * 1.4) continue;
     const legs = [[a, C.iata, d1], [C.iata, b, d2]].map(([x, y, d]) => {
-      const o = G.pairs.get(key(x, y));
-      return { from: x, to: y, dist: d, observed: o ? o.pax : null, p: o ? 1 : legExists(G, x, y) };
+      // a leg is flown when a source counts a regular route on it (10,000+ a year, the site's floor:
+      // Delhi-Boston's 1,628 are occasional flights, not a way to make the trip) or a timetable lists it
+      const c = G.pairs.get(key(x, y)), o = c && c.pax >= (G.model.min_pax ?? 10000) ? c : null;
+      const sched = !o && !!G.near?.partners.get(x)?.has(y);
+      return { from: x, to: y, dist: d, observed: o ? o.pax : null, sched, p: o || sched ? 1 : legExists(G, x, y) };
     });
-    out.push({ hub: C, legs, dist: d1 + d2, score: legs[0].p * legs[1].p, hours: hoursFor(d1) + hoursFor(d2) });
+    // the thinner leg's counted traffic: among hubs where both legs fly, the busier connection first
+    const thin = Math.min(...legs.map((l) => l.observed ?? (l.sched ? 1 : 0)));
+    out.push({ hub: C, legs, dist: d1 + d2, score: legs[0].p * legs[1].p, thin, hours: hoursFor(d1) + hoursFor(d2) });
   }
-  out.sort((x, y) => y.score - x.score || x.dist - y.dist);
+  out.sort((x, y) => y.score - x.score || y.thin - x.thin || x.dist - y.dist);
   return out.slice(0, n);
 }
 

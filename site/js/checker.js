@@ -1,6 +1,6 @@
 // Route Checker: pick two airports, get a verdict with reasons.
 import {
-  esc, poss, fmtInt, fmtMi, fmtMoney, fmtPct, haversine, hideTip, LAUNCH_PHRASES, launchFeatures, pairKey,
+  cityName, esc, poss, fmtInt, fmtMi, fmtMoney, fmtPct, haversine, hideTip, LAUNCH_PHRASES, launchFeatures, pairKey,
   pairSeason, scoreLaunch, showTip, sizeRoute, topReasons, MONTHS, routeCost, breakEvenLf, brandOdRev, perimeterBreak, usable,
 } from "./util.js";
 import { downloadWorkbook, newBase } from "./workbook.js";
@@ -144,6 +144,14 @@ function checkInternational(D, A, B, dist) {
   const cityOf = (c) => Object.entries(D.meta.metro || {}).find(([, v]) => v.split(" ").includes(c))?.[0] || c;
   const sibling = exact.length ? null : rows.filter((r) => r[0] !== us.i && cityOf(r[0]) === cityOf(us.i) && cityOf(r[1]) === cityOf(fx.i))
     .sort((x, y) => y[4] - x[4])[0];
+  // other US airports beyond the city but within 400 km that fly to this foreign city (Providence-London: Boston flies it)
+  const KM = 1.609344, fxCity = (c) => { const X = D.apt.get(c); return X && haversine(X, fx) <= 80 / KM; };
+  // one row per nearby US airport (its busiest route into the city: Boston-Heathrow, not Boston-Gatwick), nearest first
+  const hubRows = exact.length || sibling ? [] : [...d3.group(rows.filter((r) => {
+    const H = D.apt.get(r[0]);
+    return r[0] !== us.i && H && fxCity(r[1]) && haversine(H, us) * KM <= 400;
+  }), (r) => r[0]).values()].map((g) => g.sort((x, y) => y[4] - x[4])[0])
+    .sort((x, y) => haversine(D.apt.get(x[0]), us) - haversine(D.apt.get(y[0]), us));
   let kind, label;
   const pros = [], cons = [];
   if (!planes.length) {
@@ -184,6 +192,11 @@ function checkInternational(D, A, B, dist) {
   } else {
     kind = "bad"; label = "Not viable";
     cons.push(`only ${fmtInt(countryPax)} passengers a year fly nonstop between the US and ${countryName}, short of the ~${fmtInt(need3x)} a 3-times-weekly flight needs`);
+  }
+  if (hubRows.length && planes.length) {
+    const h = hubRows[0], H = D.apt.get(h[0]);
+    if (kind === "good" || kind === "warn") { kind = "warn"; label = "Nearby airports already fly it"; }
+    cons.unshift(`${h[0]}–${h[1]} already flies, ${fmtInt(Math.round(haversine(H, us) * KM / 10) * 10)} km from ${us.i}: ${fmtInt(h[4])} passengers a year${hubRows.length > 1 ? ` (and ${hubRows.slice(1, 3).map((r) => `${r[0]}–${r[1]}`).join(", ")})` : ""}. Many travellers near ${us.i} already drive there or connect there, and its flights also fill with people changing planes; a ${us.i}–${fx.i} nonstop would mostly pull travellers away from it`);
   }
   // Canada–US: the transborder launch model and Statistics Canada trips replace the generic test
   const tbKey = `${us.i}-${fx.i}`, tbScore = fx.co === "CA" ? D.tb?.scores[tbKey] : null, tbRoute = fx.co === "CA" ? D.tbRoutes?.get(tbKey) : null;
@@ -556,6 +569,30 @@ const fmtMonth = (iso) => new Date(iso + "T12:00:00").toLocaleDateString("en-US"
 const UNLIKE = 0.02; // below this share of comparable pairs with a nonstop, the passenger figure is a sketch
 export const SRC_NAME = { T100: "US DOT T-100", T100I: "US DOT T-100 International", CAA: "UK Civil Aviation Authority", ESTAT: "Eurostat", ANAC: "Brazil's civil aviation agency (ANAC)", BITRE: "Australia's BITRE", DGCA: "India's DGCA", TWCAA: "Taiwan's Civil Aeronautics Administration" };
 
+/** Airports near either end (within the model's nearby-hub ring, 400 km) that already fly nonstop to
+ * the other end's city, nearest first: passengers where a source counts them, else on timetables. */
+function nearbyHubs(G, A, B) {
+  const out = [];
+  const key = (x, y) => (x < y ? `${x}-${y}` : `${y}-${x}`);
+  for (const [X, Y] of [[A, B], [B, A]]) {
+    for (const h of G.near.side(X, Y).hubs) {
+      let best = { to: h.to[0], pax: null, src: null };
+      for (const t of h.to) { const o = G.pairs.get(key(h.iata, t)); if (o && (best.pax == null || o.pax > best.pax)) best = { to: t, pax: o.pax, src: o.src }; }
+      out.push({ end: X, other: Y, hub: G.apt.get(h.iata), km: h.mi * 1.609344, ...best });
+    }
+  }
+  return out.sort((x, y) => x.km - y.km);  // nearest first: where travellers at that end go today
+}
+
+/** One line on onward connections: timetable destinations at each end, and at the busiest nearby hub. */
+function onwardNote(G, A, B, hubs) {
+  if (!G.model.features.includes("ldeg_lo")) return "";
+  const d = (X, Y) => G.near.degree(X.iata, Y.iata);
+  const name = (X) => `${cityName(X.iata, X.city)} (${X.iata})`;
+  const h = hubs[0];
+  return `Onward connections: ${name(A)} has year-round nonstops to ${fmtInt(d(A, B))} airports abroad on its timetable and ${name(B)} to ${fmtInt(d(B, A))}${h ? `; nearby ${name(h.hub)} has ${fmtInt(d(h.hub, B))}` : ""}. Long flights from a hub fill partly with people changing planes onto its other flights (Delhi–Paris carries travellers going on to the Americas; Delhi–Nice has few to offer), so an end with fewer onward flights must fill the plane with people who start or end their trip there. The passenger estimate weighs both ends' networks abroad, learned from flown routes.`;
+}
+
 /** Any pair outside the US models: observed traffic where a source has it, otherwise the global
  * estimate with its tested range, plus what a minimal nonstop would need and Canada's travel counts. */
 async function checkGlobal(D, A, B, dist) {
@@ -596,9 +633,12 @@ async function checkGlobal(D, A, B, dist) {
     // say that first, and don't headline what a "new" nonstop would earn
     const shared0 = sharedFor(e.A, e.A, e.B) || sharedFor(e.B, e.A, e.B);
     const nb = sch || shared0 ? null : servedNearby(G, e.A, e.B);
+    // other airports within the nearby-hub ring that already fly it (same-city counted routes are nb above)
+    const hubs = sch || ann || nb ? [] : nearbyHubs(G, e.A, e.B);
     const verdict = ann ? ["good", `Announced: ${ann.airline} from ${fmtMonth(ann.start)}`]
       : sch ? ["good", sch.seasonal ? "Seasonal flights scheduled" : "Flights scheduled"]
       : nb ? ["warn", `Cities already linked via ${nb.a}–${nb.b}`]
+      : hubs.length ? ["warn", "Nearby airports already fly it"]
       : !small ? ["bad", "Beyond airliner range"]
       : unlike ? ["warn", "Unlike routes flown today"]
       : need && e.lo >= need ? ["good", "Big enough for a regular nonstop"]
@@ -606,6 +646,12 @@ async function checkGlobal(D, A, B, dist) {
     html = header(A, B, dist, badge(verdict[0], verdict[1]));
     if (ann) html += `<div class="callout rule-note"><p><b>${esc(ann.airline)} has announced this nonstop</b>, ${esc(ann.note)}, starting ${esc(new Date(ann.start + "T12:00:00Z").toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" }))} (<a href="${esc(ann.src)}">announcement</a>). No source counts it until it flies; the figures below are the model's estimate for a regular nonstop.</p></div>`;
     if (nb) html += `<div class="callout rule-note"><p><b>No ${esc(A.i)}–${esc(B.i)} nonstop, but ${esc(nb.a)}–${esc(nb.b)} flies:</b> ${fmtInt(nb.pax)} passengers in ${G.when(nb.src, nb.a, nb.b)} (${esc(SRC_NAME[nb.src] || nb.src)}), between airports within 80 km of these two. A nonstop on this exact pair would mostly split that traffic, so it is not a new route between the two cities.</p></div>`;
+    if (hubs.length) {
+      const shown = hubs.slice(0, 3);
+      const item = (h) => `${esc(cityName(h.hub.iata, h.hub.city))} ${esc(h.hub.iata)}–${esc(h.to)} (${fmtInt(Math.round(h.km / 10) * 10)} km from ${esc(h.end.iata)}; ${h.pax != null ? `${fmtInt(h.pax)} passengers in ${G.when(h.src, h.hub.iata, h.to)}, ${esc(SRC_NAME[h.src] || h.src)}` : "on airport timetables, no published count"})`;
+      const ends = [...new Set(shown.map((h) => h.end.iata))];
+      html += `<div class="callout rule-note"><p><b>Nearby airports already fly it:</b> ${shown.map(item).join("; ")}${hubs.length > 3 ? `, and ${hubs.length - 3} more` : ""}. Many ${ends.map(esc).join(" and ")} travellers already drive to ${shown.length > 1 ? "these airports" : "it"} or take a short flight to connect there, and ${shown.length > 1 ? "those flights" : "that flight"} also fill${shown.length > 1 ? "" : "s"} with people changing planes. A ${esc(A.i)}–${esc(B.i)} nonstop would mostly pull travellers away from ${shown.length > 1 ? "them" : "it"}, and must beat a one-stop trip via ${esc(shown[0].hub.iata)}.${G.model.features.includes("lnear_n_lo") ? " The estimate below already allows for nearby airports that fly the route, learned from flown routes." : ""}</p></div>`;
+    }
     const st = D.meta.effects.stimulation, grow = Math.exp(st.effect) - 1;
     const today = [e.pax, e.lo, e.hi].map((v) => round(travelToday(v, D.meta.effects)));
     html += figures(sch
@@ -618,6 +664,7 @@ async function checkGlobal(D, A, B, dist) {
         [odds, "comparable pairs with a nonstop"]]);
     // the answer to "would it pay?", up top: the calculator below has every line of the sum
     const pl = !sch && !nb && !ann && small ? headlinePL(D, small, dist, round(e.pax)) : null;
+    const top = hubs.filter((h) => h.pax != null).sort((x, y) => y.pax - x.pax)[0];  // busiest counted nearby route
     if (pl) {
       const yr = pl.r.profitFl * pl.r.flights, M = (v) => (Math.abs(v) >= 1e6 ? `$${(Math.abs(v) / 1e6).toFixed(1)} million` : `$${fmtInt(Math.round(Math.abs(v) / 1000) * 1000)}`);
       const lose = yr < 0;
@@ -627,6 +674,7 @@ async function checkGlobal(D, A, B, dist) {
           <li>Each flight costs about $${fmtInt(Math.round(pl.r.costFl / 100) * 100)} (${pl.r.hrs.toFixed(1)} hours in the air) and earns about $${fmtInt(Math.round(pl.r.revFl / 100) * 100)} at a $${fmtInt(pl.fare)} average one-way fare.</li>
           <li>${lose ? `To break even it would need a $${fmtInt(Math.round(pl.beFare / 10) * 10)} fare, or ${pl.needPax ? `${fmtPct(pl.needPax / pl.r.seatsYr)} of seats filled at this fare (about ${fmtInt(round(pl.needPax))} travellers a year)` : "more passengers than the plane can carry on this schedule"}.` : (() => { const lo = headlinePL(D, small, dist, round(e.lo)); if (!lo) return ""; const v = lo.r.profitFl * lo.r.flights;
             return `At the low end of the range (${fmtInt(round(e.lo))} travellers) it would ${v >= 0 ? `still make about ${M(v)}` : `lose about ${M(v)}`} a year.`; })()}</li>
+          ${top ? `<li>It would compete with ${esc(top.hub.iata)}–${esc(top.to)}, which carries ${fmtInt(top.pax)} passengers a year from a bigger network, so it can fly bigger planes more often at lower cost per seat.</li>` : ""}
         </ul>
         <p class="small">US airlines' measured costs and their average fare at this trip length (Form 41, ${esc(String(D.meta.global?.econ?.year ?? ""))}), smallest plane that reaches, schedule sized to the estimate (3 to 14 round trips a week). ${unlike ? "Few pairs like this one have a nonstop, so the traveller figure is an upper bound and the real result is likely worse. " : ""}Change any of it in "What would make it pay?" below.</p></div>`;
     }
@@ -641,9 +689,11 @@ async function checkGlobal(D, A, B, dist) {
     const ioCc = (G.model.intl_only || []).includes(e.A.cc) && e.A.cc === e.B.cc ? e.A.cc : null;
     const why = sch ? "Estimated:" : ioCc ? `Estimated: ${esc(D.countryName[ioCc] || ioCc)} publishes passengers on its international routes only${ioCc === "NO" ? " (Eurostat marks its domestic routes confidential)" : ""}, so a nonstop may already fly.`
       : `Estimated: no published source counts passengers on this pair, and neither airport's Wikipedia timetable lists a nonstop between them (read ${esc(schedDate)}). Those timetables are crowd-edited, so check the airlines before relying on it.`;
-    html += `<p class="confidence">${seen ? "How the estimate works:" : why} Learned from ${fmtInt(G.acc.training_routes)} routes flown in ${G.latest} in the US, UK, Europe, Brazil, Australia, India and Taiwan (population near each airport, income, airport size, distance, how many reporting countries each airport already reaches, and how many are within its reach). The likely range is set so that, on regions the model never saw, 8 in 10 real routes fell inside it. Passengers are both directions, including people connecting onward.</p>`;
+    html += `<p class="confidence">${seen ? "How the estimate works:" : why} Learned from ${fmtInt(G.acc.training_routes)} routes flown in ${G.latest} in the US, UK, Europe, Brazil, Australia, India and Taiwan (population near each airport, income, airport size, distance, how many reporting countries each airport already reaches, and how many are within its reach${G.model.features.includes("ldeg_lo") ? ", and how many year-round nonstops abroad each end has on its timetable, for travellers changing planes" : ""}). The likely range is set so that, on regions the model never saw, 8 in 10 real routes fell inside it. Passengers are both directions, including people connecting onward.</p>`;
     const notes = [];
     if (!sch) notes.push(`Travel today: without a nonstop, people still make this trip by changing planes. A first nonstop grows travel between two airports by about ${fmtPct(grow)} (${fmtPct(Math.exp(st.lo) - 1)}–${fmtPct(Math.exp(st.hi) - 1)}, measured on ${fmtInt(st.n_treated)} US airport pairs that gained one), so about ${fmtInt(today[0])} a year (${fmtInt(today[1])}–${fmtInt(today[2])}) likely travel it today. This is the nonstop figure with that growth taken out, not a count: no free source counts connecting trips between these airports, and the ${fmtPct(grow)} comes from US routes.${unlike ? " Few pairs like this one have a nonstop, so this is an upper bound too." : ""}${nb ? ` Some of these travellers already fly ${nb.a}–${nb.b} nearby.` : ""}`);
+    const onward = onwardNote(G, e.A, e.B, hubs);
+    if (onward && !sch) notes.push(onward);
     if (e.remote && !sch) notes.push(`Neither airport's country publishes route statistics, so the "comparable pairs" figure is corrected upward by how far the model fell short when whole regions were hidden from it (Asia, Africa, Latin America and Oceania together). For the most isolated places it may still be low.`);
     if (unlike) notes.push(`Fewer than ${UNLIKE * 100} in 100 pairs like this one (similar size, income and distance) have a regular nonstop, so few real routes resemble it. The passenger figure is what such a route would carry if it behaved like flown routes; treat it as an upper-bound sketch, not a forecast.`);
     if (small && need) {
@@ -662,11 +712,15 @@ async function checkGlobal(D, A, B, dist) {
   }
   if (!e.observed) {
     const reach = Math.max(...D.meta.aircraft.map(usable));
-    const opts = oneStop(G, A.i, B.i, reach, hoursFor);
+    // the nearby airports that already fly the route are the natural place to change planes (Ottawa-Delhi
+    // via Montreal or Toronto): list those first, then the best-evidenced others
+    const near = new Set(nearbyHubs(G, e.A, e.B).map((h) => h.hub.iata));
+    const opts = oneStop(G, A.i, B.i, reach, hoursFor, 30)
+      .sort((x, y) => (near.has(y.hub.iata) && y.score === 1) - (near.has(x.hub.iata) && x.score === 1)).slice(0, 4);
     if (opts.length) {
-      const leg = (l) => `${esc(l.from)}–${esc(l.to)} ${fmtMi(l.dist)} (${l.observed != null ? `flown: ${fmtInt(l.observed)} passengers a year` : `${l.p >= 0.1 ? Math.round(l.p * 100) : l.p >= 0.01 ? (l.p * 100).toFixed(0) : "under 1"} in 100 comparable pairs have a nonstop`})`;
-      html += `<h3>Ways to make the trip with one stop</h3><ul class="facts">${opts.map((o) => `<li><b>Via ${esc(o.hub.iata)}</b> (${esc(o.hub.city || o.hub.name)}): ${leg(o.legs[0])}, then ${leg(o.legs[1])}. About ${o.hours.toFixed(0)} hours in the air, ${fmtPct(o.dist / dist - 1)} longer than the straight line.</li>`).join("")}</ul>
-        <p class="small">Hubs where both legs are within an airliner's reach and the detour is under 40%, best-evidenced first. "Flown" means a source counts passengers on that leg; other legs show how often comparable pairs have a nonstop. Real schedules may differ: no global timetable is used.</p>`;
+      const leg = (l) => `${esc(l.from)}–${esc(l.to)} ${fmtMi(l.dist)} (${l.observed != null ? `flown: ${fmtInt(l.observed)} passengers a year` : l.sched ? "on airport timetables" : `${l.p >= 0.1 ? Math.round(l.p * 100) : l.p >= 0.01 ? (l.p * 100).toFixed(0) : "under 1"} in 100 comparable pairs have a nonstop`})`;
+      html += `<h3>Ways to make the trip with one stop</h3><ul class="facts">${opts.map((o) => `<li><b>Via ${esc(o.hub.iata)}</b> (${esc(cityName(o.hub.iata, o.hub.city || o.hub.name))}): ${leg(o.legs[0])}, then ${leg(o.legs[1])}. About ${o.hours.toFixed(0)} hours in the air, ${fmtPct(o.dist / dist - 1)} longer than the straight line.</li>`).join("")}</ul>
+        <p class="small">Hubs where both legs are within an airliner's reach and the detour is under 40%, best-evidenced first, then the busiest connection. "Flown" means a source counts passengers on that leg, "on airport timetables" that it is scheduled with no published count; other legs show how often comparable pairs have a nonstop. Timetables come from crowd-edited airport pages and give no connection times, so check that the flights actually connect.</p>`;
     }
   }
   if (dist >= 8000) html += ultraBlock(D, dist, planes, hoursFor, G, A, B);

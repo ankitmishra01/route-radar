@@ -119,7 +119,7 @@ def run_global(site_data: Path) -> dict:
                     f"in a year after {year}",
             "regions": [{"key": r["key"], "name": r["name"],
                          "picks": [{"a": a, "b": b, "pax_est": pax, "p": p}
-                                   for a, b, pax, p, _ in r["rows"][:GLOBAL_PER_REGION]]}
+                                   for a, b, pax, p, _, *_r in r["rows"][:GLOBAL_PER_REGION]]}
                         for r in ideas["regions"]]}, indent=1))
     ci = {c: i for i, c in enumerate(obs["cols"])}
     win = obs.get("windows", {})

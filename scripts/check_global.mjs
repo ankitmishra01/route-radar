@@ -1,15 +1,16 @@
 // Checks the browser's tree evaluator against sklearn's own predictions (accuracy.json samples).
 import { readFileSync } from "node:fs";
-import { predict, travelToday } from "../site/js/global.js";
+import { nearIndex, predict, travelToday } from "../site/js/global.js";
 import { compute } from "../site/js/econ.js";
 const dir = new URL("../site/data/global/", import.meta.url);
 const J = (f) => JSON.parse(readFileSync(new URL(f, dir)));
 const apts = J("airports.json"), model = J("model.json"), acc = J("accuracy.json"), obs = J("observed.json");
 const pairs = new Map(obs.rows.map(([a, b, pax]) => [`${a}-${b}`, { pax }]));
 const apt = new Map(apts.rows.map((r) => [r[0], Object.fromEntries(apts.cols.map((c, i) => [c, r[i]]))]));
+const ctx = { near: nearIndex(apt, obs.scheduled || [], model.near_r_km) };
 let worstP = 0, worstE = 0, off = 0;
 for (const [a, b, p, e] of acc.samples) {
-  const q = predict(model, apt.get(a), apt.get(b), pairs);
+  const q = predict(model, apt.get(a), apt.get(b), ctx);
   worstP = Math.max(worstP, Math.abs(q.pax / p - 1));
   if (Math.abs(q.pax / p - 1) > 0.005) off++;
   worstE = Math.max(worstE, Math.abs(q.exists - e));
