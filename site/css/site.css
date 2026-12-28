@@ -569,6 +569,7 @@ main > section:first-child { border-top: 0; padding-top: 40px; }
 .related h3 { margin: 0 0 8px; font: 700 17px var(--font-cond); }
 .related ul { margin: 0; padding-left: 18px; }
 .related li { margin: 4px 0; }
+main > .explore { margin-left: var(--gutter); margin-right: var(--gutter); }
 .page-index .explore { max-width: 1360px; margin: 0 auto; padding: 36px var(--gutter) 48px; border-top: 0; }
 
 /* who could make a route pay: one row per airline's costs and fares */
