@@ -715,10 +715,15 @@ details.how p { margin: 8px 0 0; }
 .play .btn-solid { background: #fff; color: var(--ink); border-color: #fff; }
 .play .btn-solid:hover { background: var(--water); }
 
-.faq details { border-bottom: 1px solid var(--rule); max-width: 820px; padding: 14px 0; }
-.faq details:first-of-type { margin-top: 16px; border-top: 1px solid var(--rule); }
-.faq summary { cursor: pointer; font: 600 18px var(--font-cond); color: var(--ink); }
-.faq details p { color: var(--ink-2); margin: 10px 0 0; max-width: 72ch; }
+.qa { margin: 18px 0 0; max-width: 1180px; border-top: 2px solid var(--ink); }
+.qa > div { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 8fr); gap: 32px; padding: 18px 0; border-bottom: 1px solid var(--rule); }
+.qa dt { font: 700 20px/1.25 var(--font-cond); color: var(--ink); }
+.qa dd { margin: 0; color: var(--ink-2); max-width: 68ch; }
+.qa dd b { color: var(--ink); font-weight: 700; }
+@media (max-width: 760px) {
+  .qa > div { grid-template-columns: 1fr; gap: 6px; padding: 16px 0; }
+  .qa dt { font-size: 19px; }
+}
 
 @media (max-width: 1000px) {
   .hero { grid-template-columns: 1fr; padding-top: 36px; }
