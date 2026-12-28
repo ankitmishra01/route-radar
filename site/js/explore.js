@@ -58,6 +58,8 @@ export async function initExplore(D) {
     "track-record": ["Track record", "track-record.html",
       pat ? `<b>${Math.round(pat.model * 100)}%</b> of the model's top new-route picks came true. The usual rule of thumb: ${Math.round(pat.baseline * 100)}%.` : "Past picks, checked against what airlines did.",
       "See every prediction, checked"],
+    forecast: ["Forecast", "forecast.html",
+      "Say how likely each airline route call was, then see whether you forecast better than the model.", "Take the challenge"],
     method: ["Method and data", "method.html",
       "Where every number comes from, how sure each estimate is, and what the model cannot know.", "Read how it works"],
   };
