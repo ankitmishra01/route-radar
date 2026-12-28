@@ -1,0 +1,36 @@
+<section id="forecast" class="forecast" aria-labelledby="fc-title">
+  <div class="section-head">
+    <h1 id="fc-title">Can you beat the model?</h1>
+    <p class="page-lede" id="fc-lede"></p>
+    <p class="sub" id="fc-sub"></p>
+  </div>
+
+  <div class="fc-round" id="fc-past">
+    <div class="fc-round-head">
+      <h2>Round 1: the past, scored now</h2>
+      <p class="small" id="fc-past-note"></p>
+    </div>
+    <div id="fc-past-list"></div>
+    <div class="fc-actions">
+      <button type="button" id="fc-reveal">Reveal</button>
+      <button type="button" class="btn-quiet" id="fc-again" hidden>Try again</button>
+    </div>
+    <div id="fc-result" aria-live="polite"></div>
+  </div>
+
+  <div class="fc-round" id="fc-open">
+    <div class="fc-round-head">
+      <h2>Round 2: open questions, checked as new data arrives</h2>
+      <p class="small" id="fc-open-note"></p>
+    </div>
+    <p class="fc-shared small" id="fc-shared" hidden></p>
+    <div id="fc-open-list"></div>
+    <div class="fc-actions">
+      <button type="button" id="fc-share">Copy a link to my forecasts</button>
+      <button type="button" class="btn-quiet" id="fc-clear">Clear my forecasts</button>
+      <input class="fc-link" id="fc-link" readonly hidden aria-label="Link to your forecasts">
+    </div>
+    <p class="small" id="fc-saved" aria-live="polite"></p>
+  </div>
+  <p class="small" id="fc-method"></p>
+</section>

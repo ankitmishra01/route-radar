@@ -393,3 +393,134 @@ def run() -> None:
     print(f"[export] global ledger: {sum(b['n'] for b in gled['books'])} frozen region picks, "
           f"{'pending' if gled['books'] and gled['books'][0]['pending'] else 'scored'}")
     print(f"[export] global: {acc['training_routes']:,} training routes, {acc['pairs_scored']:,} pairs scored")
+    write_forecast(con=con)  # after ideas.json and the ledgers: it reads both
+
+
+# ---------- forecast page: a past round scored at once, an open round still to resolve ----------
+FC_OPEN_LAUNCH = 8  # likeliest US launches, at most one per airline
+FC_OPEN_CUT = 6  # likeliest US cuts (routes marked Cut), at most one per airline
+FC_OPEN_WORLD = 6  # likeliest world picks, at most one per region
+
+
+def _fc_cities(site_data) -> dict:
+    """City name for every airport code the site knows (US file first, then the world table)."""
+    city = {a["i"]: a.get("c") or a.get("n") for a in json.loads((site_data / "airports.json").read_text())}
+    g = json.loads((site_data / "global" / "airports.json").read_text())
+    gi = {c: i for i, c in enumerate(g["cols"])}
+    for r in g["rows"]:
+        city.setdefault(r[gi["iata"]], r[gi["city"]] or r[gi["name"]])
+    return city
+
+
+def _one_each(rows, key, n):
+    """The first n rows with a new value of key(row): at most one per airline or region."""
+    out, seen = [], set()
+    for r in rows:
+        k = key(r)
+        if k not in seen and len(out) < n:
+            seen.add(k)
+            out.append(r)
+    return out
+
+
+def forecast_data(con, site_data=SITE_DATA) -> dict:
+    """forecast.json: questions chosen by fixed rules from the backtest, the US lists and the world lists.
+
+    Past round: for each live airline, its rank-1 launch and rank-1 cut pick in the backtest's test
+    window (table backtest_top), with what happened in the outcome window. Open round: the likeliest
+    US launches and cuts and world picks today, with no outcome (none is known yet).
+    """
+    from .config import ABSENT_MAX_DEPS, HORIZON, REG_MIN_MONTHS, REG_MONTHLY_DEPS
+    from .ledger import GLOBAL_MIN_PAX
+    meta = json.loads((site_data / "meta.json").read_text())
+    national = json.loads((site_data / "national.json").read_text())
+    ideas = json.loads((site_data / "global" / "ideas.json").read_text())
+    led_idx = json.loads((site_data / "ledger" / "index.json").read_text())
+    city = _fc_cities(site_data)
+    names = {b: p["name"] for b, p in meta["brand_profile"].items()}
+    brands = [a["brand"] for a in meta["airlines"]]
+    bt = meta["backtest"]
+    test_w, out_w = bt["launch"]["test_window"], bt["launch"]["outcome_window"]
+    pair = lambda a, b: {"a": a, "b": b, "ca": city.get(a, a), "cb": city.get(b, b)}  # noqa: E731
+
+    # ----- past round -----
+    top = con.execute("SELECT brand, a, b, dist, score, label, kind FROM backtest_top WHERE rank = 1").df()
+    top = top[top.brand.isin(brands)]
+    base = {k: bt[k]["model"]["base_rate"] for k in ("launch", "cut")}
+    past = []
+    for kind in ("launch", "cut"):
+        for r in top[top.kind == kind].sort_values("brand").itertuples():
+            past.append({"id": f"{kind[0].upper()}-{r.brand}-{r.a}-{r.b}", "kind": kind, "brand": r.brand,
+                         "airline": names.get(r.brand, r.brand), **pair(r.a, r.b), "dist": _r(r.dist),
+                         "model": _r(r.score, 4), "base": _r(base[kind], 4), "outcome": int(r.label)})
+    past_rules = {
+        "launch": f"Yes if the airline (with the regional partners flying under its name) flew the pair at least "
+                  f"{REG_MONTHLY_DEPS} times a month in at least {REG_MIN_MONTHS} months of {out_w}. "
+                  f"It had flown it {ABSENT_MAX_DEPS} or fewer times in {test_w}.",
+        "cut": f"Yes if the airline (with the regional partners flying under its name) flew the pair {ABSENT_MAX_DEPS} "
+               f"or fewer times in all of {out_w}. It had flown it regularly in {test_w}.",
+    }
+
+    # ----- open round -----
+    target = Window(LIVE_YEAR + HORIZON).label  # the window the live model's probabilities are for
+    book = max(led_idx["books"], key=lambda b: b["data_through"])
+    us_rule = json.loads((site_data / "ledger" / book["file"]).read_text())["rule"]
+    open_q = []
+    lc = {c: i for i, c in enumerate(national["launch_cols"])}
+    rows = sorted(national["launch"], key=lambda r: (-r[lc["prob"]], r[lc["brand"]], r[lc["a"]], r[lc["b"]]))
+    for r in _one_each(rows, lambda r: r[lc["brand"]], FC_OPEN_LAUNCH):
+        b = r[lc["brand"]]
+        open_q.append({"id": f"L-{b}-{r[lc['a']]}-{r[lc['b']]}", "kind": "launch", "brand": b, "airline": names.get(b, b),
+                       **pair(r[lc["a"]], r[lc["b"]]), "model": r[lc["prob"]],
+                       "rule": f"Yes if the airline's flights on the pair meet the frozen rule of the "
+                               f"{book['data_through_label']} pick list: {us_rule}.",
+                       "check": f"Checked with each monthly US DOT release. The model's probability is for "
+                                f"regular service in {target}."})
+    ac = {c: i for i, c in enumerate(national["action_cols"])}
+    cut_keys = [(r[ac["brand"]], r[ac["a"]], r[ac["b"]]) for r in national["actions"] if r[ac["action"]] == "Cut"]
+    cp = {(r.brand, r.a, r.b): float(r.cut_prob)
+          for r in con.execute("SELECT brand, a, b, cut_prob FROM route_actions WHERE action = 'Cut'").df().itertuples()}
+    cuts = sorted(((round(cp[k], 4), *k) for k in cut_keys if k in cp), key=lambda t: (-t[0], t[1], t[2], t[3]))
+    for p, b, a, bb in _one_each(cuts, lambda t: t[1], FC_OPEN_CUT):
+        open_q.append({"id": f"C-{b}-{a}-{bb}", "kind": "cut", "brand": b, "airline": names.get(b, b), **pair(a, bb),
+                       "model": p,
+                       "rule": f"Yes if the airline flies the pair {ABSENT_MAX_DEPS} or fewer times in all of {target} "
+                               "(the backtest's rule for a dropped route).",
+                       "check": f"Checked when US DOT data through {target.split('– ')[-1]} is out."})
+    wq = sorted(((-p, R["key"], a, b, R["name"], pax, p) for R in ideas["regions"] for a, b, pax, p, _d in R["rows"]))
+    wrule = (f"a covering source counts at least {GLOBAL_MIN_PAX:,} passengers a year on the pair, "
+             f"in a year after {ideas['year']}")
+    for _, key, a, b, rname, pax, p in _one_each(wq, lambda t: t[1], FC_OPEN_WORLD):
+        open_q.append({"id": f"W-{a}-{b}", "kind": "world", "region": rname, **pair(a, b), "model": p, "pax": pax,
+                       "rule": f"Yes if {wrule} (the rule the world pick lists are frozen with).",
+                       "check": f"Checked when a source publishes passenger counts for {ideas['year'] + 1} or later. "
+                                "The model's figure is how often comparable pairs have a regular nonstop."})
+    return {
+        "past": {"test_window": test_w, "outcome_window": out_w, "rules": past_rules,
+                 "selection": "For each US airline the site follows, the backtest's top-ranked new route and its "
+                              f"top-ranked route to drop, scored on data from {test_w} only.",
+                 "base_rate": base, "questions": past},
+        "open": {"target_window": target,
+                 "selection": f"The {FC_OPEN_LAUNCH} likeliest US launches (one per airline), the {FC_OPEN_CUT} likeliest "
+                              f"routes marked Cut (one per airline) and the {FC_OPEN_WORLD} likeliest new routes in "
+                              "the world lists (one per region).",
+                 "questions": open_q},
+    }
+
+
+def write_forecast(db_path=None, site_data=SITE_DATA, con=None) -> int:
+    """Write site/data/forecast.json. Standalone, it opens the database read-only (db_path, else
+    data/route_radar.duckdb): uv run python -c "from route_radar.export import write_forecast; write_forecast()"."""
+    import duckdb
+    own = con is None
+    if own:
+        con = duckdb.connect(str(db_path), read_only=True) if db_path else db.connect()
+    try:
+        obj = forecast_data(con, site_data)
+    finally:
+        if own:
+            con.close()
+    txt = json.dumps(_clean(obj), separators=(",", ":"), allow_nan=False)
+    (site_data / "forecast.json").write_text(txt)
+    print(f"[export] forecast.json: {len(obj['past']['questions'])} past, {len(obj['open']['questions'])} open questions")
+    return len(txt)

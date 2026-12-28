@@ -880,6 +880,10 @@ def run() -> int:
         except FileNotFoundError:
             rec("17", "Airport search finds every airport", "INFO", "node not installed here; run scripts/check_search.mjs")
 
+    ok, finding = check_forecast(con)
+    rec("8", "Forecast page: past answers equal the backtest, open questions equal their lists, no outcome shown",
+        "PASS" if ok else "CHECK", finding)
+
     rec("-", "Not verifiable from the data", "INFO",
         "aircraft ranges (published approximate figures), reason wording, method narrative")
 
@@ -892,3 +896,69 @@ def run() -> int:
         "n": len(results), "pass": sum(r[2] == "PASS" for r in results), "info": sum(r[2] == "INFO" for r in results),
         "check": n_check}))
     return n_check
+
+
+def check_forecast(con, site_data=SITE_DATA) -> tuple[bool, str]:
+    """forecast.json against its sources, recomputed here rather than through export.forecast_data.
+
+    Past round: one rank-1 launch and one rank-1 cut per live airline, each answer and model score
+    equal to its backtest_top row. Open round: every question is a row of its list (US launches,
+    US routes marked Cut, world region picks) with the same probability, the questions are the
+    first ones by the stated rule, and no question carries an outcome.
+    """
+    p = site_data / "forecast.json"
+    if not p.exists():
+        return False, "forecast.json missing"
+    F = json.loads(p.read_text())
+    meta = json.loads((site_data / "meta.json").read_text())
+    nat = json.loads((site_data / "national.json").read_text())
+    ideas = json.loads((site_data / "global" / "ideas.json").read_text())
+    bad = []
+    brands = {a["brand"] for a in meta["airlines"]}
+    top = con.execute("SELECT kind, brand, a, b, score, label FROM backtest_top WHERE rank = 1").fetchall()
+    want = {(k, b): (a, bb, round(s, 4), int(lab)) for k, b, a, bb, s, lab in top if b in brands}
+    got = {(q["kind"], q["brand"]): (q["a"], q["b"], q["model"], q["outcome"]) for q in F["past"]["questions"]}
+    if got != want or len(F["past"]["questions"]) != 2 * len(brands):
+        bad.append(f"past round differs from backtest_top: {sorted(set(got.items()) ^ set(want.items()))[:4]}")
+    for k in ("launch", "cut"):
+        br = round(meta["backtest"][k]["model"]["base_rate"], 4)
+        if any(q["base"] != br for q in F["past"]["questions"] if q["kind"] == k):
+            bad.append(f"{k} base rate differs from meta.json")
+    oq = F["open"]["questions"]
+    leak = [q["id"] for q in oq if {"outcome", "label", "launched", "hit"} & set(q)]
+    if leak:
+        bad.append(f"outcome fields in open questions {leak}")
+
+    def first(rows, key, n):
+        out, seen = [], set()
+        for r in rows:
+            if key(r) not in seen and len(out) < n:
+                seen.add(key(r))
+                out.append(r)
+        return out
+
+    lc = {c: i for i, c in enumerate(nat["launch_cols"])}
+    L = first(sorted(nat["launch"], key=lambda r: (-r[lc["prob"]], r[lc["brand"]], r[lc["a"]], r[lc["b"]])),
+              lambda r: r[lc["brand"]], sum(q["kind"] == "launch" for q in oq))
+    if [(q["brand"], q["a"], q["b"], q["model"]) for q in oq if q["kind"] == "launch"] != \
+            [(r[lc["brand"]], r[lc["a"]], r[lc["b"]], r[lc["prob"]]) for r in L]:
+        bad.append("open launches are not the likeliest launch rows, one per airline")
+    ac = {c: i for i, c in enumerate(nat["action_cols"])}
+    marked = {(r[ac["brand"]], r[ac["a"]], r[ac["b"]]) for r in nat["actions"] if r[ac["action"]] == "Cut"}
+    cp = con.execute("SELECT brand, a, b, cut_prob FROM route_actions WHERE action = 'Cut'").fetchall()
+    C = first(sorted(((round(p_, 4), b, a, bb) for b, a, bb, p_ in cp if (b, a, bb) in marked),
+                     key=lambda t: (-t[0], t[1], t[2], t[3])), lambda t: t[1], sum(q["kind"] == "cut" for q in oq))
+    if [(q["model"], q["brand"], q["a"], q["b"]) for q in oq if q["kind"] == "cut"] != C:
+        bad.append("open cuts are not the likeliest routes marked Cut, one per airline")
+    W = first(sorted((-p_, R["key"], a, b, R["name"]) for R in ideas["regions"] for a, b, _x, p_, _d in R["rows"]),
+              lambda t: t[1], sum(q["kind"] == "world" for q in oq))
+    if [(q["a"], q["b"], q["model"], q["region"]) for q in oq if q["kind"] == "world"] != \
+            [(a, b, -m, n) for m, _k, a, b, n in W]:
+        bad.append("open world questions are not the likeliest region picks, one per region")
+    if any(not q.get("rule") or not q.get("check") for q in oq):
+        bad.append("an open question lacks its resolution rule or check date")
+    if bad:
+        return False, "; ".join(bad)
+    hits = sum(q["outcome"] for q in F["past"]["questions"])
+    return True, (f"{len(F['past']['questions'])} past questions equal backtest_top rank-1 rows ({hits} came true); "
+                  f"{len(oq)} open questions equal their source rows and selection rules; none carries an outcome")
