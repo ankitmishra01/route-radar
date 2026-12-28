@@ -66,6 +66,46 @@ CITY_MERGED = {"AU": {"HND": "NRT", "GMP": "ICN", "PKX": "PEK", "SHA": "PVG", "D
                       "ITM": "KIX", "SAW": "IST", "ORY": "CDG", "DWC": "DXB", "AVV": "MEL"}}
 
 
+# Cities served by more than one airport, as IATA groups them under one city code (Wikipedia, "IATA airport
+# code", metropolitan-area codes; read 2026-12-28), passenger airports only. A pair is a new route only if no
+# airport in either city already links the two: JFK-Cape Town is not new while United flies Newark-Cape Town.
+# Airports IATA files under different city names (Oakland, Burbank, Fort Lauderdale) stay separate cities.
+METRO = {
+    "NYC": "JFK EWR LGA", "LON": "LHR LGW STN LTN LCY SEN", "PAR": "CDG ORY BVA", "TYO": "HND NRT",
+    "WAS": "IAD DCA BWI", "CHI": "ORD MDW", "MIL": "MXP LIN BGY", "ROM": "FCO CIA", "MOW": "SVO DME VKO",
+    "SAO": "GRU CGH VCP", "RIO": "GIG SDU", "BUE": "EZE AEP", "STO": "ARN BMA NYO", "SEL": "ICN GMP",
+    "SHA": "PVG SHA", "BJS": "PEK PKX", "BKK": "BKK DMK", "IST": "IST SAW", "YTO": "YYZ YTZ", "DXB": "DXB DWC",
+    "JKT": "CGK HLP", "OSA": "KIX ITM UKB", "HOU": "IAH HOU", "DFW": "DFW DAL", "TPE": "TPE TSA",
+    "BUH": "OTP BBU", "TCI": "TFN TFS", "CTU": "CTU TFU", "MEX": "MEX NLU", "BOM": "BOM NMI", "GOI": "GOI GOX",
+    "KUL": "KUL SZB", "TLV": "TLV SDV", "CMB": "CMB RML",
+}
+CITY_OF = {a: k for k, v in METRO.items() for a in v.split()}
+
+# Nonstops announced and on sale but not flying yet, which no source counts or timetables until they start.
+# Found by checking the site's top "new" picks against route trackers and airline news; each is sourced, and
+# a pair leaves the "new" lists from the day it is announced.
+ANNOUNCED = {
+    ("CPT", "SYD"): ("Qantas", "2027-10-19", "3 a week, seasonal to Mar 2028",
+                     "https://centreforaviation.com/news/qantas-airways-to-launch-sydney-cape-town-service-in-oct-2027-1378850"),
+    ("BRS", "FRA"): ("Discover Airlines", "2027-05-17", "twice a week, summer",
+                     "https://newsroom-en.discover-airlines.com/pressreleases/discover-airlines-expands-short-haul-offering-and-flies-to-great-britain-for-the-first-time-in-summer-2027-3462665"),
+}
+
+
+def city(code: str) -> str:
+    return CITY_OF.get(code, code)
+
+
+def city_pairs(pairs) -> dict:
+    """{(city, city) sorted: (airport, airport)} for every pair given: which airports link two cities."""
+    out = {}
+    for a, b in pairs:
+        k = tuple(sorted((city(a), city(b))))
+        if k[0] != k[1]:
+            out.setdefault(k, (a, b))
+    return out
+
+
 def merged_unseen(ca, cb, a, b) -> np.ndarray:
     """Pairs a city-level source cannot see: one end in its country and either end filed under another airport."""
     out = np.zeros(len(a), dtype=bool)

@@ -40,7 +40,7 @@ export async function initExplore(D) {
       T.world ? `<b>${fmtInt(T.world.pax)}</b> people a year would fly ${route(T.world)}. No airline does.` : "The likeliest new nonstops in every region of the world.",
       "See the best gap in every region"],
     ultra: ["Ultra-long-haul", "world.html#ultra",
-      T.ultra ? `${route(T.ultra)}, <b>${fmtInt(T.ultra.dist)} miles</b>, tops the list of ultra-long flights nobody flies yet.` : "Which 20-hour flights could work next.",
+      T.ultra ? `${route(T.ultra)}, <b>${fmtInt(T.ultra.dist)} miles</b>, tops the list of ultra-long routes with no nonstop between the two cities yet.` : "Which 20-hour flights could work next.",
       "See which could pay"],
     india: ["India", "india.html",
       T.in ? `${route(T.in.new)}: <b>${fmtInt(T.in.new.pax)}</b> travellers a year and no nonstop. The biggest gap next to India's ${fmtInt(T.in.routes)} counted routes.` : "Every Indian route, costed.",

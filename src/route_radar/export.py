@@ -333,6 +333,8 @@ def run() -> None:
         "turboprops": TURBOPROPS,
         "airport_rules": AIRPORT_RULES,
         "min_weekly_rt": MIN_WEEKLY_RT,
+        # IATA city groups (several airports, one city): a pair is new only if no airport in either city links them
+        "metro": __import__("route_radar.global_model", fromlist=["METRO"]).METRO,
         # each airline's top 10 backtest launch picks and whether they happened (Does it work? section)
         "bt_top10": {b: [[r.a, r.b, int(r.label)] for r in g.sort_values("rank").head(10).itertuples()]
                      for b, g in bt_top[(bt_top.kind == "launch") & bt_top.brand.isin([x["brand"] for x in index])].groupby("brand")},

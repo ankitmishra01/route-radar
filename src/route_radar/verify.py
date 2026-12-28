@@ -815,6 +815,25 @@ def run() -> int:
                 f"world {T['world']['a']}-{T['world']['b']}, ultra {T['ultra']['a']}-{T['ultra']['b']}, India {T['in']['new']['a']}-{T['in']['new']['b']}, "
                 f"Europe {T['eu']['new']['a']}-{T['eu']['new']['b']}" + (f", US {T['us']['brand']} {T['us']['a']}-{T['us']['b']}" if "us" in T else "")
                 if not badt else "mismatch: " + ", ".join(badt))
+        # (8) "new" holds for the two cities, not just the two airports: JFK-Cape Town was listed as new
+        # while United flies Newark-Cape Town. No new-route list may hold a pair whose cities are linked
+        # by a counted, timetabled or lapsed route at any of their airports (IATA city groups).
+        from . import global_model as gm
+        Ob = json.loads((gdir / "observed.json").read_text())
+        linked = gm.city_pairs([(r[0], r[1]) for r in Ob["rows"]] + [(r[0], r[1]) for r in Ob.get("scheduled", [])]
+                               + [(r[0], r[1]) for r in Ob.get("lapsed", [])] + [(r[0], r[1]) for r in Ob.get("announced", [])])
+        lists = {"ultra new": [(r[0], r[1]) for r in json.loads((gdir / "ulh.json").read_text())["rows"]
+                               if r[json.loads((gdir / "ulh.json").read_text())["cols"].index("new")]],
+                 "region ideas": [(r[0], r[1]) for R in I["regions"] for r in R["rows"]]}
+        for mk in ("in", "eu"):
+            lists[f"market {mk} new"] = [(r[0], r[1]) for r in json.loads((gdir / f"market_{mk}.json").read_text())["new"]]
+        if tp.exists():
+            T = json.loads(tp.read_text())
+            lists["teasers"] = [(T["world"]["a"], T["world"]["b"]), (T["ultra"]["a"], T["ultra"]["b"])] + [(T[k]["new"]["a"], T[k]["new"]["b"]) for k in ("in", "eu")]
+        badc = [f"{n}: {a}-{b} (cities linked by {'-'.join(linked[tuple(sorted((gm.city(a), gm.city(b))))])})"
+                for n, L in lists.items() for a, b in L if tuple(sorted((gm.city(a), gm.city(b)))) in linked]
+        rec("8", "New routes are new for the two cities (no other airport in either city links them)", "PASS" if not badc else "CHECK",
+            ", ".join(f"{n} {len(L)}" for n, L in lists.items()) + f" checked against {len(linked):,} linked city pairs" if not badc else "; ".join(badc[:12]))
         # (8, 9) routes known to fly now must read as flown: Paris-Cape Town has no Eurostat figure
         # after 2019, and no source counts Jakarta-Bali
         known = [("CDG", "CPT"), ("CGK", "DPS"), ("CGK", "SIN"), ("BOM", "DEL")]

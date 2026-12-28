@@ -12,3 +12,4 @@ data/tables/
 *.tmp
 *.log
 data/stress_failures.json
+.claude/worktrees/

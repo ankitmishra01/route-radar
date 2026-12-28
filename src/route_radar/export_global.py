@@ -4,6 +4,7 @@ that sets every estimate's range, observed 2024 traffic, and Canada's travel cou
 from __future__ import annotations
 
 import json
+import re
 
 import numpy as np
 import pandas as pd
@@ -108,7 +109,7 @@ def teasers(apt, idx: dict, ulh: dict) -> dict:
     def city(c):
         for col in ("city", "municipality", "name"):
             if col in apt.columns and isinstance(apt.at[c, col], str) and apt.at[c, col]:
-                return apt.at[c, col]
+                return re.sub(r"\s*\(.*?\)", "", apt.at[c, col]).strip()  # "Sydney (Mascot)" -> "Sydney"
         return c
     pair = lambda a, b, **k: {"a": a, "b": b, "ca": city(a), "cb": city(b), **k}
     out = {}
@@ -144,15 +145,17 @@ def ulh_new(ulh: dict, apt, obs, idx: dict) -> None:
     from .sources import wiki_routes
     o1k = obs[obs.pax >= 1000]
     flown = {(a, b) for a, b in zip(o1k.a, o1k.b)} | {(a, b) for a, b in wiki_routes.load()}
-    flown |= {(r[0], r[1]) for r in lapsed(o1k)}
+    flown |= {(r[0], r[1]) for r in lapsed(o1k)} | set(g.ANNOUNCED)
     picked = {(r[0], r[1]) for R in idx["regions"] for r in R["rows"]}
     flown |= {(b, a) for a, b in flown}
     picked |= {(b, a) for a, b in picked}
+    cflown = g.city_pairs(flown)  # New York-Cape Town flies via Newark, so JFK-Cape Town is not new
     a = [r[0] for r in ulh["rows"]]; b = [r[1] for r in ulh["rows"]]
     seen = g.sees(apt.iso_country.reindex(a).to_numpy(), apt.iso_country.reindex(b).to_numpy(), a, b, obs)
     ulh["cols"] = ulh["cols"] + ["new"]
     for r, s_ in zip(ulh["rows"], seen):
-        r.append(int(bool(s_) and (r[0], r[1]) not in flown and (r[0], r[1]) not in picked))
+        r.append(int(bool(s_) and (r[0], r[1]) not in flown and (r[0], r[1]) not in picked
+                     and tuple(sorted((g.city(r[0]), g.city(r[1])))) not in cflown))
     ulh["n_new"] = sum(r[-1] for r in ulh["rows"])
 
 
@@ -336,7 +339,10 @@ def ideas(apt, mp, me, obs, covered: set, shift: float, wn: dict, through: set) 
     sched = wiki_routes.load()
     gone = {(r[0], r[1]) for r in lapsed(o1k)}
     flown |= {k for k in sched} | {(b_, a_) for a_, b_ in sched} | gone | {(b_, a_) for a_, b_ in gone}
-    keep = seen & np.array([(x, y) not in flown and (x, y) not in served for x, y in zip(a, b)]) 
+    flown |= set(g.ANNOUNCED) | {(b_, a_) for a_, b_ in g.ANNOUNCED}
+    cflown = g.city_pairs(flown)  # and no other airport in either city links the two
+    keep = seen & np.array([(x, y) not in flown and (x, y) not in served and tuple(sorted((g.city(x), g.city(y)))) not in cflown
+                            and g.city(x) != g.city(y) for x, y in zip(a, b)])
     # DGCA's international tables file Mopa (GOX) under Goa and Navi Mumbai (NMI) under Mumbai, so an
     # international pair at either is not proven unflown (its domestic tables count them apart)
     keep &= ~((np.isin(a, INTL_MERGED_IN) | np.isin(b, INTL_MERGED_IN)) & (ca != cb))
@@ -464,7 +470,8 @@ def run() -> dict:
          "lapsed": lapsed(o),
          # nonstops scheduled now per Wikipedia airport pages: [a, b, seasonal]; no passenger figure
          "scheduled": [[a, b, int(v)] for (a, b), v in sorted(wiki_routes.load().items())],
-         "scheduled_read": wiki_routes.read_date()},
+         "scheduled_read": wiki_routes.read_date(),
+         "announced": [[a, b, *v] for (a, b), v in sorted(g.ANNOUNCED.items())]},
         separators=(",", ":")))
 
     vis, nts = statcan_travel.load()

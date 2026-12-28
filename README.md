@@ -1,6 +1,6 @@
 # Route Radar
 
-**Which airline routes should exist, anywhere in the world, and would they pay?** Route Radar checks any pair of airports against official passenger counts (US DOT, UK CAA, Eurostat, India's DGCA, Brazil's ANAC, Australia's BITRE, Taiwan's CAA) and current airport timetables, estimates the routes no source counts with a model tested on regions it never saw, and works out what every US airline route earns and costs from the airlines' own reports to the US government. Its predictions are frozen in public before the outcome data exists, and 79 automated checks run on every build.
+**Which airline routes should exist, anywhere in the world, and would they pay?** Route Radar checks any pair of airports against official passenger counts (US DOT, UK CAA, Eurostat, India's DGCA, Brazil's ANAC, Australia's BITRE, Taiwan's CAA) and current airport timetables, estimates the routes no source counts with a model tested on regions it never saw, and works out what every US airline route earns and costs from the airlines' own reports to the US government. Its predictions are frozen in public before the outcome data exists, and 81 automated checks run on every build.
 
 [![Live site](https://img.shields.io/badge/live%20site-open-b0136f)](https://ankitmishra01.github.io/route-radar/)
 [![Tests](https://github.com/ankitmishra01/route-radar/actions/workflows/ci.yml/badge.svg)](https://github.com/ankitmishra01/route-radar/actions/workflows/ci.yml)
@@ -16,12 +16,14 @@
 ## Highlights
 
 - **Any pair of airports, worldwide.** Search any city or airport code (Hyderabad to Addis Ababa, Mumbai to Nairobi). Latest-12-month (to Nov 2026; Eurostat route tables 2024) passenger counts where the US DOT, the UK Civil Aviation Authority, Eurostat, India's DGCA, Brazil's ANAC, Australia's BITRE or Taiwan's CAA publish them, each refreshed every January and July; whether a nonstop is scheduled now, from the destination tables on English Wikipedia's airport pages (crowd-edited, read monthly, CC BY-SA 4.0), so a route no agency counts (Jakarta–Bali) or one Eurostat stopped listing (Paris–Cape Town) is never called unflown; elsewhere an estimate learned from 13,479 flown routes, with a likely range that held 80% of real routes in regions the model never saw (0.25x–3.16x the estimate). Plus the chance comparable pairs have a nonstop, one-stop alternatives, and a break-even panel (aircraft, flights, seats filled, fares by cabin) that prints every step of its sums. An ultra-long-haul list ranks every pair 7,500–10,580 miles apart.
+- **India and Europe, costed with their own airlines' numbers.** Every route India's DGCA, Eurostat and the UK CAA count, its likeliest new nonstops, and an estimated profit at IndiGo's, easyJet's, Ryanair's or Wizz Air's published costs and fares. Each airline's cost lines are split into what drives them (per passenger, per km, per flying hour, per seat) from its own annual report, so a 300-mile hop and a 1,500-mile trip are each costed the way that airline's accounts say. Any route check up to 2,500 miles shows "Who could make it pay": the same route at each airline's costs and fares side by side.
+- **"New" means new for the two cities.** A route is listed as new only if no airport in either city already links them (IATA's city groups: New York is JFK, Newark and LaGuardia), and a check runs on every build to keep it that way.
 - **It is tested against what airlines really did.** Scored on Oct 2023 – Sep 2024 with a model that saw only earlier years, each airline's top 20 launch picks came true 24% of the time by Oct 2025 – Sep 2026, against 9% for a simple baseline. Top 20 cut picks: 51% vs 36%.
 - **The money adds up.** Revenue and cost for every scheduled route in the database sum to what each airline reported to the US Department of Transportation (Form 41), to the dollar. The airline pages show regular routes only, so their totals fall a little short.
 - **Its uncertainty is measured, not guessed.** Each new route carries a chance of making money read off past launches: from 29% in the lowest band to 65% in the highest.
 - **Market effects come from the data.** Measured on real entries, not assumed: a first nonstop grows travel between two airports by 75%, and one more airline cuts average fares by 4.8% (difference-in-differences).
 - **Canada–US too.** Every airline on both sides of the border (Air Canada, WestJet, Porter, Flair and the US airlines): 28.3 million passengers a year, −11% on before COVID, plus a launch model whose top 20 picks came true 30% of the time in the latest test, against 15% for a rule of thumb. Statistics Canada's city-pair trip counts feed the model.
-- **Everything is checked on every build.** 79 automated data checks run before publishing; 3,532 airport pairs across 11 airlines, refreshed monthly by a GitHub Action.
+- **Everything is checked on every build.** 81 automated data checks run before publishing; 3,532 airport pairs across 11 airlines, refreshed monthly by a GitHub Action.
 
 ## How it fits together
 
@@ -156,7 +158,7 @@ uv sync
 uv run route-radar ingest   # downloads from BTS, DOT, BLS and OurAirports; slow the first time
 uv run route-radar build    # networks, economics, effects, models, backtests -> DuckDB
 uv run route-radar export   # site/data/*.json
-uv run route-radar verify   # 79 data-quality checks; any CHECK stops a publish
+uv run route-radar verify   # 81 data-quality checks; any CHECK stops a publish
 uv run pytest
 node scripts/stress_pairs.mjs --core     # every airport pair (10M+) through the model: finite, in range
 node scripts/stress_pairs.mjs --strata   # full Route Checker pages: every airport, busy pairs, every country pair
@@ -165,9 +167,13 @@ cd site && python3 -m http.server 8791
 
 A GitHub Action refreshes the data monthly and only publishes if every check passes.
 
+## How it is built
+
+Built with Claude Code by one person, with specialist agents defined in [`.claude/agents/`](.claude/agents): a **route fact-checker** that tests the site's "new route" claims against live route trackers and airline announcements, a **forecast builder** for the forecasting page, and a **site speed and tables** agent for page weight and CSV downloads. Each works in its own git worktree; nothing they produce is published until the verifier passes and a human-reviewed merge goes out.
+
 ## Data-quality checks
 
-`route-radar verify` runs 79 checks on every build. Examples: no missing months; passengers recomputed from raw T-100 match the pipeline exactly; route revenue and cost tie to each airline's reported P&L to the dollar; parsed subsidy contracts sum to the DOT reports' own totals; subsidies only attach to contracted airport-hub routes; no published launch breaks a perimeter rule; cuts survive every overhead allocation; the site JSON equals the database; and the Route Checker in your browser reproduces the pipeline's numbers (tested in `pytest`).
+`route-radar verify` runs 81 checks on every build. Examples: no missing months; passengers recomputed from raw T-100 match the pipeline exactly; route revenue and cost tie to each airline's reported P&L to the dollar; parsed subsidy contracts sum to the DOT reports' own totals; subsidies only attach to contracted airport-hub routes; no published launch breaks a perimeter rule; cuts survive every overhead allocation; the site JSON equals the database; and the Route Checker in your browser reproduces the pipeline's numbers (tested in `pytest`).
 
 ## Limits
 

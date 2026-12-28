@@ -16,6 +16,8 @@
 ## Highlights
 
 - **Any pair of airports, worldwide.** Search any city or airport code (Hyderabad to Addis Ababa, Mumbai to Nairobi). {g_year} passenger counts where the US DOT, the UK Civil Aviation Authority, Eurostat, India's DGCA, Brazil's ANAC, Australia's BITRE or Taiwan's CAA publish them, each refreshed every January and July; whether a nonstop is scheduled now, from the destination tables on English Wikipedia's airport pages (crowd-edited, read monthly, CC BY-SA 4.0), so a route no agency counts (Jakarta–Bali) or one Eurostat stopped listing (Paris–Cape Town) is never called unflown; elsewhere an estimate learned from {g_routes} flown routes, with a likely range that held {g_within} of real routes in regions the model never saw ({g_lo}x–{g_hi}x the estimate). Plus the chance comparable pairs have a nonstop, one-stop alternatives, and a break-even panel (aircraft, flights, seats filled, fares by cabin) that prints every step of its sums. An ultra-long-haul list ranks every pair 7,500–10,580 miles apart.
+- **India and Europe, costed with their own airlines' numbers.** Every route India's DGCA, Eurostat and the UK CAA count, its likeliest new nonstops, and an estimated profit at IndiGo's, easyJet's, Ryanair's or Wizz Air's published costs and fares. Each airline's cost lines are split into what drives them (per passenger, per km, per flying hour, per seat) from its own annual report, so a 300-mile hop and a 1,500-mile trip are each costed the way that airline's accounts say. Any route check up to 2,500 miles shows "Who could make it pay": the same route at each airline's costs and fares side by side.
+- **"New" means new for the two cities.** A route is listed as new only if no airport in either city already links them (IATA's city groups: New York is JFK, Newark and LaGuardia), and a check runs on every build to keep it that way.
 - **It is tested against what airlines really did.** Scored on {hl_window} with a model that saw only earlier years, each airline's top 20 launch picks came true {hl_launch} of the time by {hl_outcome}, against {hl_launch_base} for a simple baseline. Top 20 cut picks: {hl_cut} vs {hl_cut_base}.
 - **The money adds up.** Revenue and cost for every scheduled route in the database sum to what each airline reported to the US Department of Transportation (Form 41), to the dollar. The airline pages show regular routes only, so their totals fall a little short.
 - **Its uncertainty is measured, not guessed.** Each new route carries a chance of making money read off past launches: from {pc_lo} in the lowest band to {pc_hi} in the highest.
@@ -157,6 +159,10 @@ cd site && python3 -m http.server 8791
 ```
 
 A GitHub Action refreshes the data monthly and only publishes if every check passes.
+
+## How it is built
+
+Built with Claude Code by one person, with specialist agents defined in [`.claude/agents/`](.claude/agents): a **route fact-checker** that tests the site's "new route" claims against live route trackers and airline announcements, a **forecast builder** for the forecasting page, and a **site speed and tables** agent for page weight and CSV downloads. Each works in its own git worktree; nothing they produce is published until the verifier passes and a human-reviewed merge goes out.
 
 ## Data-quality checks
 

@@ -31,6 +31,8 @@ export async function loadGlobal() {
   // nonstops scheduled now (Wikipedia airport pages; no passenger figure) and pairs counted before
   // the data year but not in it
   const sched = new Map((obs.scheduled || []).map(([a, b, s]) => [`${a}-${b}`, { seasonal: !!s }]));
+  // announced and on sale, not flying yet: { airline, start, note, src }
+  const announced = new Map((obs.announced || []).map(([a, b, airline, start, note, src]) => [`${a}-${b}`, { airline, start, note, src }]));
   const lapsed = new Map((obs.lapsed || []).map(([a, b, year, pax, src]) => [`${a}-${b}`, { year, pax, src }]));
   const estat = new Set(model.estat_airports || []);
   const win = obs.windows || {};
@@ -42,7 +44,7 @@ export async function loadGlobal() {
     return periodText(w, obs.year);
   };
   G = { apt, model, pairs, through, throughSrc, activeList, sources, active, obsYear: obs.year, acc, ca,
-    sched, lapsed, schedRead: obs.scheduled_read, estat, windows: win, when,
+    sched, announced, lapsed, schedRead: obs.scheduled_read, estat, windows: win, when,
     latest: "the latest 12 months each source has published" };
   return G;
 }

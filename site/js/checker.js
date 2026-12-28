@@ -140,6 +140,10 @@ function checkInternational(D, A, B, dist) {
   const aptPax = rows.filter((r) => r[1] === fx.i).reduce((s, r) => s + r[4], 0);
   const topFx = d3.rollups(rows, (v) => d3.sum(v, (r) => r[4]), (r) => r[1]).sort((x, y) => y[1] - x[1]);
   const need3x = needDaily * 3 / 7;
+  // another airport in the US city already flies to this one (New York–Cape Town via Newark): not a new route
+  const cityOf = (c) => Object.entries(D.meta.metro || {}).find(([, v]) => v.split(" ").includes(c))?.[0] || c;
+  const sibling = exact.length ? null : rows.filter((r) => r[0] !== us.i && cityOf(r[0]) === cityOf(us.i) && cityOf(r[1]) === cityOf(fx.i))
+    .sort((x, y) => y[4] - x[4])[0];
   let kind, label;
   const pros = [], cons = [];
   if (!planes.length) {
@@ -147,6 +151,9 @@ function checkInternational(D, A, B, dist) {
     cons.push(`${fmtMi(dist)} is beyond the range of every airliner in service`);
   } else if (exact.length) {
     kind = "info"; label = "Already flown";
+  } else if (sibling) {
+    kind = "info"; label = `Cities already linked via ${sibling[0]}–${sibling[1]}`;
+    cons.push(`no ${us.i}–${fx.i} nonstop, but ${sibling[0]}–${sibling[1]} flies: ${fmtInt(sibling[4])} passengers a year; a nonstop from ${us.i} would mostly split those travellers, so it is not a new route between the two cities`);
   } else if (countryPax > 0 && aptPax === 0) {
     // country demand is real, but none of it lands at this airport today
     kind = "bad"; label = "Not viable as a nonstop";
@@ -584,13 +591,21 @@ async function checkGlobal(D, A, B, dist) {
     // any flown route (few comparable pairs have one) it is not reliable, so the verdict says so.
     const unlike = e.exists < UNLIKE;
     const sk = A.i < B.i ? `${A.i}-${B.i}` : `${B.i}-${A.i}`;
-    const sch = G.sched.get(sk), lap = G.lapsed.get(sk);
-    const verdict = sch ? ["good", sch.seasonal ? "Seasonal flights scheduled" : "Flights scheduled"]
+    const sch = G.sched.get(sk), lap = G.lapsed.get(sk), ann = G.announced?.get(sk);
+    // another airport in either city already links the two (New York-Cape Town flies from Newark):
+    // say that first, and don't headline what a "new" nonstop would earn
+    const shared0 = sharedFor(e.A, e.A, e.B) || sharedFor(e.B, e.A, e.B);
+    const nb = sch || shared0 ? null : servedNearby(G, e.A, e.B);
+    const verdict = ann ? ["good", `Announced: ${ann.airline} from ${fmtMonth(ann.start)}`]
+      : sch ? ["good", sch.seasonal ? "Seasonal flights scheduled" : "Flights scheduled"]
+      : nb ? ["warn", `Cities already linked via ${nb.a}–${nb.b}`]
       : !small ? ["bad", "Beyond airliner range"]
       : unlike ? ["warn", "Unlike routes flown today"]
       : need && e.lo >= need ? ["good", "Big enough for a regular nonstop"]
       : need && e.pax >= need ? ["warn", "Could fill a minimal nonstop"] : ["bad", "Probably too small for a nonstop"];
     html = header(A, B, dist, badge(verdict[0], verdict[1]));
+    if (ann) html += `<div class="callout rule-note"><p><b>${esc(ann.airline)} has announced this nonstop</b>, ${esc(ann.note)}, starting ${esc(new Date(ann.start + "T12:00:00Z").toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" }))} (<a href="${esc(ann.src)}">announcement</a>). No source counts it until it flies; the figures below are the model's estimate for a regular nonstop.</p></div>`;
+    if (nb) html += `<div class="callout rule-note"><p><b>No ${esc(A.i)}–${esc(B.i)} nonstop, but ${esc(nb.a)}–${esc(nb.b)} flies:</b> ${fmtInt(nb.pax)} passengers in ${G.when(nb.src, nb.a, nb.b)} (${esc(SRC_NAME[nb.src] || nb.src)}), between airports within 80 km of these two. A nonstop on this exact pair would mostly split that traffic, so it is not a new route between the two cities.</p></div>`;
     const st = D.meta.effects.stimulation, grow = Math.exp(st.effect) - 1;
     const today = [e.pax, e.lo, e.hi].map((v) => round(travelToday(v, D.meta.effects)));
     html += figures(sch
@@ -602,7 +617,7 @@ async function checkGlobal(D, A, B, dist) {
         [`about ${fmtInt(today[0])}`, "travel it today with a connection (estimate)"],
         [odds, "comparable pairs with a nonstop"]]);
     // the answer to "would it pay?", up top: the calculator below has every line of the sum
-    const pl = !sch && small ? headlinePL(D, small, dist, round(e.pax)) : null;
+    const pl = !sch && !nb && !ann && small ? headlinePL(D, small, dist, round(e.pax)) : null;
     if (pl) {
       const yr = pl.r.profitFl * pl.r.flights, M = (v) => (Math.abs(v) >= 1e6 ? `$${(Math.abs(v) / 1e6).toFixed(1)} million` : `$${fmtInt(Math.round(Math.abs(v) / 1000) * 1000)}`);
       const lose = yr < 0;
@@ -619,9 +634,7 @@ async function checkGlobal(D, A, B, dist) {
     const schedDate = G.schedRead ? fmtMonth(G.schedRead) : "recently";
     if (sch) html += `<p class="confidence"><b>Flown now${sch.seasonal ? ", in season" : ""}.</b> The Wikipedia pages for these airports list ${sch.seasonal ? "seasonal" : ""} flights between them (read ${esc(schedDate)}; crowd-edited timetables, not a passenger count). These are almost always nonstop, but the tables also list some flights that stop on the way under one flight number. ${lap ? `${esc(SRC_NAME[lap.src] || lap.src)} last counted ${fmtInt(lap.pax)} passengers on it in ${lap.year} and published no figure since.` : `No published source counts passengers on this pair in ${G.latest}.`} The first two figures are the model's estimate for a regular year-round nonstop${sch.seasonal ? ", so a seasonal service carries fewer" : ""}.</p>`;
     else if (lap) html += `<p class="confidence"><b>Counted before, not now.</b> ${esc(SRC_NAME[lap.src] || lap.src)} counted ${fmtInt(lap.pax)} passengers on this pair in ${lap.year} and publishes no figure for ${G.when(lap.src)}. ${[e.A.cc, e.B.cc].includes("RU") && [e.A.cc, e.B.cc].some((c) => c !== "RU") ? "Most flights between Russia and Europe, the US and Canada stopped in 2022 under the airspace bans after the invasion of Ukraine." : "The route may have stopped, or the source may have left it out."} The first two figures are what a regular nonstop would carry.</p>`;
-    const shared = sharedFor(e.A, e.A, e.B) || sharedFor(e.B, e.A, e.B);
-    const nb = servedNearby(G, e.A, e.B);
-    if (nb && !shared && !sch) html += `<p class="confidence"><b>The two cities are already linked.</b> ${esc(nb.a)}–${esc(nb.b)}, between airports within 80 km of these two, carried ${fmtInt(nb.pax)} passengers in ${G.when(nb.src, nb.a, nb.b)} (${esc(SRC_NAME[nb.src] || nb.src)}). A nonstop on this exact pair would mostly split that traffic.</p>`;
+    const shared = shared0;
     if ((seen || sch) && shared) html += `<p class="confidence"><b>Not counted separately.</b> ${esc(shared.note)}; check the pair with ${esc(shared.with)} for the published figure. The first two figures are what a regular nonstop would carry.</p>`;
     else if (seen && seen.both) html += `<p class="confidence"><b>No regular nonstop in ${G.when("ESTAT")}.</b> Both airports report their routes to Eurostat (its newest route figures), which shows none between them (or fewer than 1,000 passengers in the year), and neither airport's Wikipedia page lists a nonstop. The first two figures are what a regular nonstop would carry.</p>`;
     else if (seen) html += `<p class="confidence"><b>No regular nonstop in ${G.when(CC_SRC[seen.cc], e.A.iata, e.B.iata)}.</b> ${esc(seen.name)} counts passengers on every route to and from ${esc(D.countryName[seen.cc] || seen.cc)} and shows none on this pair (or fewer than 1,000 in the year). The first two figures are what a regular nonstop would carry.</p>`;
