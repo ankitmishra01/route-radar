@@ -150,7 +150,9 @@ export function econPanel(D, ctx) {
       <select id="ge-dem">${d.observed != null ? opt("obs", `Observed: ${fmtInt(d.observed)}`, true) : ""}
         ${d.central != null ? opt("c", `Estimate: ${fmtInt(d.central)}`, d.observed == null) + opt("lo", `Low end: ${fmtInt(d.lo)}`) + opt("hi", `High end: ${fmtInt(d.hi)}`) : ""}
         ${d.through != null ? opt("thru", `On one-stop flights today: ${fmtInt(d.through)}`) : ""}
-        ${opt("none", "No limit (fill the seats you aim for)")}</select>
+        ${opt("own", "Your own number, or no limit")}</select>
+      <label for="ge-own" class="ge-own" hidden>Your travellers a year (blank fills the seats you aim for)</label>
+      <input type="number" id="ge-own" class="ge-own" min="0" step="1000" placeholder="No limit" hidden>
       <label for="ge-cost">Whose costs</label>
       <select id="ge-cost">${opt(-1, "US airlines' international flying (measured)", true)}${air.map((a, i) => opt(i, `${a.name} (${a.year}): ${Math.round(a.factor * 100)}% of US cost per seat-km`)).join("")}</select>
       <label for="ge-who">Whose fares</label>
@@ -186,7 +188,9 @@ export function bindEcon(root) {
     if (!typed) el("ge-fare").value = estFare(a);
     const ci = +el("ge-cost").value, who = ci >= 0 ? airlines[ci] : null;
     const dsel = el("ge-dem").value, dm = ctx.demand;
-    const demand = { obs: dm.observed, c: dm.central, lo: dm.lo, hi: dm.hi, thru: dm.through, none: null }[dsel];
+    const own = el("ge-own").value === "" ? null : Math.max(0, +el("ge-own").value);
+    root.querySelectorAll(".ge-own").forEach((n) => { n.hidden = dsel !== "own"; });
+    const demand = { obs: dm.observed, c: dm.central, lo: dm.lo, hi: dm.hi, thru: dm.through, own }[dsel];
     const fare = el("ge-fare").value === "" ? null : +el("ge-fare").value;
     const R = ratioDefaults(D);
     const ratios = Object.fromEntries(["F", "J", "W"].map((c) => [c, +el(`ge-r${c}`).value || R[c]]));
@@ -233,13 +237,14 @@ export function bindEcon(root) {
     el("ge-wk").value = "7"; el("ge-lf").value = "80"; el("ge-ulr").value = "10"; el("ge-cost").value = "-1"; el("ge-who").value = "-1";
     typed = false;
     el("ge-dem").selectedIndex = 0;
+    el("ge-own").value = "";
     const R = ratioDefaults(D);
     for (const c of ["F", "J", "W"]) el(`ge-r${c}`).value = R[c];
     draw();
   };
   el("ge-fare").addEventListener("input", () => { typed = true; });
   el("ge-who").addEventListener("input", () => { typed = false; });
-  root.querySelectorAll("#ge-ac, #ge-wk, #ge-lf, #ge-dem, #ge-cost, #ge-who, #ge-fare, #ge-ulr, .ge-ratios input").forEach((n) => n.addEventListener("input", draw));
+  root.querySelectorAll("#ge-ac, #ge-wk, #ge-lf, #ge-dem, #ge-own, #ge-cost, #ge-who, #ge-fare, #ge-ulr, .ge-ratios input").forEach((n) => n.addEventListener("input", draw));
   el("ge-reset").addEventListener("click", reset);
   draw();
 }

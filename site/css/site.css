@@ -343,6 +343,7 @@ button.ghost:hover { background: var(--water); }
 .whatif h3 { margin-top: 0; }
 .wi-grid { display: grid; grid-template-columns: 1fr; gap: 2px 0; margin-bottom: 10px; }
 .wi-grid label { display: flex; justify-content: space-between; font-size: 14px; color: var(--ink-2); margin-top: 6px; }
+.wi-grid [hidden] { display: none; }
 .wi-grid output { font-weight: 600; color: var(--ink); font-variant-numeric: tabular-nums; }
 .wi-grid input[type="range"] { width: 100%; accent-color: var(--course); }
 .wi-grid select, .wi-grid input[type="number"] { font: inherit; font-size: 14px; padding: 4px 6px; border: 1px solid var(--rule); border-radius: var(--radius-s); background: var(--paper); color: var(--ink); }
