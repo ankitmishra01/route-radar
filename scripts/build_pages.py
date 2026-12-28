@@ -17,8 +17,10 @@ SITE = "https://ankitmishra01.github.io/route-radar/"
 
 # file, rail label, rail group, browser title, description
 PAGES = [
-    ("index", "Check a route", None, "Route Radar: which airline routes should exist, anywhere",
-     "An open, tested route planner. Check any pair of airports in the world: travellers, aircraft, break-even fares. Deep models for US airlines and Canada–US."),
+    ("index", "Overview", None, "Route Radar: find the airline routes worth flying",
+     "Open route-planning data for airports and airlines: travellers, aircraft, cost and break-even fare for any pair of the world's airports, from official traffic data checked on every build."),
+    ("check", "Check a route", None, "Check a route · Route Radar",
+     "Pick any two airports in the world: travellers, the aircraft that can fly it, what it would cost, and who could make it pay."),
     ("forecast", "Forecast", None, "Route Radar: forecast the next routes",
      "Can you beat the model? Forecast which routes US airlines started and dropped, scored at once, then forecast the next ones."),
     ("world", "New routes worldwide", None, "New routes worldwide · Route Radar",
@@ -42,16 +44,17 @@ PAGES = [
 
 # where each page leads next: the three most natural follow-on questions (the home page shows all)
 NEXT = {
-    "index": ["world", "ultra", "india", "europe", "us-routes", "track-record"],
+    "index": ["ultra", "india", "us-routes"],
+    "check": ["world", "ultra", "track-record"],
     "world": ["india", "europe", "track-record"],
     "airlines": ["us-routes", "canada", "track-record"],
     "us-routes": ["airlines", "india", "europe"],
     "canada": ["airlines", "us-routes", "world"],
-    "india": ["europe", "world", "index"],
-    "europe": ["india", "ultra", "index"],
+    "india": ["europe", "world", "check"],
+    "europe": ["india", "ultra", "check"],
     "track-record": ["method", "forecast", "world"],
     "forecast": ["track-record", "us-routes", "world"],
-    "method": ["track-record", "index", "world"],
+    "method": ["track-record", "check", "world"],
 }
 
 
@@ -73,7 +76,7 @@ def rail(current: str) -> str:
 def page(name: str, label: str, title: str, desc: str, body: str) -> str:
     url = SITE if name == "index" else f"{SITE}{name}.html"
     t, d = html.escape(title), html.escape(desc)
-    skip = "Skip to the route checker" if name == "index" else "Skip to content"
+    skip = "Skip to the route checker" if name == "check" else "Skip to content"
     return f"""<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -117,13 +120,13 @@ def page(name: str, label: str, title: str, desc: str, body: str) -> str:
 {body.rstrip()}
 
 <section class="explore" aria-labelledby="explore-h">
-  <h2 id="explore-h">{"Explore what the data found" if name == "index" else "Keep exploring"}</h2>
+  <h2 id="explore-h">{"This month's findings" if name == "index" else "Keep exploring"}</h2>
   <div id="explore" class="explore-grid" data-next="{" ".join(NEXT.get(name, []))}"></div>
 </section>
 </main>
 
 <footer class="foot">
-  <p>Built by <a href="https://www.ankitmishra.ca">Ankit Mishra</a> with Claude Code, from public data: US DOT, Statistics Canada, national aviation statistics and airport timetables (see <a href="method.html#m-data">Data sources</a>). Estimates, not airline guidance.</p>
+  <p>Built by <a href="https://www.ankitmishra.ca">Ankit Mishra</a>, economist and AI builder, with Claude Code, from public data: US DOT, Statistics Canada, national aviation statistics and airport timetables (see <a href="method.html#m-data">Data sources</a>). Estimates, not airline guidance.</p>
   <p><a href="https://github.com/ankitmishra01/route-radar">Source code</a> · <a href="https://github.com/ankitmishra01/route-radar/releases/latest">Download the database</a> · <a href="https://github.com/ankitmishra01/route-radar/blob/main/notebooks/route_radar_exercises.ipynb">Teaching notebook</a> · <a href="https://github.com/ankitmishra01/route-radar/blob/main/docs/teaching_case.md">Teaching case</a></p>
 </footer>
 
@@ -137,8 +140,12 @@ def page(name: str, label: str, title: str, desc: str, body: str) -> str:
 
 
 def build() -> dict[str, str]:
-    return {f"site/{name}.html": page(name, label, title, desc, (ROOT / "pages" / f"{name}.html").read_text())
-            for name, label, _g, title, desc in PAGES}
+    out = {f"site/{name}.html": page(name, label, title, desc, (ROOT / "pages" / f"{name}.html").read_text())
+           for name, label, _g, title, desc in PAGES}
+    urls = "".join(f"  <url><loc>{SITE if n == 'index' else f'{SITE}{n}.html'}</loc></url>\n" for n, *_ in PAGES)
+    out["site/sitemap.xml"] = f'<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n{urls}</urlset>\n'
+    out["site/robots.txt"] = f"User-agent: *\nAllow: /\nSitemap: {SITE}sitemap.xml\n"
+    return out
 
 
 def main() -> int:
@@ -148,7 +155,7 @@ def main() -> int:
         if stale:
             print("out of date, run scripts/build_pages.py:", ", ".join(stale))
             return 1
-        print(f"{len(out)} pages up to date")
+        print(f"{len(out)} files up to date")
         return 0
     for p, s in out.items():
         (ROOT / p).write_text(s)

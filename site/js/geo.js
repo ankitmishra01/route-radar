@@ -89,6 +89,8 @@ export class MapView {
   openPad() {
     const [w, h] = this.size();
     const svg = this.svg.node().getBoundingClientRect();
+    // a map outside the route checker (the landing page's) has no panel to keep clear of
+    if (!this.svg.node().closest(".checker")) return { l: 8, r: 8, t: 8, b: 8 };
     const panel = document.querySelector(".plotter")?.getBoundingClientRect();
     if (!panel) return { l: 500, r: 40, t: 50, b: 60 };
     // phone layout: the panel sits above the map, so the whole box is free

@@ -847,3 +847,26 @@ export function exploreTip(D, apt) {
     showTip(e, `<b>${esc(apt.i)}–${esc(r.other)}</b><br>${esc(D.meta.brand_profile[r.brand].name)}<br>${fmtInt(r.pax)} passengers/yr est. · ${fmtMoney(r.margin)} margin<br>${esc(r.season || "")}`);
   };
 }
+
+/** The headline figures of a route check, for the landing page's worked example: the same estimate,
+ * plane choice, profit sum and "who could make it pay" ranking as checkGlobal and compareBlock. */
+export async function routeSummary(D, A, B) {
+  const G = await loadGlobal();
+  const e = estimate(G, A.i, B.i);
+  if (!e) return null;
+  const dist = haversine(A, B);
+  const round = (v) => (v >= 100000 ? Math.round(v / 10000) * 10000 : v >= 10000 ? Math.round(v / 1000) * 1000 : Math.round(v / 100) * 100);
+  const planes = D.meta.aircraft.filter((a) => usable(a) >= dist).sort((x, y) => x.seats - y.seats);
+  const small = planes.filter((a) => a.kind !== "ultra-long-haul")[0] || planes[0];
+  const pax = e.observed?.pax ?? e.pax;
+  const pl = small ? headlinePL(D, small, dist, round(pax)) : null;
+  const L = (D.meta.global?.econ?.market_levels || []).filter((l) => l.name !== "IndiGo, all costs");
+  const plans = L.map((l) => ({ name: l.name.replace(", before currency losses", ""), p: bestPlan(D, dist, pax, { ...l, ...levelFactors(D, l) }) }));
+  plans.push({ name: "US airlines", p: bestPlan(D, dist, pax) });
+  const ok = plans.filter((r) => r.p).sort((a, b) => b.p.yr - a.p.yr);
+  return {
+    dist, observed: !!e.observed, pax: round(pax), n: ok.length, lo: round(e.lo), hi: round(e.hi), exists: e.exists, plane: small,
+    pl: pl && { weekly: pl.weekly, fare: pl.fare, beFare: pl.beFare, yr: pl.r.profitFl * pl.r.flights, lf: pl.r.lfEff },
+    best: dist <= 2500 && dist >= 100 && ok.length ? { name: ok[0].name, yr: ok[0].p.yr, plane: ok[0].p.a.type, weekly: ok[0].p.weekly } : null,
+  };
+}

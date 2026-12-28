@@ -1,29 +1,83 @@
-<section id="checker" class="checker" aria-labelledby="checker-title">
-  <div class="chart-frame">
-    <svg id="checker-map" class="map" role="img" aria-label="Map of the route being checked"></svg>
-    <div class="plotter">
-      <h1 id="checker-title">Should anyone fly this route?</h1>
-      <p class="lede">Pick any two airports in the world. Route Radar shows the travellers, the aircraft that can fly it, and what it would cost, then gives a verdict.</p>
-      <form id="route-form" autocomplete="off">
-        <label for="from">From</label>
-        <input id="from" placeholder="City or code" required>
-        <label for="to">To</label>
-        <input id="to" placeholder="City or code" required>
-        <button type="submit">Check route</button>
-      </form>
-      <p class="try">Try
-        <button class="chip" data-pair="BOM-NBO">Mumbai–Nairobi</button>
-        <button class="chip" data-pair="DEL-LOS">Delhi–Lagos</button>
-        <button class="chip" data-pair="SYD-LHR">Sydney–London</button>
-        <button class="chip" data-pair="GRU-JNB">São Paulo–Johannesburg</button>
-      </p>
-      <button id="explore-btn" class="ghost" hidden>Show the best new routes from <span id="explore-apt"></span></button>
-    </div>
-    <aside id="verdict" class="verdict" aria-live="polite" hidden></aside>
-    <div id="map-legend" class="map-legend" hidden></div>
+<section class="hero" aria-labelledby="hero-title">
+  <div class="hero-text">
+    <h1 id="hero-title">Find the airline routes worth flying.</h1>
+    <p class="hero-lede">Travellers, aircraft, cost and break-even fare for any pair of <span data-k="airports">the world's</span> airports, from official traffic data checked <span data-k="checks">dozens of</span> ways on every build. Free and open.</p>
+    <form id="hero-form" class="hero-form" autocomplete="off">
+      <label for="from">From</label>
+      <input id="from" placeholder="City or code" required>
+      <label for="to">To</label>
+      <input id="to" placeholder="City or code" required>
+      <button type="submit">Check route</button>
+    </form>
+    <p class="try">Try
+      <button class="chip" data-pair="BOM-NBO">Mumbai–Nairobi</button>
+      <button class="chip" data-pair="SYD-LHR">Sydney–London</button>
+    </p>
+    <p class="hero-links"><a class="btn-line" href="world.html">See the best new routes</a><span id="hero-fresh" class="small"></span></p>
+  </div>
+  <div class="hero-map">
+    <svg id="hero-map" class="map" role="img" aria-label="The busiest air routes in the world, latest 12 months"></svg>
+    <p class="hero-map-key small">The busiest routes in the world, latest 12 months. Solid lines are counted by an official source, dashed ones estimated. Click one to check it.</p>
   </div>
 </section>
 
 <section class="proof" aria-label="Why trust it">
   <ul id="proof-list"></ul>
+</section>
+
+<section class="lp-sec" aria-labelledby="who-h">
+  <h2 id="who-h">Built for route development</h2>
+  <p class="sub">The questions airports and airlines ask before a route launches, answered from public data.</p>
+  <div class="who-grid">
+    <article class="who">
+      <h3>Airports</h3>
+      <p>Build the case before you pitch an airline: how many people would fly the route, which plane fits, the fare it needs to break even and which airline's costs make it pay.</p>
+      <a href="check.html">Check a route from your airport</a>
+    </article>
+    <article class="who">
+      <h3>Airlines and network planners</h3>
+      <p>Launch and cut picks for every US airline, and every route in India and Europe costed at budget airlines' own published cost lines.</p>
+      <a href="airlines.html">See the airline plans</a>
+    </article>
+    <article class="who">
+      <h3>Investors, journalists and students</h3>
+      <p>Every number traces to an official source. Download the whole database, read the method, or teach with the case and notebook.</p>
+      <a href="method.html">Read the method and data</a>
+    </article>
+  </div>
+</section>
+
+<section class="lp-sec" id="example" aria-labelledby="ex-h">
+  <h2 id="ex-h">What you get for any route</h2>
+  <p class="sub">A real example, worked out live by the same code as the route checker.</p>
+  <div id="example-card" class="ex-card"><p class="small">Loading the example…</p></div>
+</section>
+
+<section class="lp-sec" aria-labelledby="how-h">
+  <h2 id="how-h">How it works</h2>
+  <ol class="steps">
+    <li><b>Collect</b><span>Passenger counts from <span data-k="sources">official</span> sources (US DOT, the UK CAA, Eurostat, India's DGCA, Brazil, Australia, Taiwan) and airport timetables, refreshed as each source publishes.</span></li>
+    <li><b>Model</b><span>Demand for pairs nobody flies, learned from <span data-k="routes">thousands of</span> real routes; launch and cut models per airline; costs from airlines' own reported accounts.</span></li>
+    <li><b>Check</b><span><span data-k="checks2">Automated</span> data checks on every build, backtests against what airlines really did, and new picks frozen in public before airlines decide.</span></li>
+  </ol>
+  <p class="lp-links"><a href="method.html">Method and data</a><a href="track-record.html">Track record</a></p>
+</section>
+
+<section class="lp-sec" aria-labelledby="play-h">
+  <div class="play">
+    <div>
+      <h2 id="play-h">Can you beat the model?</h2>
+      <p id="play-text">Forecast which routes US airlines started and dropped, then see your score against the model's.</p>
+    </div>
+    <a class="btn-solid" href="forecast.html">Play the forecast</a>
+  </div>
+</section>
+
+<section class="lp-sec faq" aria-labelledby="faq-h">
+  <h2 id="faq-h">Questions</h2>
+  <details><summary>Is this airline guidance?</summary><p>No. These are estimates from public data, built to show which routes deserve a closer look and why. Airlines and airports use far richer private data (bookings, connecting itineraries, fares by ticket) before deciding.</p></details>
+  <details><summary>Where do the numbers come from?</summary><p>Official passenger counts from transport ministries, aviation regulators and Eurostat, airline cost reports filed with the US DOT and in company accounts, and airport timetables. Every source and date is listed on <a href="method.html#m-data">Method and data</a>.</p></details>
+  <details><summary>How current is it?</summary><p>Each source is used up to its newest published month; most publish two to four months behind. The site is rebuilt and re-checked when new data arrives.</p></details>
+  <details><summary>Can I use the data?</summary><p>Yes. The code and the full database are open: <a href="https://github.com/ankitmishra01/route-radar">source code</a> and <a href="https://github.com/ankitmishra01/route-radar/releases/latest">database download</a>. Every table on the site also downloads as CSV.</p></details>
+  <details><summary>How accurate is it?</summary><p>The models are tested on years and whole regions they never saw, and their picks are frozen in public before airlines decide. See the results on <a href="track-record.html">Track record</a>.</p></details>
 </section>

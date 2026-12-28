@@ -1,0 +1,25 @@
+<section id="checker" class="checker" aria-labelledby="checker-title">
+  <div class="chart-frame">
+    <svg id="checker-map" class="map" role="img" aria-label="Map of the route being checked"></svg>
+    <div class="plotter">
+      <h1 id="checker-title">Should anyone fly this route?</h1>
+      <p class="lede">Pick any two airports in the world. Route Radar shows the travellers, the aircraft that can fly it, and what it would cost, then gives a verdict.</p>
+      <form id="route-form" autocomplete="off">
+        <label for="from">From</label>
+        <input id="from" placeholder="City or code" required>
+        <label for="to">To</label>
+        <input id="to" placeholder="City or code" required>
+        <button type="submit">Check route</button>
+      </form>
+      <p class="try">Try
+        <button class="chip" data-pair="BOM-NBO">Mumbai–Nairobi</button>
+        <button class="chip" data-pair="DEL-LOS">Delhi–Lagos</button>
+        <button class="chip" data-pair="SYD-LHR">Sydney–London</button>
+        <button class="chip" data-pair="GRU-JNB">São Paulo–Johannesburg</button>
+      </p>
+      <button id="explore-btn" class="ghost" hidden>Show the best new routes from <span id="explore-apt"></span></button>
+    </div>
+    <aside id="verdict" class="verdict" aria-live="polite" hidden></aside>
+    <div id="map-legend" class="map-legend" hidden></div>
+  </div>
+</section>

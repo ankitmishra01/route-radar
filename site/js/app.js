@@ -1,6 +1,6 @@
 // Route Radar: bootstrap, Route Checker wiring, backtest + method sections.
 import { MapView } from "./geo.js";
-import { SRC_NAME, US_CODES, oddsText, roundPax as roundEst, bindWhatIf, checkRoute, exploreFrom, exploreGlobal, exploreGlobalHtml, exploreGlobalTip, exploreHtml, exploreTip, resolveAirport } from "./checker.js";
+import { SRC_NAME, US_CODES, oddsText, roundPax as roundEst, bindWhatIf, checkRoute, exploreFrom, exploreGlobal, exploreGlobalHtml, exploreGlobalTip, exploreHtml, exploreTip, resolveAirport, routeSummary } from "./checker.js";
 import { bindCombo } from "./combo.js";
 import { METRO, buildIndex } from "./search.js";
 import { initAirlines } from "./airlines.js";
@@ -11,7 +11,7 @@ import { initExplore, relatedLinks } from "./explore.js";
 import { initCanada } from "./canada.js";
 import { initUltra } from "./ultra.js";
 import { periodText, fmtYm } from "./global.js";
-import { CSV_BTN, bindCSV, chanceCell, cityName, esc, fmtInt, fmtMoney, fmtPct, hideTip, showTip, getJSON } from "./util.js";
+import { CSV_BTN, bindCSV, chanceCell, cityName, esc, fmtInt, fmtMi, fmtMoney, fmtPct, hideTip, poss, showTip, getJSON } from "./util.js";
 
 /** The months behind a source's count in a file with "windows" (India: domestic or international). */
 function whenOf(D, obj, src, a, b) {
@@ -301,30 +301,107 @@ function initRail() {
   if (cur && nav.scrollWidth > nav.clientWidth) nav.scrollLeft = cur.getBoundingClientRect().left - nav.getBoundingClientRect().left - 12;
 }
 
-/** Reasons to trust the numbers, all read from the published data, none typed. */
+/** Reasons to trust the numbers, all read from the published data, none typed; the same figures fill
+ * the landing page's headline and "How it works" (elements marked data-k). */
 async function initProof(D) {
-  const [wn, chk, acc, L, G] = await Promise.all([getJSON("data/global/network.json"), d3.json("data/checks.json").catch(() => null),
-    getJSON("data/global/accuracy.json"), getJSON("data/ledger/index.json").catch(() => null),
-    getJSON("data/ledger/global-index.json").catch(() => null)]);
+  const [wn, chk] = await Promise.all([getJSON("data/global/network.json"), d3.json("data/checks.json").catch(() => null)]);
   const agencies = new Set(wn.sources.map((s) => (s.startsWith("T100") ? "T100" : s))).size;
-  const auc = d3.median(acc.exists_holdout, (r) => r.auc);
+  const dataTo = fmtYm(Math.max(...Object.values(wn.windows || {}).flatMap((w) => ("end" in w ? [w.end] : Object.values(w).filter(Boolean).map((v) => v.end)))));
+  const pat = D.meta.p_at_20?.launch;
   const items = [
-    [fmtInt(D.airports.length), `airports anywhere in the world can be checked against each other, by city, airport or code`, "./"],
-    [fmtInt(wn.n_published_all), `routes with passenger counts for ${LATEST} (to ${esc(fmtYm(Math.max(...Object.values(wn.windows || {}).flatMap((w) => ("end" in w ? [w.end] : Object.values(w).filter(Boolean).map((v) => v.end))))))}) from ${agencies} official sources (aviation regulators, transport bureaus and Eurostat)${chk ? `, with ${fmtInt(chk.n)} automated data checks on every build` : ""}`, "method.html#m-data"],
-    [`${Math.round(auc * 100)} in 100`, `times the model ranked a real route above a pair nobody flies, tested on whole regions it never saw (${acc.exists_holdout.map((r) => r.region.replace(/ \(.*\)/, "")).join(", ")})`, "method.html#m-sure"],
+    [fmtInt(D.airports.length), "airports you can check against each other, by city, airport or code", "check.html"],
+    [fmtInt(wn.n_published_all), `routes counted by ${agencies} official sources, with data to ${dataTo}`, "method.html#m-data"],
   ];
-  const us = L && L.books.length ? L.books[L.books.length - 1] : null;  // the oldest list is scored first
-  if (us) {
-    const n = L.books.reduce((s, b) => s + b.us.length + b.canada.length - (b.n_withdrawn || 0), 0) +
-      (G ? G.books.reduce((s, b) => s + b.n, 0) : 0);
-    const hits = L.books.reduce((s, b) => s + b.hits_us + b.hits_canada, 0) + (G ? G.books.reduce((s, b) => s + b.hits, 0) : 0);
-    const first = us.data_through % 100 > 9 ? us.data_through + 91 : us.data_through + 3;  // three months of newer data
-    items.push([fmtInt(n), hits || us.months_of_new_data >= 3
-      ? `predictions frozen in public since ${fmtDate(us.published)}; ${fmtInt(hits)} have come true so far`
-      : `route predictions frozen in public (US and Canada on ${fmtDate(us.published)}${G && G.books.length ? `, world on ${fmtDate(G.books[0].published)}` : ""}) and scored as new data arrives; US picks can first count with the ${ymLabel(first)} data${G && G.books.length ? `, world picks when agencies publish ${G.books[0].data_year + 1} totals` : ""}`, "track-record.html"]);
-  }
+  if (pat) items.push([fmtPct(pat.model), `of the model's top new-route picks came true, against ${fmtPct(pat.baseline)} for a rule of thumb`, "track-record.html"]);
+  if (chk) items.push([fmtInt(chk.n), `automated data checks on every build; ${chk.check ? `${fmtInt(chk.check)} need attention` : "all passing"}`, "method.html"]);
   document.getElementById("proof-list").innerHTML = items.map(([big, txt, href]) =>
     `<li><a href="${href}"><b>${esc(big)}</b><span>${esc(txt)}</span></a></li>`).join("");
+  const put = (k, v) => document.querySelectorAll(`[data-k="${k}"]`).forEach((el) => { el.textContent = v; });
+  put("airports", fmtInt(D.airports.length));
+  put("routes", fmtInt(wn.n_published_all));
+  put("sources", String(agencies));
+  if (chk) { put("checks", String(chk.n)); put("checks2", fmtInt(chk.n)); }
+  const fresh = document.getElementById("hero-fresh");
+  if (fresh) fresh.textContent = `Data to ${dataTo}${chk ? ` · ${fmtInt(chk.n)} checks ${chk.check ? "run" : "passed"}` : ""}`;
+}
+
+/** The landing page: a From/To box and the world's busiest routes that open the route checker, a
+ * worked example from the checker's own code, and the forecast's score. */
+async function initLanding(D) {
+  const from = document.getElementById("from"), to = document.getElementById("to"), form = document.getElementById("hero-form");
+  const go = (a, b) => { location.href = b ? `check.html#check=${a}-${b}` : `check.html#from=${a}`; };
+  for (const inp of [from, to]) {
+    bindCombo(inp, () => D.searchIndex);
+    inp.addEventListener("focus", () => D.searchReady, { once: true });
+  }
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const A = resolveAirport(D, from.value), B = resolveAirport(D, to.value);
+    form.querySelector(".form-err")?.remove();
+    if (!A || !B || A.i === B.i) {
+      form.insertAdjacentHTML("beforeend", `<p class="form-err small">${!A || !B ? `Airport not found: type a code such as JFK or a city such as Nairobi.` : "Pick two different airports."}</p>`);
+      return;
+    }
+    go(A.i, B.i);
+  });
+  document.querySelector(".hero .try")?.addEventListener("click", (e) => {
+    const p = e.target.closest("[data-pair]")?.dataset.pair;
+    if (p) { const [a, b] = p.split("-"); go(a, b); }
+  });
+
+  // the busiest routes in the world, as on the route checker's opening view
+  const map = await new MapView(document.getElementById("hero-map"), { kind: "world" }).init();
+  const net = await getJSON("data/global/network.json");
+  const place = (a) => esc([cityName(a.i, a.c), D.countryName[a.co]].filter(Boolean).join(", "));
+  await map.fitWorld(0);
+  map.network(net.rows, D.apt, {
+    arc(e, l) {
+      if (!e) return hideTip();
+      const [a, b, pax, kind, x, lo, hi] = l.row;
+      showTip(e, `<b>${esc(a)}–${esc(b)}</b><br>${place(l.A)} to ${place(l.B)}<br>${kind === "est"
+        ? `Estimated ${fmtInt(roundEst(lo ?? pax))}–${fmtInt(roundEst(hi ?? pax))} passengers a year`
+        : `${fmtInt(pax)} passengers in ${esc(whenOf(D, net, x, a, b))}`}<br><span class="tip-act">Click to check this route</span>`);
+    },
+    arcClick: (l) => { hideTip(); go(l.row[0], l.row[1]); },
+    hub(e, h) {
+      if (!e) return hideTip();
+      showTip(e, `<b>${esc(h.a.i)}</b> · ${place(h.a)}<br><span class="tip-act">Click for its likeliest new routes</span>`);
+    },
+    hubClick: (h) => { hideTip(); go(h.a.i); },
+  });
+
+  // forecast: the model's score on the past round, from the page's own data
+  getJSON("data/forecast.json").then((F) => {
+    const qs = F.past.questions, mean = (f) => qs.reduce((s, q) => s + f(q), 0) / qs.length;
+    const sM = mean((q) => (q.model - q.outcome) ** 2), sB = mean((q) => (q.base - q.outcome) ** 2);
+    document.getElementById("play-text").textContent = `${qs.length} real calls the model made for US airlines, ${qs.filter((q) => q.outcome).length} of which came true. It scored ${sM.toFixed(3)} (lower is better); a naive guess scores ${sB.toFixed(3)}. Set your own odds and see who wins.`;
+  }).catch(() => {});
+
+  // worked example: the world page's top gap, checked by the route checker's own sums, once in view
+  const card = document.getElementById("example-card");
+  const draw = async () => {
+    const T = await getJSON("data/global/teasers.json");
+    const A = D.apt.get(T.world?.a), B = D.apt.get(T.world?.b);
+    const s = A && B ? await routeSummary(D, A, B) : null;
+    if (!s) { card.innerHTML = `<p class="small">The example didn't load. <a href="check.html">Check a route</a> instead.</p>`; return; }
+    const money = (v) => `${v < 0 ? "−" : ""}${fmtMoney(Math.abs(v))}`;
+    const cty = (x) => D.countryName[x.co] || x.co;
+    const tile = (big, txt) => `<div class="kf"><b>${big}</b><span>${txt}</span></div>`;
+    card.innerHTML = `<div class="ex-head"><div><span class="ex-route">${esc(cityName(A.i, A.c))} – ${esc(cityName(B.i, B.c))}</span>
+        <span class="ex-sub">${esc(A.i)}–${esc(B.i)} · ${esc(cty(A))} to ${esc(cty(B))} · ${fmtMi(s.dist)} · ${s.observed ? "flown today" : "no nonstop today"}</span></div>
+        <a class="btn-solid" href="check.html#check=${esc(A.i)}-${esc(B.i)}">Open the full check</a></div>
+      <div class="kf-row ex-figs">
+        ${tile(fmtInt(s.pax), `travellers a year if a regular nonstop ran (likely ${fmtInt(s.lo)}–${fmtInt(s.hi)})`)}
+        ${tile(`${Math.round(s.exists * 100)} in 100`, "comparable pairs of airports already have a regular nonstop")}
+        ${s.best ? tile(esc(s.best.plane), `the plane that pays best, flown ${s.best.weekly} round trips a week`) : ""}
+        ${s.best ? tile(money(s.best.yr), `profit a year at ${esc(poss(s.best.name))} costs and fares, the best of ${s.n} cost levels compared`) : ""}
+      </div>
+      <p class="small">The full check adds the one-stop alternatives, the aircraft that can fly it, a calculator to change the fare, plane and schedule, and every source.</p>`;
+  };
+  if ("IntersectionObserver" in window) {
+    const io = new IntersectionObserver((es) => { if (es.some((x) => x.isIntersecting)) { io.disconnect(); draw().catch((err) => console.error(err)); } }, { rootMargin: "400px" });
+    io.observe(card);
+  } else draw();
 }
 
 const fmtMiles = (m) => `${fmtInt(m)}\u00a0mi`;
@@ -552,17 +629,19 @@ const MOVED = { regions: "world.html", ultra: "world.html#ultra", airlines: "air
   canada: "canada.html", backtest: "track-record.html", track: "track-record.html", method: "method.html" };
 const moved = MOVED[location.hash.slice(1)];
 if (moved && document.body.dataset.page === "index") location.replace(moved);
+// the route checker lived on the home page until Dec 2026: send route and airport links on to it
+if (document.body.dataset.page === "index" && /^#(check|from|to)=/.test(location.hash)) location.replace(`check.html${location.hash}`);
 
 (async function main() {
   const has = (id) => !!document.getElementById(id);
   try {
-    const home = has("checker-map");
+    const home = has("checker-map"), landing = has("hero-form");
     // the airport table up front only where the page draws or names airports from it at once
-    const D = await loadData({ apts: home || has("region-tabs") });
+    const D = await loadData({ apts: home || landing || has("region-tabs") });
     if (home) await initChecker(D);
     // a route picked on any page opens in the Route Checker (on the home page, in place)
     const pickRoute = (a, b) => {
-      if (!home) { location.href = b ? `./#check=${a}-${b}` : `./#from=${a}`; return; }
+      if (!home) { location.href = b ? `check.html#check=${a}-${b}` : `check.html#from=${a}`; return; }
       document.getElementById("from").value = a;
       document.getElementById("to").value = b || "";
       document.getElementById("checker").scrollIntoView();
@@ -575,7 +654,8 @@ if (moved && document.body.dataset.page === "index") location.replace(moved);
     if (has("bt-sub")) initBacktest(D);
     if (has("track")) quiet(initTrack(D));
     if (has("method-body")) initMethod(D);
-    if (home || has("region-tabs")) quiet(initIdeas(D, pickRoute));
+    if (landing) quiet(initLanding(D));
+    if (home || landing || has("region-tabs")) quiet(initIdeas(D, pickRoute));
     if (has("national")) quiet(initNational(D, pickRoute));
     if (has("market")) quiet(initMarket(D, pickRoute));
     if (has("forecast")) quiet(initForecast(D));

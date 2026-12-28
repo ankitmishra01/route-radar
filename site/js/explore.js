@@ -19,7 +19,7 @@ export async function relatedLinks(D, A, B) {
     else if (X.co === "US") add(`us-routes.html?apt=${X.i}`, `What US airlines should do at ${name} (${X.i})`);
     if (X.co === "CA") add("canada.html", "Canada–US: which airlines are winning back cross-border travel");
   }
-  add(`./#from=${A.i}`, `The best new routes from ${esc(A.c || A.i)}`);
+  add(`check.html#from=${A.i}`, `The best new routes from ${esc(A.c || A.i)}`);
   if (A.co !== B.co) add("world.html", "The likeliest new routes in every region of the world");
   return `<nav class="related" aria-label="Related pages"><h3>Keep exploring</h3><ul>${items.slice(0, 4).map(([h, t]) => `<li><a href="${h}">${t}</a></li>`).join("")}</ul></nav>`;
 }
@@ -34,7 +34,9 @@ export async function initExplore(D) {
   const brand = (b) => D.meta.brand_profile?.[b]?.name || b;
   const pat = D.meta.p_at_20?.launch;
   const CARDS = {
-    index: ["Check a route", "./",
+    check: ["Check a route", "check.html",
+      `Pick any two of <b class="xc-napts">${D.airports ? fmtInt(D.airports.length) : ""}</b> airports. See the travellers, the plane and the profit in a second.`, "Check a route"],
+    index: ["Check a route", "check.html",
       `Pick any two of <b class="xc-napts">${D.airports ? fmtInt(D.airports.length) : ""}</b> airports. See the travellers, the plane and the profit in a second.`, "Check a route"],
     world: ["New routes worldwide", "world.html",
       T.world ? `<b>${fmtInt(T.world.pax)}</b> people a year would fly ${route(T.world)}. No airline does.` : "The likeliest new nonstops in every region of the world.",
