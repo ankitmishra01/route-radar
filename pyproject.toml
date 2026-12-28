@@ -16,6 +16,7 @@ dependencies = [
   "odfpy>=1.4.1",
   "openpyxl>=3.1.5",
   "xlrd>=2.0.2",
+  "shapely>=2.2.0",
 ]
 
 [project.scripts]

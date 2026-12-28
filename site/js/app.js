@@ -1,6 +1,6 @@
 // Route Radar: bootstrap, Route Checker wiring, backtest + method sections.
 import { MapView } from "./geo.js";
-import { SRC_NAME, US_CODES, oddsText, roundPax as roundEst, bindWhatIf, checkRoute, exploreFrom, exploreGlobal, exploreGlobalHtml, exploreGlobalTip, exploreHtml, exploreTip, resolveAirport, routeSummary } from "./checker.js";
+import { SRC_NAME, US_CODES, oddsText, roundPax as roundEst, bindWhatIf, checkRoute, airPath, airAreas, exploreFrom, exploreGlobal, exploreGlobalHtml, exploreGlobalTip, exploreHtml, exploreTip, resolveAirport, routeSummary } from "./checker.js";
 import { bindCombo } from "./combo.js";
 import { METRO, buildIndex } from "./search.js";
 import { initAirlines } from "./airlines.js";
@@ -10,6 +10,7 @@ import { initForecast } from "./forecast.js";
 import { initExplore, relatedLinks } from "./explore.js";
 import { initCanada } from "./canada.js";
 import { initUltra } from "./ultra.js";
+import { airLine, loadAirspace } from "./airspace.js";
 import { periodText, fmtYm } from "./global.js";
 import { CSV_BTN, bindCSV, chanceCell, cityName, esc, fmtInt, fmtMi, fmtMoney, fmtPct, hideTip, poss, showTip, getJSON } from "./util.js";
 
@@ -133,7 +134,7 @@ async function initChecker(D) {
     exploreBtn.hidden = false;
     document.getElementById("explore-apt").textContent = A.i;
     exploreBtn.dataset.apt = A.i;
-    await map.course(A, B);
+    await map.course(A, B, { via: airPath(), areas: airAreas() });
     if (my === busy) reveal(html);
   }
 
@@ -430,18 +431,22 @@ async function initIdeas(D, pickRoute) {
   if (!tabs) return;
   document.getElementById("regions-sub").innerHTML = `The ten likeliest new nonstops in each region: pairs nobody flies today, ranked by travellers a year times the chance comparable pairs have a nonstop. Click a route for the full check.
     <details class="how"><summary>How the list is made</summary><p>Pairs with no regular nonstop in ${LATEST} that an official source would count if they flew (so we know they don't), that no airport's timetable lists today and that no other airport in either city links. Ranked by the passengers a nonstop would carry times how often comparable pairs have one. Pairs no agency covers are left out, because they may already fly. The passenger estimate counts each end's year-round nonstops abroad, since long flights fill partly with people changing planes. "Nearby" names a better-connected airport in the same country, within 400 km of one end, that already flies to the other city: travellers there drive or connect to it today, so a new nonstop would mostly take from it.</p></details>`;
+  // closed airspace a home airline must go around (export note in each row's 7th place)
+  const AS = I.regions.some((R) => R.rows.some((r) => r[6])) ? await loadAirspace().catch(() => null) : null;
+  const airTxt = (r) => airLine(r[6], AS, (c) => D.countryName[c] || c);
   const show = (key) => {
     const R = I.regions.find((r) => r.key === key);
     tabs.querySelectorAll("button").forEach((b) => b.setAttribute("aria-selected", b.dataset.key === key ? "true" : "false"));
     body.innerHTML = !R.rows.length ? `<p class="small">No pair here passes the tests.</p>` :
       `<table class="carrier-table region-table route-list"><thead><tr><th>Route</th><th class="n">Distance</th><th class="n">Travellers a year if flown</th><th class="n">Comparable pairs with a nonstop</th></tr></thead><tbody>
-      ${R.rows.map(([a, b, pax, p, mi, hub]) => `<tr data-pair="${esc(a)}-${esc(b)}" tabindex="0"><td><span class="rt">${city(a)} – ${city(b)}</span><span class="rt-sub">${esc(a)}–${esc(b)} · ${countries(a, b)}</span>${hub ? `<span class="rt-hub">${city(hub[1])} (${esc(hub[1])}), ${fmtInt(hub[2])} km from ${esc(hub[0])}, already flies to ${city(hub[0] === a ? b : a)}</span>` : ""}</td><td class="n">${fmtMiles(mi)}</td><td class="n big-n">${fmtInt(pax)}</td>${chanceCell(p)}</tr>`).join("")}
+      ${R.rows.map((row) => { const [a, b, pax, p, mi, hub] = row, at = airTxt(row); return `<tr data-pair="${esc(a)}-${esc(b)}" tabindex="0"><td><span class="rt">${city(a)} – ${city(b)}</span><span class="rt-sub">${esc(a)}–${esc(b)} · ${countries(a, b)}</span>${hub ? `<span class="rt-hub">${city(hub[1])} (${esc(hub[1])}), ${fmtInt(hub[2])} km from ${esc(hub[0])}, already flies to ${city(hub[0] === a ? b : a)}</span>` : ""}${at ? `<span class="rt-air">${esc(at)}</span>` : ""}</td><td class="n">${fmtMiles(mi)}</td><td class="n big-n">${fmtInt(pax)}</td>${chanceCell(p)}</tr>`; }).join("")}
       </tbody></table><p class="more-row">${CSV_BTN}</p>`;
     const plain = (c) => METRO[c] || cityName(c, A(c).c);
     if (R.rows.length) bindCSV(body, `new-routes-${R.key}`, [["region", () => R.name], ["from", 0], ["from_city", (r) => plain(r[0])],
       ["from_country", (r) => D.countryName[A(r[0]).co]], ["to", 1], ["to_city", (r) => plain(r[1])], ["to_country", (r) => D.countryName[A(r[1]).co]],
       ["distance_mi", 4], ["passengers_a_year_if_flown", 2], ["comparable_pairs_with_nonstop", 3],
-      ["nearby_airport_already_flying", (r) => (r[5] ? `${r[5][1]} (${r[5][2]} km from ${r[5][0]})` : "")]], R.rows);
+      ["nearby_airport_already_flying", (r) => (r[5] ? `${r[5][1]} (${r[5][2]} km from ${r[5][0]})` : "")],
+      ["closed_airspace", (r) => airTxt(r)]], R.rows);
   };
   tabs.innerHTML = I.regions.map((r) => `<button role="tab" data-key="${esc(r.key)}" aria-selected="false">${esc(r.name)}</button>`).join("");
   tabs.addEventListener("click", (e) => { const k = e.target.closest("button")?.dataset.key; if (k) show(k); });
@@ -597,6 +602,12 @@ function initMethod(D) {
     <li><b>When to fly:</b> month-by-month results show which months lose money, so a route can be cut back seasonally instead of dropped.</li>
   </ul>
 
+  <h3 id="m-air">Closed airspace and terrain</h3>
+  <p>Airlines cannot always fly the shortest line. Pakistan's airspace has been closed to Indian airlines since April 2025, and India's to Pakistani airlines. Russia bars airlines from Europe, North America and their allies. Some war zones are closed to everyone, and airlines route around the Tibetan plateau because the ground is too high for a safe emergency descent. Each rule below has a source and the date it was last checked. A build fails its checks when any rule goes more than 45 days without a fresh check, or passes the end of its current notice.</p>
+  <p>For every route, Route Radar finds each end's own airlines' shortest legal path around the areas closed to them. The figures use the end whose airlines have the shorter path, and the check shows both. Travel time, cost, aircraft range and fare use the miles flown. Passenger demand uses the straight-line distance, because travellers' demand does not depend on the airline's route. A route where neither end's airlines have a path under 2.5 times the straight line is shown as having no legal nonstop today and left out of the new-route lists. The paths are the shortest around each area, so real airways and winds add more.</p>
+  <div id="m-air-rules" class="small">Loading the rules…</div>
+  <p class="small">Each check also says what could change a route's case: an airspace reopening (with the miles it would save), both ends being national capitals (capital pairs are three to five times as likely to have a nonstop as other pairs of large airports at the same distance, counted from the data: <a href="data/global/capitals.json">capitals.json</a>), and whether the country's long-haul gateways already fly to the other end, which makes the route likelier from an airline based at the other end.</p>
+
   <h3 id="m-limits">What it doesn't know</h3>
   <ul>
     <li>Airport-specific fees, crew bases, gate and slot costs, and whether a spare plane exists. Federal distance limits at LaGuardia and Reagan National are applied.</li>
@@ -621,6 +632,12 @@ function initMethod(D) {
     <li><b>Fares:</b> market fares in the Route Checker are moved to today's prices with the airline-fare CPI (×${m.fare_cpi.factor.toFixed(3)}). Cut tests are repeated under four overhead splits (the airline's own expense lines, all by seats, all by passengers, all by seat-miles).</li>
     <li><b>Database:</b> every table is in one DuckDB file you can open from Python, R or SQL. See the repository README.</li>
   </ul></details>`;
+  loadAirspace().then((S) => {
+    const fmtD = (d) => (d ? new Date((d.length === 7 ? d + "-15" : d) + "T12:00:00Z").toLocaleDateString("en-GB", { ...(d.length === 7 ? {} : { day: "numeric" }), month: "long", year: "numeric", timeZone: "UTC" }) : "");
+    const who = (r) => (r.barred === "all" ? "Everyone" : r.barred.length > 6 ? `${r.barred.length} countries' airlines` : r.barred.map((c) => D.countryName[c] || c).join(", "));
+    document.getElementById("m-air-rules").innerHTML = `<table><thead><tr><th>Area</th><th>Who cannot cross it</th><th>Since</th><th>Checked</th></tr></thead><tbody>${S.rules.map((r) =>
+      `<tr><td><a href="${esc(r.source)}">${esc(r.name.split(",")[0])}</a></td><td>${r.kind === "terrain" ? "Avoided by all airlines (terrain)" : esc(who(r))}</td><td>${r.since ? esc(fmtD(r.since)) : r.kind === "terrain" ? "" : "Long-standing"}${r.until ? `, notice to ${esc(fmtD(r.until))}` : ""}</td><td>${esc(fmtD(r.checked))}</td></tr>`).join("")}</tbody></table>`;
+  }).catch(() => { document.getElementById("m-air-rules").textContent = "The rules file did not load."; });
   bindCSV(document.getElementById("method-body"), "airline-margins", [["airline", "name"], ["routes", "routes"], ["cost_per_seat_mile_cents", "casm"],
     ["margin_reported", (a) => (a.reported_rev - a.reported_exp) / a.reported_rev], ["margin_from_its_routes", (a) => (a.rev - a.cost) / a.rev]], m.airlines);
 }

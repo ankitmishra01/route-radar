@@ -111,9 +111,22 @@ export function nearIndex(apt, links, rKm = 400) {
     hubs.sort((x, y) => x.mi - y.mi);
     return { n: hubs.length, mi: hubs.length ? hubs[0].mi : Infinity, hubs };
   };
+  /** A's country's long-haul gateways beyond the ring (any distance) that fly to B's city, best
+   * connected first: Frankfurt and Munich for Berlin-Delhi. Display only, not a model input. */
+  const gateways = (A, B) => {
+    if (A.cc === B.cc) return [];
+    const out = [], own = yearRound.get(A.iata)?.size ?? 0;
+    for (const k of linked(B)) {
+      const K = apt.get(k);
+      if (k === A.iata || K.cc !== A.cc || city(A).has(k) || (yearRound.get(k)?.size ?? 0) < own) continue;
+      const d = distMi(A, K);
+      if (d > rMi) out.push({ iata: k, mi: d, deg: yearRound.get(k)?.size ?? 0, to: [...(partners.get(k) || [])].filter((x) => city(B).has(x)) });
+    }
+    return out.sort((x, y) => y.deg - x.deg);
+  };
   // year-round international timetable nonstop destinations of a, not counting b (as global_model.degree)
   const degree = (a, b) => { const p = yearRound.get(a); return p ? p.size - (p.has(b) ? 1 : 0) : 0; };
-  return { side, city, rKm, partners, degree };
+  return { side, city, rKm, partners, degree, gateways };
 }
 
 /** The same features as global_model.pair_features, in model.features order. ctx: anything with

@@ -1,0 +1,144 @@
+# Closed airspace and terrain that airlines route around.
+#
+# Each rule: the area (ISO country codes, outlines from Natural Earth via world-atlas, or a polygon),
+# the airlines it bars by country of registration ("all" for everyone), when it began, when it was
+# last checked against its source, and the source. Rules that are renewed (Pakistan's NOTAM runs a
+# month at a time) must be re-checked: `route-radar verify` fails when any `checked` date is more
+# than 45 days old. Add a rule only with a source; never from memory.
+#
+# The flown distance a carrier would need is the shortest path that avoids every area barred to it
+# (site/js/airspace.js). It is a floor: real airways, winds and traffic flow add more.
+
+[groups]
+EU = ["AT", "BE", "BG", "HR", "CY", "CZ", "DK", "EE", "FI", "FR", "DE", "GR", "HU", "IE", "IT", "LV",
+      "LT", "LU", "MT", "NL", "PL", "PT", "RO", "SK", "SI", "ES", "SE"]
+# Russia's 28 Feb 2022 list (EU members, UK, Canada, Norway, Iceland, Switzerland, Albania and
+# British territories) plus the United States from 2 Mar 2022
+RU_BANNED = ["@EU", "GB", "CA", "NO", "IS", "CH", "AL", "US"]
+CLOSED_TO_RU = ["@EU", "GB", "CA", "NO", "IS", "CH", "US"]
+
+[[rule]]
+id = "pk-india"
+name = "Pakistan's airspace, closed to Indian airlines"
+area = ["PK"]
+barred = ["IN"]
+kind = "closure"
+since = "2025-04-24"
+until = "2027-01-23"   # current NOTAM; renewed monthly since April 2025
+checked = "2026-12-28"
+source = "https://dailytimes.com.pk/1597973/pakistan-extends-airspace-ban-on-indian-aircraft-until-jan-23/"
+note = "Pakistan's NOTAM covers the Karachi and Lahore regions and all Indian-registered aircraft; renewed a month at a time since 24 April 2025."
+
+[[rule]]
+id = "in-pakistan"
+name = "India's airspace, closed to Pakistani airlines"
+area = ["IN"]
+barred = ["PK"]
+kind = "closure"
+since = "2025-04-30"
+checked = "2026-12-28"
+source = "https://en.wikipedia.org/wiki/2025%E2%80%932026_Pakistani_airspace_closure_for_Indian_airlines"
+note = "India closed its airspace to Pakistani airlines in return."
+
+[[rule]]
+id = "ru-west"
+name = "Russia's airspace, closed to airlines from Europe, North America and allies"
+area = ["RU"]
+barred = ["@RU_BANNED"]
+kind = "closure"
+since = "2022-02-28"
+checked = "2026-12-28"
+source = "https://www.bloomberg.com/graphics/2022-russia-ukraine-flight-bans/"
+note = "Russia bars airlines from the EU, the UK, Canada, Norway, Iceland, Switzerland, Albania and the US; they route south of it or over the pole."
+
+[[rule]]
+id = "west-ru"
+name = "Europe and North America, closed to Russian airlines"
+area = ["@CLOSED_TO_RU"]
+barred = ["RU"]
+kind = "closure"
+since = "2022-02-27"
+checked = "2026-12-28"
+source = "https://www.bloomberg.com/graphics/2022-russia-ukraine-flight-bans/"
+note = "The EU, the UK, Canada, Norway, Iceland, Switzerland and the US bar Russian airlines."
+
+[[rule]]
+id = "ukraine"
+name = "Ukraine's airspace, closed to civil flights"
+area = ["UA"]
+barred = "all"
+kind = "conflict"
+since = "2022-02-24"
+checked = "2026-12-28"
+source = "https://safeairspace.net/summary/"
+note = "Closed to civil aviation since the Russian invasion."
+
+[[rule]]
+id = "belarus-west"
+name = "Belarus's airspace, closed to European and UK airlines"
+area = ["BY"]
+barred = ["@EU", "GB"]
+kind = "closure"
+since = "2021-06-04"
+checked = "2026-12-28"
+source = "https://www.consilium.europa.eu/en/press/press-releases/2021/06/04/belarus-council-bans-belarusian-carriers-from-eu-airspace-and-airports/"
+note = "The EU barred its airlines from Belarusian airspace after the Ryanair diversion in May 2021; the UK did the same."
+
+[[rule]]
+id = "iran"
+name = "Iran's airspace, closed after the 2026 strikes"
+area = ["IR"]
+barred = "all"
+kind = "conflict"
+since = "2026-03"
+checked = "2026-12-28"
+source = "https://safeairspace.net/summary/"
+note = "Iran's civil aviation authority closed its airspace until further notice; Europe–Asia flights detour through the Caucasus or Arabia."
+
+[[rule]]
+id = "iraq"
+name = "Iraq's airspace, closed after the 2026 strikes"
+area = ["IQ"]
+barred = "all"
+kind = "conflict"
+since = "2026-03"
+checked = "2026-12-28"
+source = "https://safeairspace.net/summary/"
+note = "Listed as closed to civil flights following the strikes on Iran in March 2026."
+
+[[rule]]
+id = "afghanistan-us"
+name = "Afghanistan's airspace, closed to US airlines"
+area = ["AF"]
+barred = ["US"]
+kind = "closure"
+since = "2021-08-30"
+checked = "2026-12-28"
+source = "https://www.faa.gov/air_traffic/publications/US_restrictions/"
+note = "The FAA prohibits US operators in the Kabul region (NOTAM KICZ A0029/21)."
+
+[[rule]]
+id = "north-korea-us"
+name = "North Korea's airspace, closed to US airlines"
+area = ["KP"]
+barred = ["US"]
+kind = "closure"
+standing = true   # a long-standing FAA rule; no single start date is cited here
+checked = "2026-12-28"
+source = "https://www.faa.gov/air_traffic/publications/US_restrictions/"
+note = "The FAA prohibits US operators in the Pyongyang region (SFAR 79)."
+
+[[rule]]
+id = "tibet"
+name = "The Tibetan plateau and Karakoram"
+barred = "all"
+kind = "terrain"
+except_endpoints_inside = true
+checked = "2026-12-28"
+source = "https://www.iflscience.com/why-do-planes-avoid-flying-over-tibet-76946"
+note = "Not a ban: ground above 15,000 ft leaves no safe descent after a cabin depressurisation or engine failure, so airlines route around it. Flights to airports on the plateau (Lhasa) still go."
+# a rough outline of the high plateau, longitude then latitude
+polygon = [[74.8, 36.9], [77.0, 36.2], [80.0, 36.2], [85.0, 36.4], [90.0, 36.6], [94.5, 36.0],
+           [98.0, 34.8], [100.5, 33.0], [100.0, 30.5], [98.8, 28.6], [96.0, 28.6], [93.0, 27.9],
+           [89.5, 27.9], [86.5, 28.1], [84.0, 28.7], [81.5, 30.0], [79.2, 31.3], [77.6, 32.6],
+           [75.8, 34.6], [74.6, 35.6]]

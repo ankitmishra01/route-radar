@@ -46,7 +46,8 @@ export async function initMarket(D, onPick) {
   // short-haul airlines' levels stop where their flying does: beyond US transcontinental length a route is
   // long-haul, priced at US airlines' measured international costs and fares (what the model is fitted on)
   const LONG = 2500, SHORT = 300, US = { cost: 1, fare: 1, lf: 0.8 };
-  const plan = (r, lvl) => { const p = bestPlan(D, r.dist, r.pax, r.dist > LONG ? US : lvl); r.plan = p; r.yr = p?.yr ?? null; r.margin = p?.margin ?? null; };
+  // a new route's cost uses the shorter legal path when a home airline must go around closed airspace
+  const plan = (r, lvl) => { const d = r.air?.mi ?? r.dist; const p = bestPlan(D, d, r.pax, d > LONG ? US : lvl); r.plan = p; r.yr = p?.yr ?? null; r.margin = p?.margin ?? null; };
   // † flags short trips only where US airlines' overheads are in use; an airline costed on its own mix
   // (per passenger, per km, per hour) is as reliable there as anywhere
   let usOh = true;

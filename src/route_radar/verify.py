@@ -910,6 +910,9 @@ def run() -> int:
         except FileNotFoundError:
             rec("17", "Airport search finds every airport", "INFO", "node not installed here; run scripts/check_search.mjs")
 
+    for num, area, status, finding in check_airspace():
+        rec(num, area, status, finding)
+
     ok, finding = check_forecast(con)
     rec("8", "Forecast page: past answers equal the backtest, open questions equal their lists, no outcome shown",
         "PASS" if ok else "CHECK", finding)
@@ -992,3 +995,58 @@ def check_forecast(con, site_data=SITE_DATA) -> tuple[bool, str]:
     hits = sum(q["outcome"] for q in F["past"]["questions"])
     return True, (f"{len(F['past']['questions'])} past questions equal backtest_top rank-1 rows ({hits} came true); "
                   f"{len(oq)} open questions equal their source rows and selection rules; none carries an outcome")
+
+
+def check_airspace() -> list[tuple[str, str, str, str]]:
+    """Closed-airspace rules: each re-checked within airspace.STALE_DAYS (Pakistan's NOTAM is renewed
+    monthly), and every published new-route row's stored flown path equal to a fresh routing."""
+    import shutil
+    from . import airspace
+    out = []
+    cfg = airspace.load_rules()
+    old = airspace.stale(cfg)
+    ends = [(r["id"], r["until"]) for r in cfg["rule"] if r.get("until") and str(r["until"]) < dt.date.today().isoformat()]
+    out.append(("9", f"Closed-airspace rules re-checked within {airspace.STALE_DAYS} days, none past its notice end",
+                "PASS" if not old and not ends else "CHECK",
+                f"{len(cfg['rule'])} rules; stale: {', '.join(f'{i} ({d} days)' for i, d in old) or 'none'}; "
+                f"past their notice end: {', '.join(f'{i} ({u})' for i, u in ends) or 'none'}"))
+    gl = SITE_DATA / "global"
+    if not shutil.which("node") or not airspace.OUT.exists():
+        out.append(("8", "Published flown paths match a fresh routing", "INFO", "node or airspace.json missing"))
+        return out
+    A = json.loads((gl / "airports.json").read_text())
+    apt = pd.DataFrame(A["rows"], columns=A["cols"]).set_index("iata")
+    stored = {}  # (a, b) -> stored air note, from every file that publishes one
+    I = json.loads((gl / "ideas.json").read_text())
+    for R in I["regions"]:
+        for r in R["rows"]:
+            if len(r) > 6:
+                stored[(r[0], r[1])] = r[6]
+    for f in sorted(gl.glob("market_*.json")):
+        M = json.loads(f.read_text())
+        if "air" in M.get("new_cols", []):
+            k = M["new_cols"].index("air")
+            for r in M["new"]:
+                stored[(r[0], r[1])] = r[k]
+    U = json.loads((gl / "ulh.json").read_text())
+    if "air" in U["cols"]:
+        k = U["cols"].index("air")
+        for r in U["rows"]:
+            stored[(r[0], r[1])] = r[k]
+    if not stored:
+        out.append(("8", "Published flown paths match a fresh routing", "CHECK", "no published row carries an air note: re-run the export"))
+        return out
+    fresh = {(r["a"], r["b"]): airspace.note(r) for r in airspace.flown(list(stored), apt)}
+    def same(x, y):
+        if x is None or y is None:
+            return x is y
+        return x["cc"] == y["cc"] and (x["mi"] is None) == (y["mi"] is None) and (x["mi"] is None or abs(x["mi"] - y["mi"]) < 1)
+    bad = [k for k in stored if not same(stored[k], fresh[k])]
+    blocked = [k for k, v in stored.items() if v and v["mi"] is None]
+    detour = [k for k, v in stored.items() if v and v["mi"] is not None]
+    out.append(("8", "Published flown paths match a fresh routing; no published new route is blocked",
+                "PASS" if not bad and not blocked else "CHECK",
+                f"{len(stored):,} rows; {len(detour)} fly around closed airspace or terrain; mismatched: "
+                f"{', '.join('-'.join(k) for k in bad[:5]) or 'none'}; blocked but published: {', '.join('-'.join(k) for k in blocked[:5]) or 'none'}"))
+    return out
+

@@ -9,7 +9,7 @@ import re
 import numpy as np
 import pandas as pd
 
-from . import global_model as g, observed
+from . import airspace, global_model as g, observed
 from .config import ROOT
 from .sources import wiki_routes, statcan_travel
 from .sources.names import NOT_OPEN, airports
@@ -72,7 +72,10 @@ def ultra_long(apt, mp, me, obs, bands, shift: float = 0.0, covered: set | None 
     flown = [r for r in rows if r[7] > 0]
     rest = sorted([r for r in rows if r[7] == 0], key=lambda r: -r[4])[:max(300 - len(flown), 150)]
     rows = sorted(flown + rest, key=lambda r: -r[4])
-    return {"cols": ["a", "b", "dist", "pax", "exists", "lo", "hi", "observed"], "rows": rows,
+    AIR = _CAND["router"].get([(r[0], r[1]) for r in rows])
+    for r in rows:
+        r.append(airspace.note(AIR[(r[0], r[1])]))
+    return {"cols": ["a", "b", "dist", "pax", "exists", "lo", "hi", "observed", "air"], "rows": rows,
             "pairs": len(rows), "need_daily": int(need), "min_mi": ULH_MIN, "max_mi": ULH_MAX, "seats": SUNRISE_SEATS}
 
 
@@ -98,12 +101,15 @@ def market(key: str, apt, obs, through: set) -> dict:
     routes.sort(key=lambda r: -r[2])
     I = _CAND["I"]
     ia, ib = ctry.reindex(I.a).to_numpy(), ctry.reindex(I.b).to_numpy()
-    J = I[np.array([inm(x) or inm(y) for x, y in zip(ia, ib)])].head(N_MARKET_NEW)
-    new = [[r.a, r.b, int(round(r.pax, -3 if r.pax >= 1e5 else -2)), round(float(r.p), 3), int(round(r.dist))] for r in J.itertuples()]
+    J = I[np.array([inm(x) or inm(y) for x, y in zip(ia, ib)])].head(N_MARKET_NEW + 40)
+    AIR = _CAND["router"].get(list(zip(J.a, J.b)))
+    J = J[[not AIR[(x, y)]["blocked"] for x, y in zip(J.a, J.b)]].head(N_MARKET_NEW)
+    new = [[r.a, r.b, int(round(r.pax, -3 if r.pax >= 1e5 else -2)), round(float(r.p), 3), int(round(r.dist)),
+            airspace.note(AIR[(r.a, r.b)])] for r in J.itertuples()]
     home = sorted({c for c in ctry.dropna().unique() if inm(c)})
     return {"key": key, "name": MARKETS[key], "home_cc": home, "year": obs_year(obs), "windows": windows(obs),
             "route_cols": ["a", "b", "pax", "src", "dist", "domestic", "through"], "routes": routes,
-            "new_cols": ["a", "b", "pax", "p", "dist"], "new": new, "min_pax": int(g.MIN_PAX)}
+            "new_cols": ["a", "b", "pax", "p", "dist", "air"], "new": new, "min_pax": int(g.MIN_PAX)}
 
 
 def teasers(apt, idx: dict, ulh: dict) -> dict:
@@ -157,7 +163,8 @@ def ulh_new(ulh: dict, apt, obs, idx: dict) -> None:
     seen = g.sees(apt.iso_country.reindex(a).to_numpy(), apt.iso_country.reindex(b).to_numpy(), a, b, obs)
     ulh["cols"] = ulh["cols"] + ["new"]
     for r, s_ in zip(ulh["rows"], seen):
-        r.append(int(bool(s_) and (r[0], r[1]) not in flown and (r[0], r[1]) not in picked
+        blocked = bool(r[8] and r[8]["mi"] is None)  # no home airline may fly it (closed airspace)
+        r.append(int(bool(s_) and not blocked and (r[0], r[1]) not in flown and (r[0], r[1]) not in picked
                      and tuple(sorted((g.city(r[0]), g.city(r[1])))) not in cflown))
     ulh["n_new"] = sum(r[-1] for r in ulh["rows"])
 
@@ -375,7 +382,14 @@ def ideas(apt, mp, me, obs, covered: set, shift: float, wn: dict, through: set) 
     def hub(a_, b_):  # the nearest airport beyond either city already flying to the other end: [end, hub, km]
         h = g.nearby_hubs(a_, b_, apt)
         return list(h[0]) if h else None
-    row = lambda r: [r.a, r.b, int(round(r.pax, -3 if r.pax >= 1e5 else -2)), round(float(r.p), 3), int(round(r.dist)), hub(r.a, r.b)]
+    # closed airspace and terrain (data/airspace.toml): a pair neither end's airlines may fly is no
+    # idea; the rest carry the flown distance where a home airline must detour
+    AIR = _CAND["router"].get(list(zip(I.a.head(3000), I.b.head(3000))))
+    blocked = [k for k, v in AIR.items() if v["blocked"]]
+    _CAND["blocked_ideas"] = blocked
+    I = I[[not AIR.get((x, y), {"blocked": False})["blocked"] for x, y in zip(I.a, I.b)]]
+    air = lambda a_, b_: airspace.note(AIR[(a_, b_)]) if (a_, b_) in AIR else None
+    row = lambda r: [r.a, r.b, int(round(r.pax, -3 if r.pax >= 1e5 else -2)), round(float(r.p), 3), int(round(r.dist)), hub(r.a, r.b), air(r.a, r.b)]
     # each pair is listed once: a pair spanning two regions goes to the one with fewer picks so far
     # (Bogota-Los Angeles was in both Latin America and US and Canada)
     picks = {k: [] for k, _ in REGIONS}
@@ -445,6 +459,8 @@ def run() -> dict:
     apt["size"] = sz.reindex(apt.index)
     obs = observed.build()
     _WIN.update(windows=obs.attrs["windows"], year=obs.attrs["year"])
+    airspace.build()
+    _CAND["router"] = airspace.Router(apt)
     df = g.training(apt)
     P = g.all_pairs(apt, obs)
 
@@ -540,4 +556,6 @@ def run() -> dict:
                       "regions": [h["region"] for h in acc["pax_holdout"]]}
     meta["global"]["econ"] = econ_meta(meta)
     meta_f.write_text(json.dumps(meta, separators=(",", ":"), allow_nan=False))
+    from . import capitals
+    capitals.build()  # needs airports.json and observed.json, written above
     return acc

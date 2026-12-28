@@ -216,10 +216,17 @@ export class MapView {
   }
 
   /** Draw the checked course: magenta great-circle that draws itself, then a plane flies it. */
-  async course(a, b, { duration = 1600 } = {}) {
+  async course(a, b, { duration = 1600, via = null, areas = [] } = {}) {
     this.gTop.selectAll("*").remove();
     this.gLabels.selectAll("*").remove();
-    const ls = this.line(a, b);
+    // closed airspace the airline must go around: shaded, with the straight course it cannot take
+    const shade = areas.flatMap((r) => r.polys.map((p) => {
+      const g = { type: "Polygon", coordinates: [p.ring] };
+      return d3.geoArea(g) > 2 * Math.PI ? { type: "Polygon", coordinates: [p.ring.slice().reverse()] } : g;
+    }));
+    const zones = this.gTop.selectAll("path.air-zone").data(shade).join("path").attr("class", "air-zone");
+    const direct = via ? this.gTop.append("path").datum(this.line(a, b)).attr("class", "course-direct") : null;
+    const ls = via ? { type: "LineString", coordinates: via } : this.line(a, b);
     const halo = this.gTop.append("path").datum(ls).attr("class", "course-halo");
     const path = this.gTop.append("path").datum(ls).attr("class", "course");
     const dots = this.gTop.selectAll("circle").data([a, b]).join("circle").attr("class", "apt").attr("r", 5);
@@ -228,9 +235,21 @@ export class MapView {
     const plane = this.gTop.append("path").attr("class", "plane")
       .attr("d", "M0,-7 L2,-2 L9,1 L9,3 L2,1.5 L1.5,6 L4,8 L4,9 L0,8 L-4,9 L-4,8 L-1.5,6 L-2,1.5 L-9,3 L-9,1 L-2,-2 Z")
       .attr("opacity", 0);
-    const interp = d3.geoInterpolate([a.lon, a.lat], [b.lon, b.lat]);
+    // along the flown path, one great-circle leg at a time
+    const pts = ls.coordinates, legs = pts.slice(1).map((q, i) => d3.geoDistance(pts[i], q));
+    const total = legs.reduce((x, y) => x + y, 0) || 1;
+    const interp = (t) => {
+      let d = t * total;
+      for (let i = 0; i < legs.length; i++) {
+        if (d <= legs[i] || i === legs.length - 1) return d3.geoInterpolate(pts[i], pts[i + 1])(legs[i] ? Math.min(1, d / legs[i]) : 0);
+        d -= legs[i];
+      }
+      return pts[pts.length - 1];
+    };
     let progress = reducedMotion() ? 1 : 0;
     const draw = () => {
+      zones.attr("d", this.path);
+      if (direct) direct.attr("d", this.path);
       halo.attr("d", this.path);
       path.attr("d", this.path);
       dots.attr("transform", (d) => `translate(${this.projection([d.lon, d.lat])})`);
@@ -252,7 +271,7 @@ export class MapView {
     };
     this.clearRenderers();
     this.onRender(draw);
-    await this.fitTo({ type: "MultiPoint", coordinates: [[a.lon, a.lat], [b.lon, b.lat]] },
+    await this.fitTo({ type: "MultiPoint", coordinates: via || [[a.lon, a.lat], [b.lon, b.lat]] },
       900, this.coursePad());
     if (reducedMotion()) { draw(); return; }
     await new Promise((resolve) => {
