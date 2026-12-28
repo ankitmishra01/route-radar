@@ -20,7 +20,7 @@ PAGES = [
     ("index", "Check a route", None, "Route Radar: which airline routes should exist, anywhere",
      "An open, tested route planner. Check any pair of airports in the world: travellers, aircraft, break-even fares. Deep models for US airlines and Canada–US."),
     ("forecast", "Forecast", None, "Route Radar: forecast the next routes",
-     "Can you beat the model? Forecast which routes US airlines started and dropped, scored at once, then forecast the next ones. Play money only."),
+     "Can you beat the model? Forecast which routes US airlines started and dropped, scored at once, then forecast the next ones."),
     ("world", "New routes worldwide", None, "New routes worldwide · Route Radar",
      "The likeliest new nonstop flights in every region of the world, and which ultra-long-haul flights could work."),
     ("airlines", "Airline plans", "United States", "US airline plans · Route Radar",

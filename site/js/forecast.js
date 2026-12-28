@@ -1,7 +1,7 @@
 // Forecast page: can a visitor forecast airline route decisions better than the model?
 // Round 1 replays the backtest's top picks (outcomes known, revealed on request); round 2 asks
 // open questions, kept in this browser (localStorage) and shareable as a link (URL hash).
-// Play money only: nothing is sent anywhere. Data: data/forecast.json (export.forecast_data).
+// Nothing is sent anywhere. Data: data/forecast.json (export.forecast_data).
 import { esc, fmtInt, fmtPct, getJSON } from "./util.js";
 
 const STORE = "rr-forecast-v1";
@@ -179,7 +179,7 @@ export async function initForecast(D) {
   const hits = P.questions.filter((q) => q.outcome).length;
   const nAir = new Set(P.questions.map((q) => q.brand)).size;
   document.getElementById("fc-lede").innerHTML = `From data for ${esc(P.test_window)}, the model picked one new route and one route to drop for each of ${fmtInt(nAir)} US airlines: <b>${fmtInt(P.questions.length)} calls</b>. <b>${fmtInt(hits)}</b> came true in ${esc(P.outcome_window)}. Put your own probability on each, then see who forecast better.`;
-  document.getElementById("fc-sub").textContent = "Play money only: no sign-up, and nothing you enter leaves this browser. Each forecast is scored with the Brier score, the squared gap between your probability and what happened (1 if it happened, 0 if not), averaged over the round. Lower is better; saying 50% every time scores 0.250.";
+  document.getElementById("fc-sub").textContent = "No sign-up, no money, and nothing you enter leaves this browser. Each forecast is scored with the Brier score, the squared gap between your probability and what happened (1 if it happened, 0 if not), averaged over the round. Lower is better; saying 50% every time scores 0.250.";
   document.getElementById("fc-past-note").textContent = `${P.selection} The model's probabilities and the outcomes stay hidden until you press Reveal.`;
   document.getElementById("fc-open-note").textContent = `${O.selection} Nobody knows these outcomes yet. The model's probability is shown next to each.`;
   const br = P.base_rate;

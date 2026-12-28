@@ -24,6 +24,13 @@
 - **Market effects come from the data.** Measured on real entries, not assumed: a first nonstop grows travel between two airports by {stim}, and one more airline cuts average fares by {fare} (difference-in-differences).
 - **Canada–US too.** Every airline on both sides of the border (Air Canada, WestJet, Porter, Flair and the US airlines): {tb_pax} passengers a year, {tb_chg} on before COVID, plus a launch model whose top 20 picks came true {tb_p20} of the time in the latest test, against {tb_base} for a rule of thumb. Statistics Canada's city-pair trip counts feed the model.
 - **Everything is checked on every build.** {n_checks} automated data checks run before publishing; {n_pairs} airport pairs across {n_airlines} airlines, refreshed monthly by a GitHub Action.
+- **Forecast page: can you beat the model?** Round 1 replays the model's 22 real calls from the
+  backtest (one new route and one route to drop per US airline, Oct 2023 – Sep 2024 data) and scores
+  you against the model with the Brier score at once (model 0.296, naive base rate 0.406; lower is
+  better). Round 2 asks about the open picks, checked as new DOT and world data arrives. No sign-up;
+  answers stay in the browser, with a share link.
+- **Every data table downloads as CSV**, with raw values and the current filters applied; pages load
+  only the data they need, so phones download far less (the world page fell from 4.5 MB to 1.0 MB).
 
 ## How it fits together
 

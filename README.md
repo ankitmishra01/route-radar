@@ -1,6 +1,6 @@
 # Route Radar
 
-**Which airline routes should exist, anywhere in the world, and would they pay?** Route Radar checks any pair of airports against official passenger counts (US DOT, UK CAA, Eurostat, India's DGCA, Brazil's ANAC, Australia's BITRE, Taiwan's CAA) and current airport timetables, estimates the routes no source counts with a model tested on regions it never saw, and works out what every US airline route earns and costs from the airlines' own reports to the US government. Its predictions are frozen in public before the outcome data exists, and 81 automated checks run on every build.
+**Which airline routes should exist, anywhere in the world, and would they pay?** Route Radar checks any pair of airports against official passenger counts (US DOT, UK CAA, Eurostat, India's DGCA, Brazil's ANAC, Australia's BITRE, Taiwan's CAA) and current airport timetables, estimates the routes no source counts with a model tested on regions it never saw, and works out what every US airline route earns and costs from the airlines' own reports to the US government. Its predictions are frozen in public before the outcome data exists, and 82 automated checks run on every build.
 
 [![Live site](https://img.shields.io/badge/live%20site-open-b0136f)](https://ankitmishra01.github.io/route-radar/)
 [![Tests](https://github.com/ankitmishra01/route-radar/actions/workflows/ci.yml/badge.svg)](https://github.com/ankitmishra01/route-radar/actions/workflows/ci.yml)
@@ -23,7 +23,14 @@
 - **Its uncertainty is measured, not guessed.** Each new route carries a chance of making money read off past launches: from 29% in the lowest band to 65% in the highest.
 - **Market effects come from the data.** Measured on real entries, not assumed: a first nonstop grows travel between two airports by 75%, and one more airline cuts average fares by 4.8% (difference-in-differences).
 - **Canada–US too.** Every airline on both sides of the border (Air Canada, WestJet, Porter, Flair and the US airlines): 28.3 million passengers a year, −11% on before COVID, plus a launch model whose top 20 picks came true 30% of the time in the latest test, against 15% for a rule of thumb. Statistics Canada's city-pair trip counts feed the model.
-- **Everything is checked on every build.** 81 automated data checks run before publishing; 3,532 airport pairs across 11 airlines, refreshed monthly by a GitHub Action.
+- **Everything is checked on every build.** 82 automated data checks run before publishing; 3,532 airport pairs across 11 airlines, refreshed monthly by a GitHub Action.
+- **Forecast page: can you beat the model?** Round 1 replays the model's 22 real calls from the
+  backtest (one new route and one route to drop per US airline, Oct 2023 – Sep 2024 data) and scores
+  you against the model with the Brier score at once (model 0.296, naive base rate 0.406; lower is
+  better). Round 2 asks about the open picks, checked as new DOT and world data arrives. No sign-up;
+  answers stay in the browser, with a share link.
+- **Every data table downloads as CSV**, with raw values and the current filters applied; pages load
+  only the data they need, so phones download far less (the world page fell from 4.5 MB to 1.0 MB).
 
 ## How it fits together
 
@@ -158,7 +165,7 @@ uv sync
 uv run route-radar ingest   # downloads from BTS, DOT, BLS and OurAirports; slow the first time
 uv run route-radar build    # networks, economics, effects, models, backtests -> DuckDB
 uv run route-radar export   # site/data/*.json
-uv run route-radar verify   # 81 data-quality checks; any CHECK stops a publish
+uv run route-radar verify   # 82 data-quality checks; any CHECK stops a publish
 uv run pytest
 node scripts/stress_pairs.mjs --core     # every airport pair (10M+) through the model: finite, in range
 node scripts/stress_pairs.mjs --strata   # full Route Checker pages: every airport, busy pairs, every country pair
@@ -173,7 +180,7 @@ Built with Claude Code by one person, with specialist agents defined in [`.claud
 
 ## Data-quality checks
 
-`route-radar verify` runs 81 checks on every build. Examples: no missing months; passengers recomputed from raw T-100 match the pipeline exactly; route revenue and cost tie to each airline's reported P&L to the dollar; parsed subsidy contracts sum to the DOT reports' own totals; subsidies only attach to contracted airport-hub routes; no published launch breaks a perimeter rule; cuts survive every overhead allocation; the site JSON equals the database; and the Route Checker in your browser reproduces the pipeline's numbers (tested in `pytest`).
+`route-radar verify` runs 82 checks on every build. Examples: no missing months; passengers recomputed from raw T-100 match the pipeline exactly; route revenue and cost tie to each airline's reported P&L to the dollar; parsed subsidy contracts sum to the DOT reports' own totals; subsidies only attach to contracted airport-hub routes; no published launch breaks a perimeter rule; cuts survive every overhead allocation; the site JSON equals the database; and the Route Checker in your browser reproduces the pipeline's numbers (tested in `pytest`).
 
 ## Limits
 

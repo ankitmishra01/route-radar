@@ -529,8 +529,8 @@ def run() -> int:
         # (7) measured international fares and costs, recomputed by a second route (pure SQL)
         from . import intl_economics as ie
         j = ie.points()
-        con = duckdb.connect()
-        tot = con.execute(f"""SELECT sum(CAST(TRANS_REV_PAX AS DOUBLE))*1000, sum(CAST(OP_EXPENSES AS DOUBLE))*1000
+        sq = duckdb.connect()
+        tot = sq.execute(f"""SELECT sum(CAST(TRANS_REV_PAX AS DOUBLE))*1000, sum(CAST(OP_EXPENSES AS DOUBLE))*1000
             FROM read_parquet('{PROCESSED / "p12.parquet"}') WHERE CAST(YEAR AS INT) = {ie.YEAR}
             AND UNIQUE_CARRIER IN ('AA','DL','UA') AND REGION IN ('A','P','L')""").fetchone()
         rec("7", "Measured international revenue and cost (P-1.2) match a direct SQL sum",
