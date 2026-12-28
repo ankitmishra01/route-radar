@@ -11,7 +11,7 @@ import { initExplore, relatedLinks } from "./explore.js";
 import { initCanada } from "./canada.js";
 import { initUltra } from "./ultra.js";
 import { periodText, fmtYm } from "./global.js";
-import { CSV_BTN, bindCSV, esc, fmtInt, fmtMoney, fmtPct, hideTip, showTip, getJSON } from "./util.js";
+import { CSV_BTN, bindCSV, chanceCell, cityName, esc, fmtInt, fmtMoney, fmtPct, hideTip, showTip, getJSON } from "./util.js";
 
 /** The months behind a source's count in a file with "windows" (India: domestic or international). */
 function whenOf(D, obj, src, a, b) {
@@ -334,7 +334,8 @@ async function initIdeas(D, pickRoute) {
   const I = await getJSON("data/global/ideas.json");
   const A = (c) => D.apt.get(c) || { i: c, c };
   // the city people know: the metro name where the airport's town is a suburb, without "(district)"
-  const city = (c) => esc(METRO[c] || String(A(c).c || c).replace(/\s*\(.*\)\s*$/, ""));
+  const city = (c) => esc(METRO[c] || cityName(c, A(c).c));
+  const countries = (a, b) => { const x = D.countryName[A(a).co] || A(a).co, y = D.countryName[A(b).co] || A(b).co; return esc(x === y ? x : `${x} to ${y}`); };
   const text = {
     gap: (k) => ["Biggest gap", `No nonstop in the latest data; about ${fmtInt(k.pax)} passengers a year if one ran (${oddsText(k.p)} comparable pairs have one)`],
     busiest: (k) => ["Busiest route counted", `${fmtInt(k.pax)} passengers in ${esc(whenOf(D, I, k.src, k.a, k.b))} (${SRC_NAME[k.src] || k.src})`],
@@ -350,15 +351,16 @@ async function initIdeas(D, pickRoute) {
   // region tabs
   const tabs = document.getElementById("region-tabs"), body = document.getElementById("region-body");
   if (!tabs) return;
-  document.getElementById("regions-sub").textContent = `Pairs with no regular nonstop in ${LATEST} that an official source would count if they flew (so we know they don't) and that no airport's timetable lists today, ranked by the passengers a nonstop would carry times how often comparable pairs have one. Pairs no agency covers are left out, because they may already fly. Click a route for the full check.`;
+  document.getElementById("regions-sub").innerHTML = `The ten likeliest new nonstops in each region: pairs nobody flies today, ranked by travellers a year times the chance comparable pairs have a nonstop. Click a route for the full check.
+    <details class="how"><summary>How the list is made</summary><p>Pairs with no regular nonstop in ${LATEST} that an official source would count if they flew (so we know they don't), that no airport's timetable lists today and that no other airport in either city links. Ranked by the passengers a nonstop would carry times how often comparable pairs have one. Pairs no agency covers are left out, because they may already fly.</p></details>`;
   const show = (key) => {
     const R = I.regions.find((r) => r.key === key);
     tabs.querySelectorAll("button").forEach((b) => b.setAttribute("aria-selected", b.dataset.key === key ? "true" : "false"));
     body.innerHTML = !R.rows.length ? `<p class="small">No pair here passes the tests.</p>` :
-      `<table class="carrier-table region-table"><thead><tr><th>Route</th><th class="n">Distance</th><th class="n">Passengers a year if a nonstop ran</th><th class="n">Comparable pairs with a nonstop</th></tr></thead><tbody>
-      ${R.rows.map(([a, b, pax, p, mi]) => `<tr data-pair="${esc(a)}-${esc(b)}" tabindex="0"><td><b>${esc(a)}–${esc(b)}</b><br><span class="small">${city(a)}, ${esc(D.countryName[A(a).co])} to ${city(b)}, ${esc(D.countryName[A(b).co])}</span></td><td class="n">${fmtMiles(mi)}</td><td class="n">${fmtInt(pax)}</td><td class="n">${oddsText(p)}</td></tr>`).join("")}
+      `<table class="carrier-table region-table route-list"><thead><tr><th>Route</th><th class="n">Distance</th><th class="n">Travellers a year if flown</th><th class="n">Comparable pairs with a nonstop</th></tr></thead><tbody>
+      ${R.rows.map(([a, b, pax, p, mi]) => `<tr data-pair="${esc(a)}-${esc(b)}" tabindex="0"><td><span class="rt">${city(a)} – ${city(b)}</span><span class="rt-sub">${esc(a)}–${esc(b)} · ${countries(a, b)}</span></td><td class="n">${fmtMiles(mi)}</td><td class="n big-n">${fmtInt(pax)}</td>${chanceCell(p)}</tr>`).join("")}
       </tbody></table><p class="more-row">${CSV_BTN}</p>`;
-    const plain = (c) => METRO[c] || String(A(c).c || c).replace(/\s*\(.*\)\s*$/, "");
+    const plain = (c) => METRO[c] || cityName(c, A(c).c);
     if (R.rows.length) bindCSV(body, `new-routes-${R.key}`, [["region", () => R.name], ["from", 0], ["from_city", (r) => plain(r[0])],
       ["from_country", (r) => D.countryName[A(r[0]).co]], ["to", 1], ["to_city", (r) => plain(r[1])], ["to_country", (r) => D.countryName[A(r[1]).co]],
       ["distance_mi", 4], ["passengers_a_year_if_flown", 2], ["comparable_pairs_with_nonstop", 3]], R.rows);

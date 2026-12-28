@@ -621,3 +621,37 @@ table.compare .neg { color: var(--neg); }
   .fc-q { grid-template-columns: minmax(0, 1fr); }
   .fc-in input { height: 32px; }
 }
+
+/* World page: route lists that scan (city names first, codes and countries quiet) */
+.route-list td { padding: 9px 6px; vertical-align: middle; }
+.route-list th { padding: 6px; vertical-align: bottom; }
+.route-list .rt { display: block; font-weight: 600; font-size: 15px; color: var(--ink); }
+.route-list .rt-sub { display: block; font-size: 12px; color: var(--ink-3); margin-top: 1px; }
+.route-list td.n .rt-sub { text-align: right; }
+.route-list .big-n { font-weight: 600; }
+.route-list td.chance { white-space: nowrap; }
+.chance-bar { display: inline-block; width: 64px; height: 6px; margin-right: 8px; vertical-align: middle;
+  background: #e8eef2; border-radius: 3px; overflow: hidden; }
+.chance-bar i { display: block; height: 100%; background: var(--course); border-radius: 3px; }
+.route-list tbody tr { cursor: pointer; }
+.route-list tbody tr:hover, .route-list tbody tr:focus-visible { background: var(--water); outline: none; }
+.ul.route-list { max-width: 1040px; }
+details.how { margin: 10px 0 0; max-width: 72ch; color: var(--ink-2); font-size: 14px; }
+details.how summary { cursor: pointer; font-weight: 600; color: var(--ink); width: fit-content; }
+details.how p { margin: 8px 0 0; }
+.kf-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; max-width: 1040px; margin: 4px 0 22px; }
+.kf { background: var(--paper); border: 1px solid var(--rule); border-top: 3px solid var(--ink); padding: 14px 16px; }
+.kf b { display: block; font: 700 28px/1.1 var(--font-cond); color: var(--ink); font-variant-numeric: tabular-nums; }
+.kf span { display: block; font-size: 13px; color: var(--ink-2); margin-top: 6px; }
+@media (max-width: 720px) {
+  .kf-row { grid-template-columns: 1fr; }
+  .chance-bar { display: none; }
+  .route-list .rt { font-size: 14px; }
+}
+.more-row .ul-more { margin-right: 8px; }
+.more-row .ul-more { display: inline-block; width: auto; flex: none; margin: 0; font-size: 14px; padding: 6px 12px; }
+.region-table.route-list { max-width: 1040px; }
+@media (max-width: 720px) {
+  .ul.route-list th:nth-child(2), .ul.route-list td:nth-child(2),
+  .ul.route-list th:nth-child(5), .ul.route-list td:nth-child(5) { display: none; }
+}

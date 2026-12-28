@@ -292,3 +292,24 @@ export function bindCSV(host, table, cols, rows) {
 export function usable(a) {
   return a.usable ?? a.range * 0.9;
 }
+
+// The city a traveller would name. The airport table's town is often a suburb or district
+// ("Ingliston, Edinburgh", "Kuta, Badung", "Sydney (Mascot)"); known cases are named here,
+// the rest drop "(district)" and anything after the first comma.
+export const CITY_NAME = {
+  EWR: "New York", JFK: "New York", LGA: "New York", NRT: "Tokyo", HND: "Tokyo", KIX: "Osaka", ICN: "Seoul", GMP: "Seoul",
+  CGK: "Jakarta", TPE: "Taipei", TSA: "Taipei", GIG: "Rio de Janeiro", GRU: "São Paulo", EZE: "Buenos Aires",
+  LGW: "London", STN: "London", LTN: "London", LCY: "London", BVA: "Paris", CDG: "Paris", ORY: "Paris", CRL: "Brussels",
+  MXP: "Milan", BGY: "Milan", DWC: "Dubai", YYZ: "Toronto", YUL: "Montreal", IAD: "Washington", DCA: "Washington",
+  BWI: "Washington", KUL: "Kuala Lumpur", PKX: "Beijing", PEK: "Beijing", PVG: "Shanghai", SVO: "Moscow", DME: "Moscow",
+  VKO: "Moscow", DPS: "Bali", EDI: "Edinburgh", EMA: "East Midlands", ACE: "Lanzarote", ADB: "Izmir", ATH: "Athens",
+  DJE: "Djerba", FEZ: "Fez", GOI: "Goa", GOX: "Goa", MCT: "Muscat", MFM: "Macau", NAP: "Naples", PTY: "Panama City",
+  CAN: "Guangzhou", TFU: "Chengdu", KHH: "Kaohsiung", MNL: "Manila", SYD: "Sydney", NQZ: "Astana",
+};
+export const cityName = (code, raw) =>
+  CITY_NAME[code] || String(raw || code).replace(/\s*\(.*?\)/g, "").split(",")[0].trim() || code;
+// "34 in 100" with a short bar, for a probability column
+export const chanceCell = (p) => {
+  const t = p >= 0.995 ? "99+ in 100" : p >= 0.01 ? `${Math.round(p * 100)} in 100` : "under 1 in 100";
+  return `<td class="n chance"><span class="chance-bar" aria-hidden="true"><i style="width:${Math.max(2, Math.min(100, p * 100)).toFixed(0)}%"></i></span>${t}</td>`;
+};
