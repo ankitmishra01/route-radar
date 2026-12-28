@@ -779,6 +779,15 @@ def run() -> int:
             badm += ["new routes repeat" for _ in [0] if len(kn) != len(set(kn))]
             lv = [l for l in econ.get("market_levels", []) if mk in l["markets"]]
             badm += [f"level {l['name']} lacks a source or figure" for l in lv if not l.get("source") or not (2 < l["cask_usc"] < 20) or not (2 < l["yield_usc"] < 20)]
+            # the cost mix behind short-route costs: its lines add up to the report's total, and its shares to 1
+            for l in lv:
+                P = l.get("parts")
+                if not P:
+                    continue
+                if abs(P["lines_total"] / P["published_total"] - 1) > 0.02:
+                    badm.append(f"level {l['name']}: cost lines {P['lines_total']} vs published total {P['published_total']}")
+                if abs(sum(P["shares"].values()) - 1) > 0.002 or not P.get("source"):
+                    badm.append(f"level {l['name']}: cost shares add to {sum(P['shares'].values()):.3f}")
             if not lv: badm.append("no cost and fare level")
             rec("8", f"Market page {Mk['name']}: routes equal published counts, new routes unflown, levels sourced",
                 "PASS" if not badm else "CHECK",

@@ -17,7 +17,14 @@ export function levelFactors(D, l) {
   const usCask = r.costFl / (seats * l.stage_km) * 100; // US cents per seat-km at the airline's own load factor
   const fe = fareEstimate(D, mi);
   const usYield = fe.avg / l.stage_km * 100;
-  return { cost: l.cask_usc / usCask, fare: l.yield_usc / usYield, us_cask: usCask, us_yield: usYield,
+  // the airline's own cost mix, in US$ at its own average trip: what it pays per passenger, per seat-km,
+  // per seat block-hour and per seat; at that trip and load factor it adds back to its published cost per seat-km
+  let parts = null;
+  if (l.parts) {
+    const T = l.cask_usc / 100 * l.stage_km, sh = l.parts.shares, at = D.meta.airtime;
+    parts = { pax: sh.pax * T / l.lf, km: sh.km * T / l.stage_km, hour: sh.hour * T / (at.c + at.k * mi), seat: sh.seat * T };
+  }
+  return { cost: l.cask_usc / usCask, fare: l.yield_usc / usYield, us_cask: usCask, us_yield: usYield, parts, mix: l.parts,
     note: `published cost per seat-km (${l.cask_usc.toFixed(2)}¢, ${Math.round(l.cask_usc / usCask * 100)}% of the US model's at its ${fmtInt(l.stage_km)} km average trip) and passenger revenue per passenger-km (${l.yield_usc.toFixed(2)}¢, ${Math.round(l.yield_usc / usYield * 100)}% of US fares at that trip length), filling ${Math.round(l.lf * 100)}% of seats as it does, ${esc(l.year)}` };
 }
 
@@ -40,7 +47,10 @@ export async function initMarket(D, onPick) {
   // long-haul, priced at US airlines' measured international costs and fares (what the model is fitted on)
   const LONG = 2500, SHORT = 300, US = { cost: 1, fare: 1, lf: 0.8 };
   const plan = (r, lvl) => { const p = bestPlan(D, r.dist, r.pax, r.dist > LONG ? US : lvl); r.plan = p; r.yr = p?.yr ?? null; r.margin = p?.margin ?? null; };
-  const mark = (r) => (r.dist > LONG ? "‡" : r.dist < SHORT ? "†" : "");
+  // † flags short trips only where US airlines' overheads are in use; an airline costed on its own mix
+  // (per passenger, per km, per hour) is as reliable there as anywhere
+  let usOh = true;
+  const mark = (r) => (r.dist > LONG ? "‡" : r.dist < SHORT && usOh ? "†" : "");
 
   document.getElementById("mk-lede").textContent = key === "in"
     ? "Every route to, from and within India that India's DGCA counts, the likeliest new nonstops, and every Indian airport, with an estimated profit for each route."
@@ -85,16 +95,18 @@ export async function initMarket(D, onPick) {
   };
   const recompute = () => {
     const l = levels[+lvlSel.value];
+    usOh = !l.parts;
+    const dag = usOh ? `; † under ${fmtInt(SHORT)} miles, least reliable` : "";
     for (const r of routes) plan(r, l);
     for (const r of fresh) plan(r, l);
     buildAirports();
     const n = routes.length, pays = routes.filter((r) => r.margin >= THIN).length, loses = routes.filter((r) => r.margin != null && r.margin < 0).length;
     const tot = routes.reduce((s, r) => s + r.pax, 0);
     document.getElementById("mk-sub").textContent = `${fmtInt(n)} routes with ${fmtInt(M.min_pax)}+ passengers a year (${fmtInt(tot)} passengers in all). With the costs and fares of ${l.name} (US airlines' beyond ${fmtInt(LONG)} miles), about ${fmtInt(pays)} would pay, ${fmtInt(n - pays - loses)} are thin and ${fmtInt(loses)} would lose money.`;
-    document.getElementById("mk-new-note").textContent = `No regular nonstop today in a source that would count one, and on no airport's timetable. Ranked by passengers a nonstop would carry; the profit is for the best-fitting plane and schedule. ‡ over ${fmtInt(LONG)} miles, priced at US airlines' long-haul levels; † under ${fmtInt(SHORT)} miles, least reliable.`;
-    document.getElementById("mk-routes-note").textContent = `All airlines on a route together: the source does not split it by airline. Pays: margin of ${fmtPct(THIN)} or more; thin: 0 to ${fmtPct(THIN)}; loses: below zero.${routes.some((r) => r.through) ? " * includes passengers on flights that stop on the way." : ""} ‡ over ${fmtInt(LONG)} miles: priced at US airlines' long-haul costs and fares, since short-haul airlines don't fly that far. † under ${fmtInt(SHORT)} miles: least reliable, because the US cost data load each flight and passenger with fixed costs that dominate very short trips.`;
+    document.getElementById("mk-new-note").textContent = `No regular nonstop today in a source that would count one, and on no airport's timetable. Ranked by passengers a nonstop would carry; the profit is for the best-fitting plane and schedule. ‡ over ${fmtInt(LONG)} miles, priced at US airlines' long-haul levels${dag}.`;
+    document.getElementById("mk-routes-note").textContent = `All airlines on a route together: the source does not split it by airline. Pays: margin of ${fmtPct(THIN)} or more; thin: 0 to ${fmtPct(THIN)}; loses: below zero.${routes.some((r) => r.through) ? " * includes passengers on flights that stop on the way." : ""} ‡ over ${fmtInt(LONG)} miles: priced at US airlines' long-haul costs and fares, since short-haul airlines don't fly that far.${usOh ? ` † under ${fmtInt(SHORT)} miles: least reliable, because the US cost data load each flight and passenger with fixed costs that dominate very short trips.` : ""}`;
     document.getElementById("mk-apt-note").textContent = `Each airport's routes in the table above (a route counts at both ends), and its likeliest new route.`;
-    document.getElementById("mk-method").innerHTML = `How the profit is estimated: for each route, the aircraft and weekly schedule that make the most money carrying its passengers, filling at most the chosen airline's own share of seats, using US airlines' measured cost per airborne hour and average fare at that trip length (Form 41, ${esc(String(E.year))}), scaled to ${esc(l.name)}: ${esc(l.note || "published cost per seat-km and revenue per passenger-km")}. It is one market-wide estimate, not any airline's real result: real airlines share routes, carry connecting passengers and cargo, and price by season. Passengers: ${key === "in" ? `India's DGCA (international: ${esc(G.when("DGCA"))}; domestic: ${esc(G.when("DGCA", "DEL", "BOM"))})` : `Eurostat (avia_par, ${esc(G.when("ESTAT"))}) and the UK CAA (${esc(G.when("CAA"))})`}${routes.some((r) => r.src === "T100I") ? `, and US DOT T-100 for routes to the US` : ""}. Click any row for the full check.`;
+    document.getElementById("mk-method").innerHTML = `How the profit is estimated: for each route, the aircraft and weekly schedule that make the most money carrying its passengers, filling at most the chosen airline's own share of seats, ${l.mix ? `costed on ${esc(l.name)}'s own published cost lines (${esc(l.mix.source)}), sorted into what drives them: per passenger ${fmtPct(l.mix.shares.pax)} (airport and handling, selling), per seat-km ${fmtPct(l.mix.shares.km)} (fuel, navigation), per block hour ${fmtPct(l.mix.shares.hour)} (crew, maintenance, aircraft) and per seat ${fmtPct(l.mix.shares.seat)} (the rest), flying ${esc((l.fleet || []).join(', ') || 'its usual type')}, and priced at US airlines' average fare at that trip length scaled to its ${esc(l.note || "")}` : `using US airlines' measured cost per airborne hour and average fare at that trip length (Form 41, ${esc(String(E.year))}), scaled to ${esc(l.name)}: ${esc(l.note || "published cost per seat-km and revenue per passenger-km")}`}. It is one market-wide estimate, not any airline's real result: real airlines share routes, carry connecting passengers and cargo, and price by season. Passengers: ${key === "in" ? `India's DGCA (international: ${esc(G.when("DGCA"))}; domestic: ${esc(G.when("DGCA", "DEL", "BOM"))})` : `Eurostat (avia_par, ${esc(G.when("ESTAT"))}) and the UK CAA (${esc(G.when("CAA"))})`}${routes.some((r) => r.src === "T100I") ? `, and US DOT T-100 for routes to the US` : ""}. Click any row for the full check.`;
     Object.keys(limit).forEach(draw);
   };
   const PAGE = 25, limit = { new: PAGE, routes: PAGE, airports: PAGE };

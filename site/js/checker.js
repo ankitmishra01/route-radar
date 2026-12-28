@@ -6,7 +6,8 @@ import {
 import { downloadWorkbook, newBase } from "./workbook.js";
 import { distMi, estimate, loadGlobal, nearActive, oneStop, servedNearby, travelToday } from "./global.js";
 import { resolve } from "./search.js";
-import { bindEcon, compute, econPanel, fareEstimate, headlinePL } from "./econ.js";
+import { bestPlan, bindEcon, compute, econPanel, fareEstimate, headlinePL } from "./econ.js";
+import { levelFactors } from "./market.js";
 
 export const US_CODES = new Set(["US", "PR", "VI", "GU", "AS", "MP"]);
 const ICON = {
@@ -656,6 +657,7 @@ async function checkGlobal(D, A, B, dist) {
     }
   }
   if (dist >= 8000) html += ultraBlock(D, dist, planes, hoursFor, G, A, B);
+  html += compareBlock(D, dist, e.observed?.pax ?? e.pax);
   html += econPanel(D, { dist, planes: D.meta.aircraft,
     demand: { through: G.through.get(A.i < B.i ? `${A.i}-${B.i}` : `${B.i}-${A.i}`) ?? null, observed: e.observed?.pax ?? null, central: e.observed ? null : round(e.pax), lo: e.observed ? null : round(e.lo), hi: e.observed ? null : round(e.hi) } });
   html += canadaTravelBlock(D, G, A, B);
@@ -663,6 +665,26 @@ async function checkGlobal(D, A, B, dist) {
   html += aircraftBlock(D, dist, A, B);
   html += `<p class="small">Sources: traffic for ${G.latest} (US ${esc(G.when("T100"))}, UK ${esc(G.when("CAA"))}, Brazil ${esc(G.when("ANAC"))}, Australia ${esc(G.when("BITRE"))}, India international ${esc(G.when("DGCA"))} and domestic ${esc(G.when("DGCA", "DEL", "BOM"))}, Taiwan ${esc(G.when("TWCAA"))}, Eurostat ${esc(G.when("ESTAT"))}, its newest route figures) from US DOT T-100, UK CAA airport data (Tables 12.1 and 12.2), Brazil ANAC open data${G.sources?.includes("BITRE") ? ", Australia BITRE" : ""}, India DGCA, Taiwan CAA and Eurostat (avia_par); scheduled nonstops from the destination tables of English Wikipedia's airport pages (CC BY-SA 4.0)${G.schedRead ? `, read ${esc(fmtMonth(G.schedRead))}` : ""}; population within 100 km from GeoNames; GDP per person from the World Bank${[e.A, e.B].some((x) => x.cc === "TW") ? " (Taiwan from the Maddison Project, scaled to World Bank dollars)" : ""}; airport sizes from Wikidata where published.</p>`;
   return html;
+}
+
+/** Who could make this route pay: the same route, travellers and plane choice at each airline's own
+ * published costs and fares (the India and Europe pages' levels), and at US airlines'. Short and medium
+ * routes only: budget airlines don't fly beyond US transcontinental length. */
+function compareBlock(D, dist, pax) {
+  const L = D.meta.global?.econ?.market_levels || [];
+  if (!L.length || !(pax > 0) || dist > 2500 || dist < 100) return "";
+  const rows = L.filter((l) => l.name !== "IndiGo, all costs").map((l) => ({ name: l.name.replace(", before currency losses", ""), p: bestPlan(D, dist, pax, { ...l, ...levelFactors(D, l) }) }));
+  rows.push({ name: "US airlines", p: bestPlan(D, dist, pax) });
+  const ok = rows.filter((r) => r.p).sort((a, b) => b.p.yr - a.p.yr);
+  if (!ok.length) return "";
+  const top = ok[0];
+  const money = (v) => `${v < 0 ? "−" : ""}${fmtMoney(Math.abs(v))}`;
+  return `<h3>Who could make it pay</h3>
+    <p>${top.p.yr > 0 ? `At ${esc(top.name)}${/s$/.test(top.name) ? "'" : "'s"} costs and fares this route would earn about <b>${money(top.p.yr)}</b> a year` : `It would lose money at every airline's costs and fares; least at ${esc(top.name)}${/s$/.test(top.name) ? "'" : "'s"}, about <b>${money(top.p.yr)}</b> a year`}, flying ${fmtInt(roundPax(pax))} travellers a year.</p>
+    <table class="compare"><thead><tr><th>Costs and fares of</th><th>Plane</th><th class="num">Round trips a week</th><th class="num">Profit a year</th><th class="num">Margin</th></tr></thead><tbody>
+    ${ok.map((r) => `<tr><td>${esc(r.name)}</td><td>${esc(r.p.a.type)}</td><td class="num">${fmtInt(r.p.weekly)}</td><td class="num ${r.p.yr < 0 ? "neg" : ""}">${money(r.p.yr)}</td><td class="num">${fmtPct(r.p.margin)}</td></tr>`).join("")}
+    </tbody></table>
+    <p class="small">Each row: the plane and schedule that make the most money at that airline's published cost per seat-km (split into per passenger, per km, per hour and per seat as its accounts report), its fares relative to US airlines' at this trip length and its own share of seats filled; US airlines at their measured costs and fares, 80% full. Estimates, not any airline's real result.</p>`;
 }
 
 /** Why an ultra-long nonstop can pay: the numbers behind it, from the same cost sums as the panel. */

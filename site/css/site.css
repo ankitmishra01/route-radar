@@ -565,3 +565,12 @@ main > section:first-child { border-top: 0; padding-top: 40px; }
 .related ul { margin: 0; padding-left: 18px; }
 .related li { margin: 4px 0; }
 .page-index .explore { max-width: 1360px; margin: 0 auto; padding: 36px var(--gutter) 48px; border-top: 0; }
+
+/* who could make a route pay: one row per airline's costs and fares */
+table.compare { width: 100%; border-collapse: collapse; font-size: 15px; margin: 6px 0 4px; }
+table.compare th, table.compare td { padding: 6px 8px; border-bottom: 1px solid var(--rule); text-align: left; }
+table.compare th { font: 600 13px var(--font); color: var(--ink-2); }
+table.compare .num { text-align: right; font-variant-numeric: tabular-nums; }
+table.compare tbody tr:first-child td { font-weight: 600; }
+table.compare .neg { color: var(--neg); }
+@media (max-width: 480px) { table.compare th:nth-child(2), table.compare td:nth-child(2) { display: none; } }

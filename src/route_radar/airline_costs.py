@@ -128,7 +128,59 @@ MARKET_LEVELS = [
 ]
 
 
+# Each airline's published cost lines, sorted by what drives them, so a route's cost follows that airline's
+# own mix rather than US airlines' (whose per-seat and per-passenger overheads dominate short trips):
+#   pax  = per passenger (airport and handling charges, selling and marketing)
+#   km   = per seat-km flown (fuel, en-route navigation charges)
+#   hour = per seat per block hour (crew, maintenance, aircraft ownership: depreciation, leases, finance)
+#   seat = per seat per trip (everything else, net of other income)
+# Amounts are in each report's own units (millions, or pence per ASK); only their shares are used.
+COST_PARTS = {
+    "Ryanair": ("EUR m, FY2026; Ryanair Holdings FY26 results (18 May 2026), income statement, before exceptional charge", [
+        ("Fuel and oil", 5418.6, "km"), ("Route charges", 1318.2, "km"), ("Airport and handling charges", 1762.3, "pax"),
+        ("Staff costs", 1856.5, "hour"), ("Depreciation", 1373.4, "hour"), ("Maintenance, materials and repairs", 552.6, "hour"),
+        ("Marketing, distribution and other", 803.5, "seat")], 13085.1),  # before the 85.0 exceptional charge
+    "easyJet": ("pence per ASK, airline only, FY2025; easyJet FY25 results (RNS), headline costs table", [
+        ("Fuel", 1.68, "km"), ("Navigation", 0.40, "km"), ("Airports and ground handling", 1.60, "pax"),
+        ("Selling and marketing", 0.16, "pax"), ("Crew", 0.89, "hour"), ("Maintenance", 0.34, "hour"),
+        ("Ownership (depreciation, amortisation, net finance)", 0.59, "hour"), ("Other costs less other income", 0.51 - 0.03, "seat")], 6.14),
+    # Wizz reports airport, handling and en-route charges as one line; it is split here in easyJet's
+    # published ratio of airports and handling to navigation (1.60 : 0.40), the one assumption in this table
+    "Wizz Air": ("EUR m, F2026; Wizz Air F26 results, operating expenses table; airport/en-route split in easyJet's ratio", [
+        ("Fuel costs", 1764.0, "km"), ("En-route share of airport, handling and en-route (20%)", 1527.6 * 0.2, "km"),
+        ("Airport and handling share (80%)", 1527.6 * 0.8, "pax"), ("Distribution and marketing", 133.4, "pax"),
+        ("Staff costs", 655.9, "hour"), ("Maintenance, materials and repairs", 462.8, "hour"),
+        ("Depreciation and amortisation", 1178.6, "hour"), ("Net financial expense", 194.2, "hour"),
+        ("Other expenses less other income", 371.2 - 541.8, "seat")], 5745.9),
+    "IndiGo, all costs": ("INR m, FY2026; InterGlobe Q4 FY26 earnings presentation, cost breakup (slide 10)", [
+        ("Aircraft fuel", 253892, "km"), ("Airport fees and charges", 65482, "pax"), ("Consumption of stock in trade", 4949, "pax"),
+        ("Employee costs", 82722, "hour"), ("Supplementary rentals and aircraft repair and maintenance", 129121, "hour"),
+        ("Depreciation and amortisation", 108082, "hour"), ("Finance costs", 58908, "hour"),
+        ("Aircraft and engine rentals", 20847, "hour"), ("Foreign exchange loss (dollar leases)", 89757, "hour"),
+        ("Other expenses", 83015, "seat")], 896775),
+}
+COST_PARTS["IndiGo, before currency losses"] = (
+    COST_PARTS["IndiGo, all costs"][0] + "; foreign exchange loss left out",
+    [l for l in COST_PARTS["IndiGo, all costs"][1] if not l[0].startswith("Foreign")], 896775 - 89757)
+
+
+# What each airline flies, as the closest type in the model's aircraft list (with per-seat costs, plane size no
+# longer sets cost, so an airline is planned on its own fleet, not on whatever type happens to fit)
+FLEET = {"Ryanair": ["Boeing 737 MAX 8"], "easyJet": ["Airbus A321neo"], "Wizz Air": ["Airbus A321neo"],
+         "IndiGo, all costs": ["Airbus A321neo"], "IndiGo, before currency losses": ["Airbus A321neo"]}
+
+
+def cost_parts(name: str) -> dict | None:
+    if name not in COST_PARTS:
+        return None
+    src, lines, total = COST_PARTS[name]
+    s = sum(a for _, a, _ in lines)
+    sh = {k: round(sum(a for _, a, p in lines if p == k) / s, 4) for k in ("pax", "km", "hour", "seat")}
+    return {"shares": sh, "lines_total": round(s, 2), "published_total": total, "source": src,
+            "lines": [[n, round(a, 2), p] for n, a, p in lines]}
+
+
 def market_levels() -> list[dict]:
     return [{"name": n, "year": y, "markets": m, "cask_local": round(c, 3), "yield_local": round(r, 3), "currency": cur,
-             "cask_usc": round(c * FX[cur], 3), "yield_usc": round(r * FX[cur], 3), "stage_km": km, "lf": lf, "scope": sc, "source": src}
+             "cask_usc": round(c * FX[cur], 3), "yield_usc": round(r * FX[cur], 3), "stage_km": km, "lf": lf, "scope": sc, "source": src, "parts": cost_parts(n), "fleet": FLEET.get(n)}
             for n, y, m, c, r, cur, km, lf, sc, src in MARKET_LEVELS]

@@ -55,7 +55,12 @@ export function compute(D, x) {
   const lfEff = paxYr / seatsYr;
   const paxFl = paxYr / flights;
   const k = x.costFactor ?? 1; // another airline's cost level relative to US airlines' international flying
-  const fly = fly0 * k, seatOh = seatOh0 * k, paxCost = oh.pax * k;
+  // an airline with its own published cost mix (x.parts, US$ per seat-km, per seat block-hour, per seat, per
+  // passenger) is costed on that mix instead of US airlines' overheads scaled by one factor
+  const P = x.parts;
+  const fly = P ? seats * hrs * P.hour * (1 + ulr) : fly0 * k;
+  const seatOh = P ? seats * (P.seat + P.km * x.dist * 1.609344) : seatOh0 * k;
+  const paxCost = P ? P.pax : oh.pax * k;
   const costFl = fly + seatOh + paxFl * paxCost;
   const ratios = { ...ratioDefaults(D), ...(x.ratios || {}) };
   // with one cabin, the "economy" fare is simply the average fare
@@ -105,13 +110,16 @@ export function bestPlan(D, dist, pax, lvl = { cost: 1, fare: 1, lf: 0.8 }) {
   // up to US transcontinental length (2,500 mi), and a long-range variant only where the standard one can't reach
   const nb = dist <= 2500 && D.meta.aircraft.some((a) => ["narrowbody", "regional"].includes(a.kind) && usable(a) >= dist);
   const std = D.meta.aircraft.some((a) => a.kind === "narrowbody" && !/LR$/.test(a.type) && usable(a) >= dist);
+  // an airline with a known fleet flies only that (when it reaches); otherwise any standard type
+  const own = lvl.fleet?.length && D.meta.aircraft.some((a) => lvl.fleet.includes(a.type) && usable(a) >= dist);
   for (const a of D.meta.aircraft) {
     if (a.kind === "ultra-long-haul" || usable(a) < dist) continue;
+    if (own && !lvl.fleet.includes(a.type)) continue;
     if (nb && a.kind === "widebody") continue;
     if (std && /LR$/.test(a.type)) continue;
     const lf = lvl.lf || 0.8;
     const weekly = Math.max(1, Math.min(1400, Math.round(pax / (a.seats * 2 * 52 * lf))));
-    const r = compute(D, { dist, seats: a.seats, weekly, lf, demand: pax, fareY: fare, ulrExtra: 0.1, costFactor: lvl.cost });
+    const r = compute(D, { dist, seats: a.seats, weekly, lf, demand: pax, fareY: fare, ulrExtra: 0.1, costFactor: lvl.cost, parts: lvl.parts });
     const yr = r.profitFl * r.flights;
     if (!best || yr > best.yr) best = { a, weekly, r, yr, fare, margin: r.profitFl / r.revFl };
   }
