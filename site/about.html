@@ -103,7 +103,7 @@
       <li><b>Freeze predictions before the outcome.</b> Pick lists are released with a SHA-256 hash; withdrawals go in a separate file with the date and reason, so the list itself never changes.</li>
       <li><b>Independent review.</b> Separate AI agents have audited the live site for wrong numbers; each finding was reproduced by hand and turned into a new check.</li>
     </ul>
-    <p>A GitHub Action refreshes the data every month and twice a year pulls new national files. The code, the database and the checks are open: <a href="https://github.com/ankitmishra01/route-radar">source code</a>, <a href="https://github.com/ankitmishra01/route-radar/releases/latest">database</a>.</p>
+    <p>A GitHub Action refreshes the data every month and twice a year pulls new national files. An <a href="https://github.com/ankitmishra01/route-radar/tree/main/n8n">n8n automation layer</a> watches for new government releases, turns a failed refresh into a triage note, and serves the published data to an AI agent and as an MCP server, so an assistant such as Claude can answer route questions from the same numbers the site shows. The code, the database and the checks are open: <a href="https://github.com/ankitmishra01/route-radar">source code</a>, <a href="https://github.com/ankitmishra01/route-radar/releases/latest">database</a>.</p>
   </div>
 </section>
 

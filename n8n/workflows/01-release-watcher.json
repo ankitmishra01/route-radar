@@ -1,0 +1,218 @@
+{
+  "id": "RRreleaseWatch01",
+  "name": "Route Radar · 01 release watcher",
+  "active": false,
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 8 * * *"
+            }
+          ]
+        }
+      },
+      "name": "Every morning 8:00",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {},
+      "name": "Run by hand",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        160
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Release watcher: has BTS published a T-100 month newer than the one Route Radar is built on?\n// Reads three public pages; writes nothing. Remembers the last month it acted on (workflow static data)\n// so a release triggers one refresh, not one a day.\nconst H = this.helpers;\nconst MONTHS = ['january','february','march','april','may','june','july','august','september','october','november','december'];\nconst page = await H.httpRequest({ url: 'https://www.transtats.bts.gov/DL_SelectFields.aspx?gnoyr_VQ=FIM&QO_fu146_anzr=Nv4%20Pn44vr45',\n  headers: { 'User-Agent': 'Mozilla/5.0 (route-radar release watcher)' } });\nconst m = /Latest Available Data:\\s*([A-Za-z]+)\\s+(\\d{4})/.exec(String(page));\nif (!m) return [{ json: { status: 'parse_failed', note: 'TranStats page layout changed: \"Latest Available Data\" not found' } }];\nconst bts = Number(m[2]) * 100 + MONTHS.indexOf(m[1].toLowerCase()) + 1;\nconst meta = await H.httpRequest({ url: 'https://ankitmishra01.github.io/route-radar/data/meta.json', json: true });\nconst site = meta.global.windows.T100.end;\nconst cfg = await H.httpRequest({ url: 'https://raw.githubusercontent.com/ankitmishra01/route-radar/main/src/route_radar/config.py' });\nconst c = String(cfg);\nconst lastYear = Number((/^DATA_LAST_YEAR\\s*=\\s*(\\d{4})/m.exec(c) || [])[1])\n  || Number((/^T100_YEARS = list\\(range\\(\\d{4}, (\\d{4})\\)\\)/m.exec(c) || [])[1]) - 1;  // before the constant existed\nconst memo = $getWorkflowStaticData('global');\nlet status = 'up_to_date';\nif (bts > site) status = Math.floor(bts / 100) > lastYear ? 'year_bump_needed' : 'new_month';\nif (status !== 'up_to_date' && memo.lastActedOn === bts) status = 'already_handled';\nif (status === 'new_month' || status === 'year_bump_needed') memo.lastActedOn = bts;\nreturn [{ json: { status, bts_latest: bts, bts_label: `${m[1]} ${m[2]}`, site_latest: site, data_last_year: lastYear,\n  checked_at: new Date().toISOString() } }];\n"
+      },
+      "name": "Compare BTS with the site",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "return $input.all().filter((i) => [\"new_month\"].includes(i.json.status));"
+      },
+      "name": "New month published?",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        440,
+        -120
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.github.com/repos/ankitmishra01/route-radar/actions/workflows/refresh.yml/dispatches",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "githubApi",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Accept",
+              "value": "application/vnd.github+json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "{\"ref\": \"main\", \"inputs\": {\"world\": \"false\"}}",
+        "options": {}
+      },
+      "name": "Start the monthly refresh",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        660,
+        -120
+      ],
+      "disabled": true
+    },
+    {
+      "parameters": {
+        "jsCode": "return $input.all().filter((i) => [\"year_bump_needed\"].includes(i.json.status));"
+      },
+      "name": "New year needs a config change?",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        440,
+        120
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const j = $input.first().json;\nreturn [{ json: { title: `BTS published ${j.bts_label}: raise DATA_LAST_YEAR to ${Math.floor(j.bts_latest / 100)}`,\n  body: `The release watcher found T-100 data for ${j.bts_label}, but src/route_radar/config.py fetches years up to ${j.data_last_year}.\\n\\n`\n    + 'Raise DATA_LAST_YEAR, run the tests, then run the monthly refresh. Opened by the n8n release watcher.' } }];"
+      },
+      "name": "Write the issue text",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        660,
+        120
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.github.com/repos/ankitmishra01/route-radar/issues",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "githubApi",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Accept",
+              "value": "application/vnd.github+json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ title: $json.title, body: $json.body, labels: [\"bot\"] }) }}",
+        "options": {}
+      },
+      "name": "Open a GitHub issue",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        880,
+        120
+      ],
+      "disabled": true
+    }
+  ],
+  "connections": {
+    "Every morning 8:00": {
+      "main": [
+        [
+          {
+            "node": "Compare BTS with the site",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run by hand": {
+      "main": [
+        [
+          {
+            "node": "Compare BTS with the site",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Compare BTS with the site": {
+      "main": [
+        [
+          {
+            "node": "New month published?",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "New year needs a config change?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "New month published?": {
+      "main": [
+        [
+          {
+            "node": "Start the monthly refresh",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "New year needs a config change?": {
+      "main": [
+        [
+          {
+            "node": "Write the issue text",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Write the issue text": {
+      "main": [
+        [
+          {
+            "node": "Open a GitHub issue",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

@@ -180,6 +180,10 @@ A GitHub Action refreshes the data monthly and only publishes if every check pas
 
 Built with Claude Code by one person, with specialist agents defined in [`.claude/agents/`](.claude/agents): a **route fact-checker** that tests the site's "new route" claims against live route trackers and airline announcements, a **forecast builder** for the forecasting page, and a **site speed and tables** agent for page weight and CSV downloads. Each works in its own git worktree; nothing they produce is published until the verifier passes and a human-reviewed merge goes out.
 
+## Automation (n8n)
+
+An optional [n8n](https://n8n.io) layer in [`n8n/`](n8n) runs on the free self-hosted edition, with a free model through OpenRouter. It watches the BTS release page and starts the monthly refresh when a new month appears, flags the year rollover, triages a failed refresh into a GitHub issue, drafts a short monthly note from the published numbers, and serves the site's data to an AI chat agent and as an **MCP server**, so Claude Code or Claude Desktop can ask Route Radar questions directly. The workflows are generated from code, carry no credentials, and ship with every outward action switched off; a test enforces both.
+
 ## Data-quality checks
 
 `route-radar verify` runs 85 checks on every build. Examples: no missing months; passengers recomputed from raw T-100 match the pipeline exactly; route revenue and cost tie to each airline's reported P&L to the dollar; parsed subsidy contracts sum to the DOT reports' own totals; subsidies only attach to contracted airport-hub routes; no published launch breaks a perimeter rule; cuts survive every overhead allocation; the site JSON equals the database; and the Route Checker in your browser reproduces the pipeline's numbers (tested in `pytest`).

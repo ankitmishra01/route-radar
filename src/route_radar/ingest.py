@@ -21,7 +21,7 @@ import duckdb
 import pandas as pd
 import requests
 
-from .config import DB1B_QUARTERS, PROCESSED, RAW, ROOT, T100_YEARS
+from .config import DATA_LAST_YEAR, DB1B_QUARTERS, PROCESSED, RAW, ROOT, T100_YEARS
 
 UA = {"User-Agent": "route-radar/0.1 (open research project)"}
 TRANSTATS = "https://www.transtats.bts.gov/DL_SelectFields.aspx?gnoyr_VQ={code}&QO_fu146_anzr=Nv4%20Pn44vr45"
@@ -166,7 +166,7 @@ def _form41(code: str, name: str, fields: list[str], years: range, force: bool) 
 
 
 def p52(force: bool = False) -> None:
-    _form41("FMK", "p52", P52_FIELDS, range(2020, 2027), force)
+    _form41("FMK", "p52", P52_FIELDS, range(2020, DATA_LAST_YEAR + 1), force)
 
 
 def eas(force: bool = False) -> None:
@@ -235,7 +235,7 @@ def t100_intl(force: bool = False) -> None:
     (RAW / "t100_intl").mkdir(parents=True, exist_ok=True)
     # 2018 on: Canada–US history for the transborder launch backtest (2018 = the last year
     # Statistics Canada published city-pair journeys)
-    for y in range(2018, 2027):
+    for y in range(2018, DATA_LAST_YEAR + 1):
         out = PROCESSED / f"intl_{y}.parquet"
         if out.exists() and not force:
             continue
@@ -307,7 +307,7 @@ def statcan_airports(force: bool = False) -> None:
 
 
 def p12(force: bool = False) -> None:
-    _form41("FMI", "p12", P12_FIELDS, range(2020, 2027), force)
+    _form41("FMI", "p12", P12_FIELDS, range(2020, DATA_LAST_YEAR + 1), force)
 
 
 # DB1B is aggregated to (itinerary airport chain, carriers, market) so that

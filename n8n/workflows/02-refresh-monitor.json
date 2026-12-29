@@ -1,0 +1,258 @@
+{
+  "id": "RRrefreshMonit01",
+  "name": "Route Radar · 02 refresh monitor",
+  "active": false,
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "15 * * * *"
+            }
+          ]
+        }
+      },
+      "name": "Every hour",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {},
+      "name": "Run by hand",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        160
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Refresh monitor: look at the latest run of the monthly refresh workflow and the published checks.\n// Public GitHub API (no token needed for a public repo); remembers the last run it reported on.\nconst H = this.helpers;\nconst runs = await H.httpRequest({ url: 'https://api.github.com/repos/ankitmishra01/route-radar/actions/workflows/refresh.yml/runs?per_page=1',\n  headers: { 'User-Agent': 'route-radar-n8n', Accept: 'application/vnd.github+json' }, json: true });\nconst run = (runs.workflow_runs || [])[0];\nif (!run) return [{ json: { status: 'no_runs' } }];\nconst memo = $getWorkflowStaticData('global');\nif (run.status !== 'completed') return [{ json: { status: 'running', run_id: run.id } }];\nif (memo.lastRunId === run.id) return [{ json: { status: 'already_reported', run_id: run.id } }];\nmemo.lastRunId = run.id;\nconst checks = await H.httpRequest({ url: 'https://ankitmishra01.github.io/route-radar/data/checks.json', json: true });\nconst failing = (checks.items || []).filter((x) => x[2] === 'CHECK').map((x) => ({ num: x[0], area: x[1] }));\nconst ok = run.conclusion === 'success' && checks.check === 0;\nreturn [{ json: { status: ok ? 'passed' : 'failed', run_id: run.id, run_url: run.html_url, conclusion: run.conclusion,\n  started: run.run_started_at, checks: { total: checks.n, pass: checks.pass, info: checks.info, failing: checks.check }, failing_checks: failing } }];\n"
+      },
+      "name": "Read the latest refresh run",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "return $input.all().filter((i) => [\"failed\"].includes(i.json.status));"
+      },
+      "name": "Refresh failed?",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        440,
+        -120
+      ]
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=The monthly data refresh of Route Radar, an open airline route model, did not pass. Run: {{ $json.run_url }} (conclusion: {{ $json.conclusion }}). Checks: {{ JSON.stringify($json.checks) }}. Failing checks: {{ JSON.stringify($json.failing_checks) }}.\n\nWrite a GitHub issue body in plain English, under 150 words: what failed (check numbers and areas), the most likely cause in one or two sentences, and the first thing to look at. Do not invent check names or numbers that are not listed above."
+      },
+      "name": "Triage the failure",
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.5,
+      "position": [
+        660,
+        -120
+      ]
+    },
+    {
+      "parameters": {
+        "model": "z-ai/glm-5.3:free",
+        "options": {
+          "temperature": 0.2
+        }
+      },
+      "name": "OpenRouter (free model)",
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenRouter",
+      "typeVersion": 1,
+      "position": [
+        660,
+        60
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const run = $('Read the latest refresh run').first().json;\nreturn [{ json: { title: `Monthly refresh needs attention (run ${run.run_id})`, body: `${$json.text}\\n\\n${run.run_url}\\n\\nWritten by the n8n refresh monitor.` } }];"
+      },
+      "name": "Issue text",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        -120
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.github.com/repos/ankitmishra01/route-radar/issues",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "githubApi",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Accept",
+              "value": "application/vnd.github+json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ title: $json.title, body: $json.body, labels: [\"bot\"] }) }}",
+        "options": {}
+      },
+      "name": "Open a GitHub issue",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1100,
+        -120
+      ],
+      "disabled": true
+    },
+    {
+      "parameters": {
+        "jsCode": "return $input.all().filter((i) => [\"passed\"].includes(i.json.status));"
+      },
+      "name": "Refresh passed?",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        440,
+        120
+      ]
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "RRmonthlyDigest1",
+          "mode": "id"
+        },
+        "options": {
+          "waitForSubWorkflow": false
+        }
+      },
+      "name": "Write the monthly digest",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        660,
+        220
+      ]
+    }
+  ],
+  "connections": {
+    "Every hour": {
+      "main": [
+        [
+          {
+            "node": "Read the latest refresh run",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run by hand": {
+      "main": [
+        [
+          {
+            "node": "Read the latest refresh run",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read the latest refresh run": {
+      "main": [
+        [
+          {
+            "node": "Refresh failed?",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Refresh passed?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Refresh failed?": {
+      "main": [
+        [
+          {
+            "node": "Triage the failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Triage the failure": {
+      "main": [
+        [
+          {
+            "node": "Issue text",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Issue text": {
+      "main": [
+        [
+          {
+            "node": "Open a GitHub issue",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Refresh passed?": {
+      "main": [
+        [
+          {
+            "node": "Write the monthly digest",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenRouter (free model)": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Triage the failure",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

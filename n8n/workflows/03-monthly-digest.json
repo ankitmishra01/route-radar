@@ -1,0 +1,146 @@
+{
+  "id": "RRmonthlyDigest1",
+  "name": "Route Radar · 03 monthly digest",
+  "active": false,
+  "nodes": [
+    {
+      "parameters": {
+        "inputSource": "passthrough"
+      },
+      "name": "When called or run by hand",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Monthly digest inputs: the headline numbers a short \"what changed\" note is written from.\nconst H = this.helpers;\nconst B = 'https://ankitmishra01.github.io/route-radar/data/';\nconst [teasers, ledger, meta, checks] = await Promise.all(['global/teasers.json', 'ledger/index.json', 'meta.json', 'checks.json']\n  .map((p) => H.httpRequest({ url: B + p, json: true })));\nconst book = ledger.books[ledger.books.length - 1];\nreturn [{ json: { generated: meta.generated, live_window: meta.windows.live, teasers,\n  forecast_book: { file: book.file, months_of_new_data: book.months_of_new_data, us_picks: (book.us || []).length,\n    us_hits: book.hits_us ?? null, canada_hits: book.hits_canada ?? null },\n  checks: { total: checks.n, failing: checks.check } } }];\n"
+      },
+      "name": "Collect this month's numbers",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=Here are this month's headline numbers from Route Radar, an open airline route model built on public data from 7 national sources: {{ JSON.stringify($json) }}\n\nWrite a plain, factual note of about 120 words on what the model shows this month: one or two of the likeliest new routes (with the estimated travellers a year), the forecast record (picks and hits so far), and that all automated checks passed or not. Use only numbers given above. No hype, no emojis, no hashtags. End with: ankitmishra01.github.io/route-radar"
+      },
+      "name": "Write the note",
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.5,
+      "position": [
+        440,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "model": "z-ai/glm-5.3:free",
+        "options": {
+          "temperature": 0.2
+        }
+      },
+      "name": "OpenRouter (free model)",
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenRouter",
+      "typeVersion": 1,
+      "position": [
+        440,
+        180
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const ym = new Date().toISOString().slice(0, 7);\nconst markdown = `# Route Radar, ${ym}\\n\\n${$json.text}\\n`;\nreturn [{ json: { file: `digest-${ym}.md`, markdown },\n  binary: { data: { data: Buffer.from(markdown).toString('base64'), mimeType: 'text/markdown', fileName: `digest-${ym}.md` } } }];"
+      },
+      "name": "Digest",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        660,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "write",
+        "fileName": "=/home/node/out/{{ $json.file }}",
+        "dataPropertyName": "data",
+        "options": {}
+      },
+      "name": "Save to n8n/out",
+      "type": "n8n-nodes-base.readWriteFile",
+      "typeVersion": 1,
+      "position": [
+        880,
+        0
+      ]
+    }
+  ],
+  "connections": {
+    "When called or run by hand": {
+      "main": [
+        [
+          {
+            "node": "Collect this month's numbers",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Collect this month's numbers": {
+      "main": [
+        [
+          {
+            "node": "Write the note",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Write the note": {
+      "main": [
+        [
+          {
+            "node": "Digest",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Digest": {
+      "main": [
+        [
+          {
+            "node": "Save to n8n/out",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenRouter (free model)": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Write the note",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

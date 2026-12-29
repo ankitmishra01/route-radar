@@ -1,0 +1,63 @@
+{
+  "id": "RRdataTool000001",
+  "name": "Route Radar · data tool (sub-workflow)",
+  "active": false,
+  "nodes": [
+    {
+      "parameters": {
+        "workflowInputs": {
+          "values": [
+            {
+              "name": "tool"
+            },
+            {
+              "name": "airline"
+            },
+            {
+              "name": "airport"
+            },
+            {
+              "name": "region"
+            }
+          ]
+        }
+      },
+      "name": "When called by a tool",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Route Radar data tool: one entry point, several read-only queries over the published site data.\n// Every answer is a short list read straight from https://ankitmishra01.github.io/route-radar/data/\nconst BASE = 'https://ankitmishra01.github.io/route-radar/data/';\nconst get = (path) => this.helpers.httpRequest({ url: BASE + path, json: true });\nconst BRANDS = { AA: 'American Airlines', DL: 'Delta Air Lines', UA: 'United Airlines', WN: 'Southwest Airlines',\n  AS: 'Alaska Airlines', B6: 'JetBlue', NK: 'Spirit Airlines', F9: 'Frontier Airlines', G4: 'Allegiant Air',\n  HA: 'Hawaiian Airlines', SY: 'Sun Country Airlines', MX: 'Breeze Airways', XP: 'Avelo Airlines' };\nconst inp = $input.first().json;\nconst tool = String(inp.tool || '').trim();\nconst norm = (s) => String(s || '').trim().toLowerCase();\nconst airline = norm(inp.airline), airport = String(inp.airport || '').trim().toUpperCase();\nconst region = norm(inp.region);\nconst brandMatch = (code) => !airline || norm(code) === airline || norm(BRANDS[code]).includes(airline);\nconst touches = (a, b) => !airport || a === airport || b === airport;\nconst pct = (x) => (x == null ? null : Math.round(x * 1000) / 10);\nconst SOURCE = 'Route Radar, ankitmishra01.github.io/route-radar';\nlet out;\n\nif (tool === 'best_new_routes') {\n  // world: ten likeliest new nonstops per region (pairs nobody flies today)\n  const I = await get('global/ideas.json');\n  const regs = I.regions.filter((r) => !region || norm(r.name).includes(region) || norm(r.key) === region);\n  out = { what: 'Likeliest new nonstop routes nobody flies today, by region',\n    columns: { travellers_a_year: 'estimated travellers a year if a regular nonstop ran',\n      chance_pct: 'share of comparable airport pairs that have a nonstop', miles: 'great-circle distance' },\n    regions_available: I.regions.map((r) => r.name),\n    results: regs.map((r) => ({ region: r.name, routes: r.rows.filter((x) => touches(x[0], x[1])).slice(0, 10)\n      .map((x) => ({ route: `${x[0]}-${x[1]}`, travellers_a_year: x[2], chance_pct: pct(x[3]), miles: x[4] })) })) };\n} else if (tool === 'us_launch_ideas') {\n  const N = await get('national.json');\n  const c = Object.fromEntries(N.launch_cols.map((k, i) => [k, i]));\n  const rows = N.launch.filter((r) => brandMatch(r[c.brand]) && touches(r[c.a], r[c.b])).slice(0, 10);\n  out = { what: 'US airline routes the model says an airline is most likely to launch (live window Oct 2025-Sep 2026)',\n    columns: { launch_chance_pct: 'model chance the airline starts the route within two years',\n      profit_chance_pct: 'chance the route makes money at its likely schedule', fare: 'average one-way fare, USD',\n      weekly: 'round trips a week assumed', miles: 'distance' },\n    results: rows.map((r) => ({ airline: BRANDS[r[c.brand]] || r[c.brand], route: `${r[c.a]}-${r[c.b]}`,\n      launch_chance_pct: pct(r[c.prob]), profit_chance_pct: pct(r[c.p_profit]), fare: r[c.fare], weekly: r[c.weekly], miles: r[c.dist] })) };\n} else if (tool === 'us_route_actions') {\n  const N = await get('national.json');\n  const c = Object.fromEntries(N.action_cols.map((k, i) => [k, i]));\n  const rows = N.actions.filter((r) => brandMatch(r[c.brand]) && touches(r[c.a], r[c.b]));\n  const counts = {};\n  rows.forEach((r) => { counts[r[c.action]] = (counts[r[c.action]] || 0) + 1; });\n  out = { what: 'What the model would do with routes US airlines fly today (keep, grow, reprice, cut ...)',\n    counts_by_action: counts,\n    results: rows.slice(0, 10).map((r) => ({ airline: BRANDS[r[c.brand]] || r[c.brand], route: `${r[c.a]}-${r[c.b]}`,\n      action: r[c.action], load_factor_pct: pct(r[c.lf]), break_even_load_factor_pct: pct(r[c.be_lf]), passengers: r[c.pax] })) };\n} else if (tool === 'canada_us_ideas') {\n  const T = await get('transborder.json');\n  const c = Object.fromEntries(T.picks.cols.map((k, i) => [k, i]));\n  const rows = T.picks.rows.filter((r) => (!airline || norm(r[c.best]).includes(airline)) && touches(r[c.us], r[c.ca])).slice(0, 10);\n  out = { what: 'Canada-US routes nobody flies nonstop today, likeliest first',\n    columns: { chance_pct: 'model chance the route gets a nonstop', best_airline: 'airline best placed to fly it',\n      last_flown_passengers_a_year: 'passengers when it last had a nonstop, if ever', miles: 'distance' },\n    results: rows.map((r) => ({ route: `${r[c.us]}-${r[c.ca]}`, cities: r[c.city_pair], chance_pct: pct(r[c.p]),\n      best_airline: r[c.best], last_flown_passengers_a_year: r[c.hist_pax], miles: r[c.dist] })) };\n} else if (tool === 'forecast_record') {\n  const [L, G] = await Promise.all([get('ledger/index.json'), get('ledger/global-index.json')]);\n  out = { what: 'Frozen, public forecast lists and how they are scoring (lists are never edited after release)',\n    us_and_canada: L.books.map((b) => ({ file: b.file, data_through: b.data_through_label, published: b.published, rule: b.rule,\n      months_of_new_data: b.months_of_new_data, us_picks: (b.us || []).length, us_hits: b.hits_us ?? null, canada_hits: b.hits_canada ?? null })),\n    world: G.books.map((b) => ({ file: b.file, published: b.published, rule: b.rule, picks: b.n, withdrawn: b.n_withdrawn,\n      hits: b.hits, still_pending: b.pending, sources_behind: b.sources_behind })) };\n} else if (tool === 'data_freshness') {\n  const [M, C] = await Promise.all([get('meta.json'), get('checks.json')]);\n  out = { what: 'How current the data is and whether the last refresh passed its checks',\n    generated: M.generated, live_window: M.windows.live, source_windows: M.global && M.global.windows,\n    checks: { total: C.n, pass: C.pass, info: C.info, failing: C.check } };\n} else {\n  out = { error: `unknown tool \"${tool}\"`, tools: ['best_new_routes', 'us_launch_ideas', 'us_route_actions',\n    'canada_us_ideas', 'forecast_record', 'data_freshness'] };\n}\nreturn [{ json: { source: SOURCE, ...out } }];\n"
+      },
+      "name": "Query published data",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        260,
+        0
+      ]
+    }
+  ],
+  "connections": {
+    "When called by a tool": {
+      "main": [
+        [
+          {
+            "node": "Query published data",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "callerPolicy": "workflowsFromSameOwner"
+  }
+}

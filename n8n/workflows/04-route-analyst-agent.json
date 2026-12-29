@@ -1,0 +1,598 @@
+{
+  "id": "RRanalystAgent01",
+  "name": "Route Radar · analyst agent (chat)",
+  "active": false,
+  "nodes": [
+    {
+      "parameters": {
+        "public": false,
+        "options": {}
+      },
+      "name": "Chat with Route Radar",
+      "type": "@n8n/n8n-nodes-langchain.chatTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        -200,
+        0
+      ],
+      "webhookId": "5b0d6a52-6f3e-4f0a-9a43-3c1d2e4f5a6b"
+    },
+    {
+      "parameters": {
+        "options": {
+          "systemMessage": "You are the Route Radar analyst. Answer questions about airline routes only from the tools, which read Route Radar's published data (US DOT, UK CAA, Eurostat and other national sources). Use IATA codes (Montreal = YUL, Toronto = YYZ, Vancouver = YVR). Quote the numbers the tools return, say what they mean in plain words, and never invent a figure. If a tool returns nothing relevant, say so. End with the source line: Route Radar, ankitmishra01.github.io/route-radar."
+        }
+      },
+      "name": "Route analyst",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 2,
+      "position": [
+        60,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "model": "z-ai/glm-5.3:free",
+        "options": {
+          "temperature": 0.2
+        }
+      },
+      "name": "OpenRouter (free model)",
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenRouter",
+      "typeVersion": 1,
+      "position": [
+        -260,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "contextWindowLength": 6
+      },
+      "name": "Conversation memory",
+      "type": "@n8n/n8n-nodes-langchain.memoryBufferWindow",
+      "typeVersion": 1.3,
+      "position": [
+        -80,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "name": "best_new_routes",
+        "description": "Likeliest new nonstop routes nobody flies today, worldwide, by region (Africa, South Asia, Middle East, East Asia, Europe, Latin America, North America, Oceania). Optional region name and airport IATA code.",
+        "workflowId": {
+          "__rl": true,
+          "value": "RRdataTool000001",
+          "mode": "id"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "tool": "best_new_routes",
+            "airline": "",
+            "airport": "={{ $fromAI('airport', `Three-letter IATA airport code, e.g. YUL. Empty for none.`, 'string') }}",
+            "region": "={{ $fromAI('region', `Region name, e.g. Europe or Oceania. Empty for all regions.`, 'string') }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "tool",
+              "displayName": "tool",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "airline",
+              "displayName": "airline",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "airport",
+              "displayName": "airport",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "region",
+              "displayName": "region",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        }
+      },
+      "name": "best_new_routes",
+      "type": "@n8n/n8n-nodes-langchain.toolWorkflow",
+      "typeVersion": 2.1,
+      "position": [
+        -200,
+        260
+      ]
+    },
+    {
+      "parameters": {
+        "name": "us_launch_ideas",
+        "description": "Routes a US airline is most likely to launch next, with launch and profit chances. Optional airline (name or code, e.g. 'Breeze' or 'MX') and airport IATA code.",
+        "workflowId": {
+          "__rl": true,
+          "value": "RRdataTool000001",
+          "mode": "id"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "tool": "us_launch_ideas",
+            "airline": "={{ $fromAI('airline', `Airline name or two-letter code. Empty for all airlines.`, 'string') }}",
+            "airport": "={{ $fromAI('airport', `Three-letter IATA airport code, e.g. YUL. Empty for none.`, 'string') }}",
+            "region": ""
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "tool",
+              "displayName": "tool",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "airline",
+              "displayName": "airline",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "airport",
+              "displayName": "airport",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "region",
+              "displayName": "region",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        }
+      },
+      "name": "us_launch_ideas",
+      "type": "@n8n/n8n-nodes-langchain.toolWorkflow",
+      "typeVersion": 2.1,
+      "position": [
+        -20,
+        260
+      ]
+    },
+    {
+      "parameters": {
+        "name": "us_route_actions",
+        "description": "What the model would do with routes US airlines fly today (keep, grow, reprice, cut). Optional airline and airport IATA code.",
+        "workflowId": {
+          "__rl": true,
+          "value": "RRdataTool000001",
+          "mode": "id"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "tool": "us_route_actions",
+            "airline": "={{ $fromAI('airline', `Airline name or two-letter code. Empty for all airlines.`, 'string') }}",
+            "airport": "={{ $fromAI('airport', `Three-letter IATA airport code, e.g. YUL. Empty for none.`, 'string') }}",
+            "region": ""
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "tool",
+              "displayName": "tool",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "airline",
+              "displayName": "airline",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "airport",
+              "displayName": "airport",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "region",
+              "displayName": "region",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        }
+      },
+      "name": "us_route_actions",
+      "type": "@n8n/n8n-nodes-langchain.toolWorkflow",
+      "typeVersion": 2.1,
+      "position": [
+        160,
+        260
+      ]
+    },
+    {
+      "parameters": {
+        "name": "canada_us_ideas",
+        "description": "Canada-US routes with no nonstop today, likeliest first, with the airline best placed to fly them. Optional airline (e.g. 'Air Canada', 'Porter') and airport IATA code (e.g. YUL for Montreal).",
+        "workflowId": {
+          "__rl": true,
+          "value": "RRdataTool000001",
+          "mode": "id"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "tool": "canada_us_ideas",
+            "airline": "={{ $fromAI('airline', `Airline name or two-letter code. Empty for all airlines.`, 'string') }}",
+            "airport": "={{ $fromAI('airport', `Three-letter IATA airport code, e.g. YUL. Empty for none.`, 'string') }}",
+            "region": ""
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "tool",
+              "displayName": "tool",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "airline",
+              "displayName": "airline",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "airport",
+              "displayName": "airport",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "region",
+              "displayName": "region",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        }
+      },
+      "name": "canada_us_ideas",
+      "type": "@n8n/n8n-nodes-langchain.toolWorkflow",
+      "typeVersion": 2.1,
+      "position": [
+        340,
+        260
+      ]
+    },
+    {
+      "parameters": {
+        "name": "forecast_record",
+        "description": "The frozen, public forecast lists and how many picks have come true so far.",
+        "workflowId": {
+          "__rl": true,
+          "value": "RRdataTool000001",
+          "mode": "id"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "tool": "forecast_record",
+            "airline": "",
+            "airport": "",
+            "region": ""
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "tool",
+              "displayName": "tool",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "airline",
+              "displayName": "airline",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "airport",
+              "displayName": "airport",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "region",
+              "displayName": "region",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        }
+      },
+      "name": "forecast_record",
+      "type": "@n8n/n8n-nodes-langchain.toolWorkflow",
+      "typeVersion": 2.1,
+      "position": [
+        520,
+        260
+      ]
+    },
+    {
+      "parameters": {
+        "name": "data_freshness",
+        "description": "How current the data is (latest months per source) and whether the last refresh passed its checks.",
+        "workflowId": {
+          "__rl": true,
+          "value": "RRdataTool000001",
+          "mode": "id"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "tool": "data_freshness",
+            "airline": "",
+            "airport": "",
+            "region": ""
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "tool",
+              "displayName": "tool",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "airline",
+              "displayName": "airline",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "airport",
+              "displayName": "airport",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "region",
+              "displayName": "region",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        }
+      },
+      "name": "data_freshness",
+      "type": "@n8n/n8n-nodes-langchain.toolWorkflow",
+      "typeVersion": 2.1,
+      "position": [
+        700,
+        260
+      ]
+    }
+  ],
+  "connections": {
+    "Chat with Route Radar": {
+      "main": [
+        [
+          {
+            "node": "Route analyst",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenRouter (free model)": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Route analyst",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Conversation memory": {
+      "ai_memory": [
+        [
+          {
+            "node": "Route analyst",
+            "type": "ai_memory",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "best_new_routes": {
+      "ai_tool": [
+        [
+          {
+            "node": "Route analyst",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "us_launch_ideas": {
+      "ai_tool": [
+        [
+          {
+            "node": "Route analyst",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "us_route_actions": {
+      "ai_tool": [
+        [
+          {
+            "node": "Route analyst",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "canada_us_ideas": {
+      "ai_tool": [
+        [
+          {
+            "node": "Route analyst",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "forecast_record": {
+      "ai_tool": [
+        [
+          {
+            "node": "Route analyst",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "data_freshness": {
+      "ai_tool": [
+        [
+          {
+            "node": "Route analyst",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

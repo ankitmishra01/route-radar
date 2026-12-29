@@ -9,7 +9,11 @@ RAW = ROOT / "data" / "raw"
 PROCESSED = ROOT / "data" / "processed"
 SITE_DATA = ROOT / "site" / "data"
 
-T100_YEARS = list(range(2018, 2027))  # 2018 gives the 2021 backtest window two full prior years
+# Last calendar year of BTS data fetched (T-100, T-100 International, Form 41). One constant, so the
+# year rollover is a one-line change: raise it once BTS publishes the first month of the next year
+# (the n8n release watcher in n8n/ flags when that happens).
+DATA_LAST_YEAR = 2026
+T100_YEARS = list(range(2018, DATA_LAST_YEAR + 1))  # 2018 gives the 2021 backtest window two full prior years
 
 # Operators credited to a brand from DB1B tickets are capacity-purchase (contract) regionals only.
 # Independent airlines that sell seats through a codeshare (Cape Air 9K with JetBlue, Silver 3M,
