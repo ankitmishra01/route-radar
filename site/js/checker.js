@@ -422,7 +422,7 @@ function economicsBlock(D, o, p, ctx = {}) {
     <dt>Schedule</dt><dd>${sched}${floor ? ` (the minimum Route Radar costs; demand is about ${perFlightText(o.pax / (2 * 52 * o.weekly))})` : ""}</dd>
     <dt>Aircraft</dt><dd>${fmtInt(o.gauge)} seats (average for ${name})</dd>
     <dt>Seats a year</dt><dd>${fmtInt(o.seats)}</dd>
-    <dt>Passengers a year</dt><dd>${fmtInt(o.pax)}</dd>
+    <dt>Passengers a year</dt><dd>${fmtInt(o.pax)}${o.paxLo != null ? ` <span class="small">(80% range ${fmtInt(Math.round(o.paxLo / 100) * 100)} to ${fmtInt(Math.round(o.paxHi / 100) * 100)})</span>` : ""}</dd>
     <dt>Seats filled</dt><dd>${fmtPct(o.lf)} <span class="small">(${name} usually fills ${fmtPct(usual)})</span></dd>
     <dt>Revenue a year</dt><dd>${fmtMoney(o.rev)}</dd>
     <dt>Operating cost a year</dt><dd>${fmtMoney(o.cost)}</dd>

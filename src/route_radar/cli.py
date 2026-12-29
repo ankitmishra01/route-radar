@@ -6,7 +6,7 @@ import argparse
 
 def main() -> None:
     p = argparse.ArgumentParser(prog="route-radar")
-    p.add_argument("step", choices=["ingest", "build", "export", "verify", "all"])
+    p.add_argument("step", choices=["ingest", "build", "evaluate", "export", "verify", "all"])
     p.add_argument("--force", action="store_true", help="re-download / rebuild")
     p.add_argument("--refresh", action="store_true",
                    help="re-download the latest year of each source (monthly refresh) and keep the rest")
@@ -26,6 +26,14 @@ def main() -> None:
         from . import pipeline
 
         pipeline.build()
+    if a.step == "evaluate":  # re-run only the evaluation on the stored candidate tables (build runs it too)
+        from . import db, evaluation
+
+        with db.connect() as con:
+            res = evaluation.from_duckdb(con)
+        from .pipeline import _fingerprint
+
+        db.update_meta(evaluation=res, data_fingerprint=_fingerprint())
     if a.step in ("export", "all"):
         from . import export
 

@@ -111,6 +111,15 @@ def connect(read_only: bool = True) -> duckdb.DuckDBPyConnection:
     return duckdb.connect(str(DB_PATH), read_only=read_only, config=DETERMINISTIC)
 
 
+def update_meta(**fields: object) -> None:
+    """Replace keys in the stored meta JSON (used by `route-radar evaluate`)."""
+    m = meta()
+    m.update(fields)
+    with connect(read_only=False) as con:
+        con.execute("DELETE FROM meta")
+        con.execute("INSERT INTO meta VALUES (?)", [json.dumps(m, default=float)])
+
+
 def meta() -> dict:
     with connect() as con:
         return json.loads(con.execute("SELECT json FROM meta").fetchone()[0])

@@ -10,6 +10,7 @@ needs_db = pytest.mark.skipif(not DB.exists(), reason="needs the built database"
 @needs_db
 def test_launch_rule():
     import duckdb
+
     from route_radar.ledger import _launched
     con = duckdb.connect(str(DB), read_only=True)
     # a route an airline started inside the data: its first regular month is found, and later than `after`
@@ -52,6 +53,7 @@ def test_global_ledger_frozen_and_scored(tmp_path, monkeypatch):
 def test_global_withdrawn_pick_not_counted(tmp_path):
     """A pick found to fly already is kept, marked withdrawn, and counts in neither n nor hits."""
     import json
+
     from route_radar.ledger import run_global
     led = tmp_path / "ledger"; led.mkdir()
     g = tmp_path / "global"; g.mkdir()
@@ -72,6 +74,7 @@ def test_global_withdrawn_pick_not_counted(tmp_path):
 def test_global_ledger_not_frozen_by_accident(tmp_path, monkeypatch):
     """A new data year alone does not publish a new world list."""
     import json
+
     from route_radar.ledger import run_global
     monkeypatch.delenv("FREEZE_WORLD_LIST", raising=False)
     g = tmp_path / "global"; g.mkdir()
@@ -84,6 +87,7 @@ def test_global_ledger_not_frozen_by_accident(tmp_path, monkeypatch):
 def test_global_ledger_old_window_cannot_score(tmp_path):
     """A count from a window that starts in the base year (Eurostat 2024) is not a hit; a newer one is."""
     import json
+
     from route_radar.ledger import run_global
     led = tmp_path / "ledger"; led.mkdir()
     g = tmp_path / "global"; g.mkdir()

@@ -198,11 +198,16 @@ export function sizeRoute(D, b, f, dist, opts = {}) {
   const cann = (opts.brandOdRev || 0) * prof.k_rev;
   const netMargin = rev - c.cost - (1 - (D.meta.recapture_resale ?? 0.5)) * cann;
   // chance of making money: share of past launches with a similar estimated margin that made money
+  // 80% split-conformal range on passengers (pipeline.py pax_interval): estimate x exp(quantiles of
+  // past log errors), before the seat cap
+  const pi = D.meta.pax_interval?.live;
+  const uncapped = basePax * Math.pow(fare / baseFare, elasticity);
+  const paxLo = pi ? uncapped * Math.exp(pi.lo) : null, paxHi = pi ? uncapped * Math.exp(pi.hi) : null;
   const pc = D.meta.profit_calibration;
   const mpct = (rev - c.cost) / rev;
   const pProfit = pc ? 1 / (1 + Math.exp(-(pc.a + pc.b * Math.min(Math.max(mpct, pc.clip[0]), pc.clip[1])))) : null;
   return {
-    cann, netMargin, pProfit, mph: (rev - c.cost) / (c.hrs * seats / gauge), demandAdj, fareAdj,
+    cann, netMargin, pProfit, paxLo, paxHi, mph: (rev - c.cost) / (c.hrs * seats / gauge), demandAdj, fareAdj,
     pax, seats, fare, baseFare, basePax, rev, cost: c.cost, margin: rev - c.cost, mpct: (rev - c.cost) / rev,
     weekly, gauge, lf: pax / seats, cps: c.cost / seats, seatCps: c.seatCps, paxCost: c.paxCost, hrs: c.hrs,
     beLf: c.seatCps / (fare - c.paxCost),            // share of seats that must sell at this fare

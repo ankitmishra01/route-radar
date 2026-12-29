@@ -68,7 +68,7 @@ def _transtats(code: str, year: int, fields: list[str], dest: Path, tries: int =
             html = s.get(url, timeout=120).text
 
             def hidden(name: str) -> str:
-                m = re.search(rf'name="{name}"[^>]*value="([^"]*)"', html)
+                m = re.search(rf'name="{name}"[^>]*value="([^"]*)"', html)  # noqa: B023 - used in this iteration
                 return m.group(1) if m else ""
 
             data = {
@@ -79,13 +79,13 @@ def _transtats(code: str, year: int, fields: list[str], dest: Path, tries: int =
                 "cboGeography": "All", "cboYear": str(year), "cboPeriod": "All",
                 "btnDownload": "Download",
             }
-            data.update({f: "on" for f in fields})
+            data.update(dict.fromkeys(fields, "on"))
             r = s.post(url, data=data, timeout=900)
             if r.status_code == 200 and r.content[:2] == b"PK":
                 dest.write_bytes(r.content)
                 return dest
             raise RuntimeError(f"HTTP {r.status_code}, {r.headers.get('content-type')}")
-        except Exception as e:  # noqa: BLE001 - retry any network failure
+        except Exception as e:
             _log(f"{code} {year} attempt {attempt} failed: {e}")
             time.sleep(5 * attempt)
     raise RuntimeError(f"TranStats download failed: {code} {year}")
@@ -105,10 +105,10 @@ def _download(url: str, dest: Path, label: str, tries: int = 5) -> None:
                     for chunk in r.iter_content(1 << 20):
                         f.write(chunk)
             if expected and part.stat().st_size != expected:
-                raise IOError(f"got {part.stat().st_size} of {expected} bytes")
+                raise OSError(f"got {part.stat().st_size} of {expected} bytes")
             part.replace(dest)
             return
-        except Exception as e:  # noqa: BLE001 - retry any network failure
+        except Exception as e:
             _log(f"{label}: attempt {attempt} failed: {e}")
             part.unlink(missing_ok=True)
             time.sleep(10 * attempt)
@@ -184,8 +184,8 @@ def eas(force: bool = False) -> None:
 def _eas_parse() -> None:
     """Rows of the DOT tables -> eas.parquet (airport code, hubs, carrier, annual subsidy).
     A row is a contract line: it has a '$' subsidy and a 3-character airport code."""
-    import pdfplumber
     import pandas as pd
+    import pdfplumber
     rows = []
     for pdf_path in sorted((RAW / "eas").glob("eas_*.pdf")):
         with pdfplumber.open(pdf_path) as pdf:
@@ -391,12 +391,33 @@ def airports(force: bool = False) -> None:
     _log("airports: done")
 
 
-def write_manifest() -> None:
+def _sha256(path: Path, chunk: int = 1 << 20) -> str:
+    import hashlib
+
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        while block := f.read(chunk):
+            h.update(block)
+    return h.hexdigest()
+
+
+def write_manifest() -> dict:
+    """Lineage record for every processed input: rows, bytes, SHA-256 and modification time, plus one
+    fingerprint over all of them. The build stamps the fingerprint into meta, so any published number
+    can be tied to the exact input files it came from."""
+    import hashlib
+
     con = duckdb.connect()
-    manifest = {}
+    files = {}
     for p in sorted(PROCESSED.glob("*.parquet")):
-        manifest[p.name] = con.execute(f"SELECT count(*) FROM '{p}'").fetchone()[0]
+        st = p.stat()
+        files[p.name] = {"rows": con.execute(f"SELECT count(*) FROM '{p}'").fetchone()[0], "bytes": st.st_size,
+                         "sha256": _sha256(p),
+                         "modified": dt.datetime.fromtimestamp(st.st_mtime, dt.UTC).isoformat(timespec="seconds")}
+    fp = hashlib.sha256("".join(f"{k}:{v['sha256']}\n" for k, v in files.items()).encode()).hexdigest()
+    manifest = {"fingerprint": fp, "n_files": len(files), "files": files}
     (PROCESSED / "manifest.json").write_text(json.dumps(manifest, indent=2))
+    return manifest
 
 
 def cpi_airfare(force: bool = False) -> None:
@@ -506,8 +527,9 @@ def global_sources(force: bool = False) -> None:
                      ("dgca", dgca.fetch), ("taiwan_caa", taiwan_caa.fetch), ("uk_caa monthly", uk_caa.fetch_months)):
         _log(f"global: {name}")
         fn(force)
-    from .sources import wiki_routes
     import json as _json
+
+    from .sources import wiki_routes
     ga = ROOT / "site" / "data" / "global" / "airports.json"
     if ga.exists():
         _log("global: wiki_routes")

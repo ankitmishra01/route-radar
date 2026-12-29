@@ -8,8 +8,23 @@ import numpy as np
 import pandas as pd
 
 from . import canada_airports, db, ledger
-from .config import (AIRPORT_RULES, TURBOPROPS, BRANDS, CUT_LF_GAP, CUT_PROB_Q, LIVE_YEAR, MIN_WEEKLY_RT, PROCESSED, SITE_DATA, TEST_YEAR,
-                     DB1B_QUARTERS, PERIMETER, SLOT_AIRPORTS, Window, canon_src)
+from .config import (
+    AIRPORT_RULES,
+    BRANDS,
+    CUT_LF_GAP,
+    CUT_PROB_Q,
+    DB1B_QUARTERS,
+    LIVE_YEAR,
+    MIN_WEEKLY_RT,
+    PERIMETER,
+    PROCESSED,
+    SITE_DATA,
+    SLOT_AIRPORTS,
+    TEST_YEAR,
+    TURBOPROPS,
+    Window,
+    canon_src,
+)
 
 # Approximate maximum published ranges (statute miles, typical 2-class
 # configuration). Real-world range with full payload is lower; the checker
@@ -76,7 +91,7 @@ def _write(name: str, obj) -> int:
 def run() -> None:
     con = db.connect()
     meta = db.meta()
-    q = lambda sql: con.execute(sql).df()  # noqa: E731
+    q = lambda sql: con.execute(sql).df()
 
     econ = q(f"SELECT * FROM route_economics WHERE window_year = {LIVE_YEAR} AND regular")
     trims = q("SELECT brand, a, b, season_verdict, trim_months, flown_months FROM seasonal_trims")
@@ -310,6 +325,8 @@ def run() -> None:
         "generated": dt.date.today().isoformat(),
         "windows": meta["windows"],
         "backtest": meta["backtest"],
+        "evaluation": meta.get("evaluation"),
+        "data_fingerprint": meta.get("data_fingerprint"),
         "p_at_20": pk20,
         "models": meta["models"],
         "pax_model": meta["pax_model"],
@@ -321,7 +338,9 @@ def run() -> None:
         "folds": meta["folds"],
         "fare_cpi": cpi,
         "effects": meta["effects"],
+        "effects_diagnostics": meta.get("effects_diagnostics"),
         "sizing_backtest": meta["sizing_backtest"],
+        "pax_interval": meta.get("pax_interval"),
         "profit_calibration": meta["profit_calibration"],
         "recapture_resale": meta["recapture_resale"],
         "slot_airports": sorted(SLOT_AIRPORTS),
@@ -353,8 +372,8 @@ def run() -> None:
     transborder = {
         "windows": tbm["windows"], "totals": tbm["totals"], "coef": tbm["coef"], "feature_text": tbm["feature_text"],
         "statcan_unmatched": tbm["statcan_unmatched"],
-        "folds": [{k: v for k, v in f.items()} for f in tbm["folds"]],
-        "brands": [[r.brand, r.brand_name, _r(getattr(r, "_3")), _r(getattr(r, "_4"))] for r in
+        "folds": [dict(f.items()) for f in tbm["folds"]],
+        "brands": [[r.brand, r.brand_name, _r(r._3), _r(r._4)] for r in
                    q("SELECT * FROM transborder_brands").itertuples()],
         "routes": {"cols": ["us", "ca", "pax", "seats", "lf", "months", "pax_before", "dist", "carriers"],
                    "rows": [[r.us, r.ca, _r(r.pax), _r(r.seats), _r(r.pax / r.seats, 3) if r.seats else None, int(r.months),
@@ -390,6 +409,9 @@ def run() -> None:
     from . import export_global
     acc = export_global.run()
     gled = ledger.run_global(SITE_DATA)
+    from . import model_cards
+
+    model_cards.write()
     print(f"[export] global ledger: {sum(b['n'] for b in gled['books'])} frozen region picks, "
           f"{'pending' if gled['books'] and gled['books'][0]['pending'] else 'scored'}")
     print(f"[export] global: {acc['training_routes']:,} training routes, {acc['pairs_scored']:,} pairs scored")
@@ -441,7 +463,7 @@ def forecast_data(con, site_data=SITE_DATA) -> dict:
     brands = [a["brand"] for a in meta["airlines"]]
     bt = meta["backtest"]
     test_w, out_w = bt["launch"]["test_window"], bt["launch"]["outcome_window"]
-    pair = lambda a, b: {"a": a, "b": b, "ca": city.get(a, a), "cb": city.get(b, b)}  # noqa: E731
+    pair = lambda a, b: {"a": a, "b": b, "ca": city.get(a, a), "cb": city.get(b, b)}
 
     # ----- past round -----
     top = con.execute("SELECT brand, a, b, dist, score, label, kind FROM backtest_top WHERE rank = 1").df()
@@ -490,7 +512,7 @@ def forecast_data(con, site_data=SITE_DATA) -> dict:
     wq = sorted(((-p, R["key"], a, b, R["name"], pax, p) for R in ideas["regions"] for a, b, pax, p, _d, *_ in R["rows"]))
     wrule = (f"a covering source counts at least {GLOBAL_MIN_PAX:,} passengers a year on the pair, "
              f"in a year after {ideas['year']}")
-    for _, key, a, b, rname, pax, p in _one_each(wq, lambda t: t[1], FC_OPEN_WORLD):
+    for _, _key, a, b, rname, pax, p in _one_each(wq, lambda t: t[1], FC_OPEN_WORLD):
         open_q.append({"id": f"W-{a}-{b}", "kind": "world", "region": rname, **pair(a, b), "model": p, "pax": pax,
                        "rule": f"Yes if {wrule} (the rule the world pick lists are frozen with).",
                        "check": f"Checked when a source publishes passenger counts for {ideas['year'] + 1} or later. "

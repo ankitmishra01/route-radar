@@ -4,7 +4,6 @@ PAS_CRD measure (passengers carried, arrivals plus departures on the pair)."""
 from __future__ import annotations
 
 import gzip
-import io
 
 import pandas as pd
 import requests

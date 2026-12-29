@@ -21,7 +21,5 @@ def icao_to_iata() -> dict[str, str]:
     out = {}
     # prefer the explicit ICAO code, then the GPS code, then the OurAirports ident
     for col in ("ident", "gps_code", "icao_code"):
-        for k, v in zip(df[col], df.iata_code):
-            if len(k) == 4:
-                out[k] = v
+        out.update({k: v for k, v in zip(df[col], df.iata_code) if len(k) == 4})
     return {**out, **ICAO_FIX}

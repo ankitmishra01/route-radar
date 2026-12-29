@@ -10,8 +10,17 @@ from __future__ import annotations
 import duckdb
 import pandas as pd
 
+from .config import (
+    ABSENT_MAX_DEPS,
+    BRANDS,
+    CONTRACT_REGIONALS,
+    PROCESSED,
+    REG_MIN_MONTHS,
+    REG_MONTHLY_DEPS,
+    Window,
+    canon_src,
+)
 from .db import DETERMINISTIC
-from .config import canon_src, BRANDS, CONTRACT_REGIONALS, PROCESSED, REG_MIN_MONTHS, REG_MONTHLY_DEPS, ABSENT_MAX_DEPS, Window
 
 
 def _con() -> duckdb.DuckDBPyConnection:

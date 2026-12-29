@@ -12,7 +12,8 @@ import numpy as np
 import pandas as pd
 from sklearn.ensemble import HistGradientBoostingRegressor
 
-from . import features_global as fg, observed
+from . import features_global as fg
+from . import observed
 from .config import RAW
 from .sources.airport_codes import IATA_FIX
 from .sources.names import airports

@@ -590,7 +590,12 @@ function initMethod(D) {
     <li>A first nonstop flight: travel between the two airports grows by about <b>${fmtPct(Math.expm1(e.stimulation.effect))}</b> (likely range ${fmtPct(Math.expm1(e.stimulation.lo))}–${fmtPct(Math.expm1(e.stimulation.hi))}, from ${fmtInt(e.stimulation.n_treated)} real cases).</li>
     <li>One more airline on a route: travel grows ${fmtPct(Math.expm1(e.entry_pax_any.effect))} and fares fall about ${fmtPct(-Math.expm1(e.entry_fares_any.effect))}.</li>
   </ul>
-  <p>These are patterns, not experiments, because airlines choose where to fly. They are used because they made the estimates closer to what really happened.</p>
+  <p>These are patterns, not experiments, because airlines choose where to fly. They are used because they made the estimates closer to what really happened.${(() => {
+    const sp = m.effects_diagnostics?.by_span; if (!sp) return "";
+    const k = Object.keys(sp).sort().pop(), v = sp[k];
+    return ` They are pooled over ${Object.keys(sp).length} periods and shrink over time: over ${esc(k.replace("->", "–"))} alone, a first nonstop added about ${fmtPct(Math.expm1(v.stimulation.effect))} and one more airline changed fares by ${fmtPct(Math.expm1(v.entry_fares_any.effect), 1)} (<a href="validation.html#v-unc">checks</a>).`;
+  })()}</p>
+  <p>${m.pax_interval ? `Every passenger estimate for a new US route comes with an 80% range set by how wrong the same method was on past launches; on launches it had never seen, the range held the real number ${fmtPct(m.pax_interval.test.coverage)} of the time.` : ""}</p>
 
   <h3 id="m-sure">3. How sure is each estimate?</h3>
   <p>We sized the ${fmtInt(sb.n)} routes airlines really launched after ${esc(m.windows.test)} and compared with what they carried. On a typical route the estimate was close (${fmtPct(Math.abs(Math.expm1(-sb.median_log_err)))} ${sb.median_log_err > 0 ? "too low" : "too high"}), but single routes vary a lot: only ${fmtPct(sb.within_1_5x)} landed within a factor of 1.5 of the real number (two-thirds to one and a half times). Routes we said would make money did so ${fmtPct(sb.profitable_when_predicted)} of the time; routes we said would lose money made money only ${fmtPct(sb.profitable_when_not_predicted)} of the time.</p>

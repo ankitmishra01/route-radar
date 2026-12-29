@@ -10,11 +10,38 @@ import json
 import numpy as np
 import pandas as pd
 
-from . import costs, db, demand, economics, effects, features, network, transborder
-from .config import (BRANDS, FOLDS, HORIZON, LIVE_YEAR, MIN_WEEKLY_RT, PROCESSED, RECAPTURE_RESALE, TEST_YEAR,
-                     TRAIN_YEARS, Window)
-from .model import (EXIT_INTUITION, EXIT_PHRASES, LAUNCH_INTUITION, LAUNCH_PHRASES, RouteModel,
-                    gbm_benchmark, metrics, precision_at_k, reasons)
+from . import conformal, costs, db, demand, economics, effects, evaluation, features, network, transborder
+from .config import (
+    BRANDS,
+    FOLDS,
+    HORIZON,
+    LIVE_YEAR,
+    MIN_WEEKLY_RT,
+    PROCESSED,
+    RECAPTURE_RESALE,
+    TEST_YEAR,
+    TRAIN_YEARS,
+    Window,
+)
+from .model import (
+    EXIT_INTUITION,
+    EXIT_PHRASES,
+    LAUNCH_INTUITION,
+    LAUNCH_PHRASES,
+    RouteModel,
+    gbm_benchmark,
+    metrics,
+    precision_at_k,
+    reasons,
+)
+
+
+def _fingerprint() -> dict:
+    """The input-data fingerprint from data/processed/manifest.json (written by ingest), refreshed if stale."""
+    from .ingest import write_manifest
+
+    m = write_manifest()
+    return {"sha256": m["fingerprint"], "n_files": m["n_files"]}
 
 
 def _log(msg: str) -> None:
@@ -189,6 +216,10 @@ def build() -> None:
                                 for n in ("model", "baseline", "random", "gbm")}}
     pak = pd.concat(pak_rows, ignore_index=True)
 
+    # ---------- evaluation with uncertainty (evaluation.py): intervals, calibration, ablations, challenger ----------
+    _log("evaluation: bootstrap intervals, calibration, ablations, challenger")
+    evaluation_res = evaluation.evaluate(L, E, labelled)
+
     # ---------- live: train on all labelled windows, score LIVE_YEAR ----------
     models = {}
     live = {}
@@ -204,7 +235,14 @@ def build() -> None:
         live[kind] = (cur, m, phrases)
 
     # ---------- market effects measured from history (effects.py) ----------
-    eff = effects.measure(od_all, win, [(2021, 2023), (2022, 2024), (2024, 2026)])
+    eff_spans = [(2021, 2023), (2022, 2024), (2024, 2026)]
+    eff = effects.measure(od_all, win, eff_spans)
+    eff_diag = effects.diagnostics(od_all, win, eff_spans)
+    if eff_diag["pre_trend"]:
+        pt = eff_diag["pre_trend"]
+        _log(f"  pre-trend ({pt['lead_span']} for pairs treated in {pt['span']}): stimulation lead "
+             f"{pt['stimulation_lead']['effect']:+.3f}, fare lead {pt['entry_fares_lead']['effect']:+.3f}; "
+             f"permutation p {eff_diag['permutation_p']}")
     _log("  market effects: " + "; ".join(f"{k} {v['effect']:+.3f} [{v['lo']:+.3f}, {v['hi']:+.3f}] n={v['n_treated']}"
                                          for k, v in eff.items() if isinstance(v, dict)))
 
@@ -293,6 +331,29 @@ def build() -> None:
     sizing_bt["chosen"] = best_var
     da, fa = {"plain": (False, False), "demand_adj": (True, False), "demand_fare_adj": (True, True)}[best_var]
     _log(f"  sizing variant used live: {best_var}")
+
+    # ---------- split-conformal passenger range (conformal.py) ----------
+    # Calibrate on the launches of an earlier window (sized with that window's data, checked against
+    # what they carried two years later), then measure coverage on the test window's launches, which
+    # the calibration never saw. The live range pools both windows.
+    def size_errors(y: int) -> np.ndarray:
+        P_y = window_params(y, E[E.window == y])
+        got = econ[(econ.window == y + HORIZON) & econ.regular][["brand", "a", "b", "pax"]]
+        z_y = size(L[(L.window == y) & (L.label == 1)], P_y, da, fa).merge(got, on=["brand", "a", "b"], suffixes=("", "_act"))
+        return np.log(z_y.pax / z_y.est_pax).to_numpy()
+
+    cal_year = TEST_YEAR - HORIZON
+    e_cal, e_test = size_errors(cal_year), size_errors(TEST_YEAR)
+    q_lo, q_hi = conformal.band(e_cal, 0.8)
+    l_lo, l_hi = conformal.band(np.r_[e_cal, e_test], 0.8)
+    pax_interval = {
+        "target": 0.8, "method": "split conformal, equal tails, (n+1) finite-sample correction, on log(actual/estimate)",
+        "calibration": {"window": cal_year, "n": int(np.isfinite(e_cal).sum()), "lo": q_lo, "hi": q_hi},
+        "test": {"window": TEST_YEAR, "n": int(np.isfinite(e_test).sum()), "coverage": conformal.covered(e_test, q_lo, q_hi)},
+        "live": {"n": int(np.isfinite(e_cal).sum() + np.isfinite(e_test).sum()), "lo": l_lo, "hi": l_hi},
+    }
+    _log(f"  passenger range: calibrated on {cal_year} launches [{q_lo:+.2f}, {q_hi:+.2f}] log error; "
+         f"covers {pax_interval['test']['coverage']:.0%} of {TEST_YEAR} launches (target 80%)")
 
     E_live = E[E.window == LIVE_YEAR]
     P_live = window_params(LIVE_YEAR, E_live)
@@ -402,7 +463,9 @@ def build() -> None:
                        "note": "direct cost per airborne hour = exp(a + b*ln(seats per departure)), Form 41 P-5.2"},
         "airtime": {"c": airtime[0], "k": airtime[1], "note": "airborne hours per departure = c + k*miles"},
         "effects": eff,
+        "effects_diagnostics": eff_diag,
         "sizing_backtest": sizing_bt,
+        "pax_interval": pax_interval,
         "profit_calibration": profit_cal,
         "recapture_resale": RECAPTURE_RESALE,
         "folds": [{"train": [Window(y).label for y in tr], "test": Window(te).label} for tr, te in FOLDS],
@@ -412,6 +475,8 @@ def build() -> None:
         "pax_model": pm,
         "models": {k: v.to_json() for k, v in models.items()},
         "backtest": bt,
+        "evaluation": evaluation_res,
+        "data_fingerprint": _fingerprint(),
         "live_brands": live_brands,
         "ended_brands": {b: int(last_month.get(b, 0)) for b in ended},
     }

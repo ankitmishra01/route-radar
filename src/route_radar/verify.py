@@ -13,8 +13,8 @@ import numpy as np
 import pandas as pd
 
 from . import db
+from .config import BRANDS, DB1B_QUARTERS, LIVE_YEAR, PROCESSED, ROOT, SITE_DATA, T100_YEARS, canon_src
 from .features import haversine_miles
-from .config import ROOT, canon_src, BRANDS, DB1B_QUARTERS, LIVE_YEAR, PROCESSED, SITE_DATA, T100_YEARS
 
 results: list[tuple[str, str, str, str]] = []
 
@@ -127,7 +127,9 @@ def run() -> int:
         + f"; the rest use the type's industry rate or the size curve fitted on {meta['cost_curve']['n_types']} types")
 
     # (11, 17) EAS contracts: parsed count, where the money went
-    import pdfplumber, re as _re
+    import re as _re
+
+    import pdfplumber
     # each report ends with a totals line ("71 $75,341,414"): parsed rows must sum to it exactly
     eas = con.execute("SELECT * FROM eas_contracts").df()
     tot_ok = []
@@ -295,6 +297,22 @@ def run() -> int:
                   f"predicted to, {v['profitable_when_not_predicted']:.0%} when not)" for k, v in sb.items() if isinstance(v, dict))
         + f"; used live: {sb['chosen']}. Individual routes are uncertain (most estimates are off by more than 1.5x); "
         "the chance of profit on the site is measured on these launches.")
+    pi = meta.get("pax_interval")
+    if pi:
+        cov = pi["test"]["coverage"]
+        rec("13", "Passenger 80% range (split conformal): coverage on launches the calibration never saw",
+            "PASS" if 0.70 <= cov <= 0.92 else "CHECK",
+            f"calibrated on {pi['calibration']['n']} launches of the {pi['calibration']['window']} window, "
+            f"covers {cov:.0%} of {pi['test']['n']} {pi['test']['window']} launches (target 80%); live range "
+            f"{np.exp(pi['live']['lo']):.2f}x to {np.exp(pi['live']['hi']):.2f}x the estimate")
+    ev = meta.get("evaluation")
+    if ev:
+        for k in ("launch", "cut"):
+            d = ev[k]["spec_folds"][-1]["p_at_20"]["model_minus_baseline"]
+            rec("13", f"{k.capitalize()} model beats its baseline on the headline test (paired bootstrap, 95%)",
+                "PASS" if d["lo"] > 0 else "INFO",
+                f"top-20 hit rate {d['value'] * 100:+.1f} pts vs baseline, 95% interval {d['lo'] * 100:+.1f} to "
+                f"{d['hi'] * 100:+.1f}, one-sided p {d['p_one_sided']:.3f}; champion: {ev[k]['champion']}")
     pc = meta["profit_calibration"]
     gap = max(abs(x["made_money"] - x["curve"]) for x in pc["bands"])
     rate = [x["made_money"] for x in pc["bands"]]
@@ -320,7 +338,7 @@ def run() -> int:
     tb = json.loads((SITE_DATA / "transborder.json").read_text())
     tbm = meta["transborder"]
     from .config import Window
-    from .transborder import LAST, FIRST
+    from .transborder import LAST
     w = Window(LAST)
     raw = duckdb.connect().execute(f"""
         SELECT sum(CAST(PASSENGERS AS DOUBLE)) FROM read_parquet('{PROCESSED}/intl_*.parquet')
@@ -437,6 +455,7 @@ def run() -> int:
     if (gdir / "accuracy.json").exists():
         import shutil
         import subprocess
+
         from .sources import eurostat, statcan_travel, uk_caa
         acc = json.loads((gdir / "accuracy.json").read_text())
         # (7) the browser evaluates the exported trees exactly as sklearn does
@@ -717,7 +736,6 @@ def run() -> int:
                    and (k["gap"]["a"], k["gap"]["b"]) not in obs_pairs)
             covered_pair = sees
             rows = [r for R in I["regions"] for r in R["rows"]]
-            active = {x for r in o["rows"] for x in r[:2]}
             tot = {}
             for r in o["rows"]:
                 for c in r[:2]: tot[c] = tot.get(c, 0) + r[2]
@@ -730,7 +748,6 @@ def run() -> int:
                    or (rail(r[0], r[1]) and r[4] < I["rail_min_mi"])
                    or ((r[0] in I["domestic_only"] or r[1] in I["domestic_only"]) and A[r[0]][gi["cc"]] != A[r[1]][gi["cc"]])]
             # no listed pair has a regular route between airports within near_km of its two ends
-            import math
             km = I.get("near_km", 80)
             def dkm(x, y):
                 p1, p2 = math.radians(A[x][gi["lat"]]), math.radians(A[y][gi["lat"]])
@@ -1003,6 +1020,7 @@ def check_airspace() -> list[tuple[str, str, str, str]]:
     """Closed-airspace rules: each re-checked within airspace.STALE_DAYS (Pakistan's NOTAM is renewed
     monthly), and every published new-route row's stored flown path equal to a fresh routing."""
     import shutil
+
     from . import airspace
     out = []
     cfg = airspace.load_rules()

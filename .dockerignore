@@ -1,0 +1,9 @@
+.git
+.venv
+data
+site/data
+n8n/out
+**/__pycache__
+.pytest_cache
+.mypy_cache
+.ruff_cache

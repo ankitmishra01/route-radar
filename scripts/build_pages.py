@@ -41,6 +41,8 @@ PAGES = [
      "How Route Radar estimates what every route earns and costs, how its models learn from airline decisions, and the data behind it."),
     ("validation", "Validation report", "Evidence", "Model validation report · Route Radar",
      "Each Route Radar model's purpose, data, tests, monitoring and limits, set out the way model-risk guidelines ask for."),
+    ("sql", "Query the data", "Evidence", "Query the data · Route Radar",
+     "Run SQL on Route Radar's published tables in your browser with DuckDB: launch ideas, route actions, airports and new routes worldwide."),
     ("about", "About this build", "Evidence", "About this build · Route Radar",
      "Who built Route Radar, how it was built with Claude Code and automated quality gates, and what it shows."),
 ]
@@ -61,6 +63,7 @@ NEXT = {
     "method": ["track-record", "validation", "check"],
     "validation": ["track-record", "method", "about"],
     "about": ["check", "validation", "track-record"],
+    "sql": ["validation", "method", "check"],
 }
 
 

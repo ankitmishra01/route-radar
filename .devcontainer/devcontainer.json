@@ -1,0 +1,10 @@
+{
+  "name": "route-radar",
+  "image": "mcr.microsoft.com/devcontainers/python:3.12",
+  "features": {
+    "ghcr.io/devcontainers/features/node:1": {"version": "22"},
+    "ghcr.io/va-h/devcontainers-features/uv:1": {}
+  },
+  "postCreateCommand": "uv sync",
+  "customizations": {"vscode": {"extensions": ["charliermarsh.ruff", "ms-python.mypy-type-checker"]}}
+}

@@ -1,10 +1,8 @@
 import numpy as np
 import pandas as pd
+import pytest
 
 from route_radar import global_model as g
-
-
-import pytest
 
 
 @pytest.fixture(autouse=True)
@@ -14,7 +12,7 @@ def _nat(monkeypatch):
 
 
 def _apt(**k):
-    base = dict(iata="AAA", lat=10.0, lon=20.0, iso_country="XX", catch_pop=1e6, gdp_pc=2e4, wd_pax=np.nan, large=1)
+    base = {"iata": "AAA", "lat": 10.0, "lon": 20.0, "iso_country": "XX", "catch_pop": 1e6, "gdp_pc": 2e4, "wd_pax": np.nan, "large": 1}
     base.update(k)
     return pd.DataFrame([base])
 

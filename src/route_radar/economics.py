@@ -20,8 +20,8 @@ import numpy as np
 import pandas as pd
 
 from . import costs
-from .db import DETERMINISTIC
 from .config import BRANDS, PROCESSED, Window
+from .db import DETERMINISTIC
 
 MIN_LEG_SAMPLE = 300  # scaled passengers; below this, use the brand fare curve
 

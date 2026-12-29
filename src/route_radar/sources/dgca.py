@@ -167,7 +167,7 @@ def load(year: int | None = 2024, trailing: int | None = None) -> pd.DataFrame:
                 if s_.startswith("TABLE"):
                     sec = "B" if "OUTSIDE" in s_ else "A"
                 continue
-            if sec == "A" and (isinstance(a, (int, float)) or isinstance(a, str)) and r[1]:
+            if sec == "A" and (isinstance(a, (int, float, str))) and r[1]:
                 recs.append(("intl", r[1], r[2], _num(r[3]) + _num(r[4]), None, "IN"))
     for f in dom:
         for r in _rows(f):

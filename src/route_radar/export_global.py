@@ -9,9 +9,10 @@ import re
 import numpy as np
 import pandas as pd
 
-from . import airspace, global_model as g, observed
+from . import airspace, observed
+from . import global_model as g
 from .config import ROOT
-from .sources import wiki_routes, statcan_travel
+from .sources import statcan_travel, wiki_routes
 from .sources.names import NOT_OPEN, airports
 
 OUT = ROOT / "site" / "data" / "global"
@@ -220,7 +221,7 @@ def lapsed(o: pd.DataFrame) -> list:
     from .sources import eurostat, uk_caa
     now = set(zip(o.a, o.b))
     out = []
-    for name, src, df in (("Eurostat", "ESTAT", eurostat.load()), ("UK CAA", "CAA", uk_caa.load())):
+    for _name, src, df in (("Eurostat", "ESTAT", eurostat.load()), ("UK CAA", "CAA", uk_caa.load())):
         # any year since LAPSE_FROM: a pair still counted in the current table is excluded below
         y = df[df.year >= LAPSE_FROM].groupby(["a", "b", "year"], as_index=False).pax.max()
         y = y[y.pax >= LAPSE_MIN].sort_values("year").groupby(["a", "b"]).tail(1)
@@ -336,8 +337,6 @@ def ideas(apt, mp, me, obs, covered: set, shift: float, wn: dict, through: set) 
     data year. Pairs no source covers are left out: they may already fly."""
     cont = g.continents()
     ctry = apt.iso_country
-    io = g.intl_only(obs)
-    full = covered - io
     o1k = obs[obs.pax >= 1000][["a", "b", "pax"]].copy()  # the same floor as the published observed.json
     o1k.attrs = {}
     active = set(o1k.a) | set(o1k.b)
@@ -361,7 +360,7 @@ def ideas(apt, mp, me, obs, covered: set, shift: float, wn: dict, through: set) 
     from .sources import wiki_routes
     sched = wiki_routes.load()
     gone = {(r[0], r[1]) for r in lapsed(o1k)}
-    flown |= {k for k in sched} | {(b_, a_) for a_, b_ in sched} | gone | {(b_, a_) for a_, b_ in gone}
+    flown |= set(sched) | {(b_, a_) for a_, b_ in sched} | gone | {(b_, a_) for a_, b_ in gone}
     flown |= set(g.ANNOUNCED) | {(b_, a_) for a_, b_ in g.ANNOUNCED}
     cflown = g.city_pairs(flown)  # and no other airport in either city links the two
     keep = seen & np.array([(x, y) not in flown and (x, y) not in served and tuple(sorted((g.city(x), g.city(y)))) not in cflown
@@ -434,7 +433,8 @@ def ideas(apt, mp, me, obs, covered: set, shift: float, wn: dict, through: set) 
 
 def econ_meta(meta: dict) -> dict:
     """Measured international fares and costs (US airlines) + published foreign airline unit costs."""
-    from . import airline_costs as ac, intl_economics as ie
+    from . import airline_costs as ac
+    from . import intl_economics as ie
     j = ie.points()
     f = ie.fit(j, meta)
     us_cask = float(j.exp.sum() / (j.asm.sum() * 1.609344) * 100)

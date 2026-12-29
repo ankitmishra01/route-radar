@@ -19,8 +19,8 @@ import numpy as np
 import pandas as pd
 
 from .config import PROCESSED, RAW
-from .sources.airport_codes import IATA_FIX
 from .sources import anac, bitre, dgca, eurostat, taiwan_caa, uk_caa
+from .sources.airport_codes import IATA_FIX
 from .sources.names import airports
 
 YEAR = 2024  # base year of the frozen world forecast and of the calendar-year view
@@ -133,7 +133,7 @@ def _build(year: int | None) -> pd.DataFrame:
             df = df.copy()
             for c in ("a", "b"):
                 hit = df[c].isin(STALE_IATA)
-                for code, n in df.loc[hit, c].value_counts().items():
+                for code in df.loc[hit, c].value_counts().index:
                     moved[code] = moved.get(code, 0) + int(df.loc[hit & df[c].eq(code), "pax"].sum())
                 df[c] = df[c].replace(STALE_IATA)
             lo, hi = df[["a", "b"]].min(axis=1), df[["a", "b"]].max(axis=1)

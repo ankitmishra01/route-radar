@@ -20,7 +20,18 @@ from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import average_precision_score, roc_auc_score
 from sklearn.preprocessing import StandardScaler
 
-from .config import ABSENT_MAX_DEPS, AIRPORT_RULES, BRANDS, PERIMETER, TURBOPROPS, PROCESSED, REG_MIN_MONTHS, REG_MONTHLY_DEPS, Window, canon_src
+from .config import (
+    ABSENT_MAX_DEPS,
+    AIRPORT_RULES,
+    BRANDS,
+    PERIMETER,
+    PROCESSED,
+    REG_MIN_MONTHS,
+    REG_MONTHLY_DEPS,
+    TURBOPROPS,
+    Window,
+    canon_src,
+)
 from .db import DETERMINISTIC
 
 # Canadian airline groups: regional and leisure arms credited to the brand that sells the seats.
@@ -279,7 +290,7 @@ def backtest(cand: pd.DataFrame) -> list[dict]:
         # rule of thumb: the biggest unserved pairs, by both airports' Canada–US traffic
         test["base"] = test.log_us_tb + test.log_ca_tb
         k = 20
-        top = lambda col: float(_top(test, col, k).label.mean())  # noqa: E731
+        top = lambda col: float(_top(test, col, k).label.mean())  # noqa: B023 - used in this iteration
         rand = float(np.mean([test.sample(k, random_state=int(rng.integers(1e9))).label.mean() for _ in range(200)]))
         picks = _top(test, "p", k)
         folds.append({

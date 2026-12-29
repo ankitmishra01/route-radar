@@ -13,7 +13,7 @@ import math
 import subprocess
 import tomllib
 
-from shapely.geometry import MultiPolygon, Point, Polygon, box, shape
+from shapely.geometry import MultiPolygon, Point, Polygon, box
 from shapely.ops import transform, unary_union
 
 from .config import ROOT, SITE_DATA

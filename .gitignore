@@ -13,3 +13,7 @@ data/tables/
 *.log
 data/stress_failures.json
 .claude/worktrees/
+.coverage
+coverage.xml
+.mypy_cache/
+.ruff_cache/

@@ -7,6 +7,7 @@ coefficients run in the browser for the Route Checker.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -21,16 +22,23 @@ from .config import BRANDS
 class RouteModel:
     features: list[str]
     use_brand_fe: bool = True
+    alpha: float = 2.0  # L2 strength; chosen by nested temporal search (evaluation._alpha_search)
     mean_: pd.Series | None = None
     std_: pd.Series | None = None
     clf: LogisticRegression | None = None
     columns_: list[str] = field(default_factory=list)
+
+    def _fitted(self) -> tuple[pd.Series, pd.Series, LogisticRegression]:
+        if self.mean_ is None or self.std_ is None or self.clf is None:
+            raise RuntimeError("RouteModel used before fit()")
+        return self.mean_, self.std_, self.clf
 
     def _design(self, df: pd.DataFrame, fit: bool = False) -> pd.DataFrame:
         X = df[self.features].astype(float).replace([np.inf, -np.inf], np.nan)
         if fit:
             self.mean_ = X.mean()
             self.std_ = X.std().replace(0, 1)
+        assert self.mean_ is not None and self.std_ is not None
         X = ((X - self.mean_) / self.std_).fillna(0).clip(-5, 5)
         if self.use_brand_fe:
             for b in BRANDS:
@@ -39,35 +47,37 @@ class RouteModel:
             self.columns_ = list(X.columns)
         return X[self.columns_]
 
-    def fit(self, df: pd.DataFrame, y: pd.Series) -> "RouteModel":
+    def fit(self, df: pd.DataFrame, y: pd.Series) -> RouteModel:
         X = self._design(df, fit=True)
-        self.clf = LogisticRegression(alpha=2.0, max_iter=2000)
+        self.clf = LogisticRegression(alpha=self.alpha, max_iter=2000)
         self.clf.fit(X, y)
         return self
 
     def predict(self, df: pd.DataFrame) -> np.ndarray:
-        return self.clf.predict_proba(self._design(df))[:, 1]
+        _, _, clf = self._fitted()
+        return np.asarray(clf.predict_proba(self._design(df))[:, 1], dtype=float)
 
     def contributions(self, df: pd.DataFrame) -> pd.DataFrame:
         """Per-row feature contributions to the log-odds (coef x standardised value)."""
         X = self._design(df)
-        coef = pd.Series(self.clf.coef_[0], index=self.columns_)
+        coef = pd.Series(self._fitted()[2].coef_[0], index=self.columns_)
         return X[self.features] * coef[self.features]
 
-    def to_json(self) -> dict:
-        coef = dict(zip(self.columns_, self.clf.coef_[0].round(5).tolist()))
+    def to_json(self) -> dict[str, Any]:
+        mean, std, clf = self._fitted()
+        coef = dict(zip(self.columns_, clf.coef_[0].round(5).tolist()))
         return {
-            "intercept": float(self.clf.intercept_[0]),
+            "intercept": float(clf.intercept_[0]),
             "features": self.features,
-            "mean": self.mean_.round(5).to_dict(),
-            "std": self.std_.round(5).to_dict(),
+            "mean": mean.round(5).to_dict(),
+            "std": std.round(5).to_dict(),
             "coef": coef,
         }
 
 
-def gbm_benchmark(train: pd.DataFrame, ytr, test: pd.DataFrame, feats: list[str]) -> np.ndarray:
+def gbm_benchmark(train: pd.DataFrame, ytr: pd.Series, test: pd.DataFrame, feats: list[str]) -> np.ndarray:
     """Gradient-boosted trees as a robustness check against the linear model."""
-    def X(d):
+    def X(d: pd.DataFrame) -> pd.DataFrame:
         x = d[feats].astype(float).replace([np.inf, -np.inf], np.nan)
         for b in BRANDS:
             x[f"brand_{b}"] = (d.brand == b).astype(float)
@@ -75,10 +85,10 @@ def gbm_benchmark(train: pd.DataFrame, ytr, test: pd.DataFrame, feats: list[str]
     m = HistGradientBoostingClassifier(max_iter=300, learning_rate=0.05, max_leaf_nodes=31,
                                        l2_regularization=1.0, random_state=0)
     m.fit(X(train), ytr)
-    return m.predict_proba(X(test))[:, 1]
+    return np.asarray(m.predict_proba(X(test))[:, 1], dtype=float)
 
 
-def metrics(y: np.ndarray, score: np.ndarray) -> dict:
+def metrics(y: np.ndarray, score: np.ndarray) -> dict[str, float | None]:
     if len(np.unique(y)) < 2:
         return {"auc": None, "ap": None, "base_rate": float(np.mean(y))}
     return {"auc": float(roc_auc_score(y, score)), "ap": float(average_precision_score(y, score)),
@@ -153,18 +163,20 @@ EXIT_INTUITION = {  # outcome = route gets cut
 }
 
 
-def reasons(model: RouteModel, df: pd.DataFrame, phrases: dict, n: int = 3,
-            intuition: dict | None = None) -> list[list[str]]:
+def reasons(model: RouteModel, df: pd.DataFrame, phrases: dict[str, tuple[str, str]], n: int = 3,
+            intuition: dict[str, int] | None = None) -> list[list[str]]:
     """Top-n plain-English drivers per row (features that raise the probability)."""
     intuition = intuition or {}
     contrib = model.contributions(df)
     X = df[model.features].astype(float)
-    std = (X - model.mean_) / model.std_
+    mean, sd, _ = model._fitted()
+    std = (X - mean) / sd
     out = []
     for i in range(len(df)):
         row = contrib.iloc[i].sort_values(ascending=False)
-        rs = []
+        rs: list[str] = []
         for f, v in row.items():
+            f = str(f)
             if v <= 0.05 or len(rs) >= n:
                 break
             high = std.iloc[i][f] > 0

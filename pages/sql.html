@@ -1,0 +1,22 @@
+<section class="sqlc" aria-labelledby="sql-title">
+  <div class="section-head">
+    <h1 id="sql-title">Query the data</h1>
+    <p class="page-lede">Run SQL on Route Radar's published tables in your browser. <a href="https://duckdb.org/docs/api/wasm/overview">DuckDB</a> runs on this page as WebAssembly, so your query never leaves your machine. Nothing to install, nothing to sign in to.</p>
+  </div>
+  <form id="sql-form" class="sql-form">
+    <label for="sql-text">SQL</label>
+    <textarea id="sql-text" rows="7" spellcheck="false" autocapitalize="off">SELECT airline, count(*) AS routes, round(100 * avg(launch_chance), 1) AS avg_launch_chance_pct
+FROM launch_ideas
+GROUP BY airline
+ORDER BY routes DESC;</textarea>
+    <div class="sql-bar">
+      <button type="submit" id="sql-run" disabled>Run query</button>
+      <span id="sql-status" class="small" role="status">Loading DuckDB…</span>
+    </div>
+  </form>
+  <p class="small">Try: <span id="sql-examples"></span></p>
+  <div id="sql-out" class="sql-out" aria-live="polite"></div>
+  <h2>Tables</h2>
+  <div id="sql-tables"></div>
+</section>
+<script type="module" src="js/sql.js"></script>

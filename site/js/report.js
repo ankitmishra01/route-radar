@@ -97,7 +97,7 @@ export async function initValidation(D) {
 
   <h3 id="v-sound">4. Conceptual soundness</h3>
   <ul>
-    <li><b>Why logistic regression for launch and cut.</b> Gradient-boosted trees scored higher on average precision in ${fmtInt(gbmWins)} of ${fmtInt(BL.length + BC.length)} tests (table below). The regression is kept because every pick can be explained by its inputs in plain words, the same coefficients run in the browser, and its top-20 picks beat the baseline in every test.</li>
+    <li><b>Why logistic regression for launch and cut.</b> Gradient-boosted trees scored higher on average precision in ${fmtInt(gbmWins)} of ${fmtInt(BL.length + BC.length)} tests (table below). A tree model with the same direction rules as the explanations is run as a formal challenger every build, under a rule fixed in advance: it replaces the regression only if its whole 95% interval for the top-20 hit rate sits above the regression's. It has not met that rule (see <a href="#v-unc">Uncertainty and model selection</a>), and the regression keeps two advantages: every pick can be explained by its inputs in plain words, and the same coefficients run in the browser.</li>
     <li><b>Why trees for world passengers.</b> Outside the US there are fewer inputs per airport and the effects interact (distance with income, connections with population). The trees are judged only on whole regions they never saw (section 5); they are exported to run in the browser, and a check confirms browser and Python give the same numbers.</li>
     <li><b>Market effects are associations.</b> Airlines choose where to fly, so the difference-in-differences effects are not experiments. They are used because adding them made estimates closer to what launched routes really carried.</li>
     <li><b>Cuts must survive the cost split.</b> A route is marked Cut only if it fails every test under four ways of sharing out overhead cost, so the verdict does not hang on one allocation choice.</li>
@@ -108,7 +108,10 @@ export async function initValidation(D) {
   <table><thead><tr><th></th><th>Test window</th><th>Candidates</th><th>Real events</th><th>Top-20 hit rate</th><th>Baseline</th><th>Avg precision</th><th>Baseline</th><th>Trees</th><th>AUC</th></tr></thead>
   <tbody>${foldRows("Launches", BL)}${foldRows("Cuts", BC)}</tbody></table>
   <p class="small">Baselines: launches, ${esc(L.baseline_name)}; cuts, ${esc(C.baseline_name)}.</p>
+  ${m.evaluation ? uncertainty(m.evaluation) : ""}
   <p><b>Sizing.</b> The ${fmtInt(sb.n)} routes airlines launched after ${esc(m.windows.test)} were sized with that window's data and compared with what they carried: the median estimate was ${fmtPct(Math.abs(Math.expm1(-sb.median_log_err)))} ${sb.median_log_err > 0 ? "below" : "above"} the real figure, but only ${fmtPct(sb.within_1_5x)} landed within 1.5 times of it. Routes estimated to make money did so ${fmtPct(sb.profitable_when_predicted)} of the time, against ${fmtPct(sb.profitable_when_not_predicted)} for routes estimated to lose.</p>
+  ${m.pax_interval ? (() => { const pi = m.pax_interval; return `<p><b>Passenger ranges.</b> Every US new-route estimate on the site carries an 80% range from split conformal prediction: the past errors of the same sizing method, log(carried ÷ estimated), set the range's width. Calibrated on the ${fmtInt(pi.calibration.n)} routes launched after ${esc(yr(pi.calibration.window))} and then checked on the ${fmtInt(pi.test.n)} launched after ${esc(yr(pi.test.window))}, which the calibration never saw, the range held the real figure for <b>${fmtPct(pi.test.coverage)}</b> of them (target 80%). The live range pools both sets: from ${Math.exp(pi.live.lo).toFixed(2)} to ${Math.exp(pi.live.hi).toFixed(2)} times the estimate.</p>`; })() : ""}
+  ${m.effects_diagnostics ? causal(m.effects_diagnostics, m.effects) : ""}
   <p><b>Chance of making money</b>, by band of estimated margin (lowest first): the share that really made money, and the fitted curve the site shows.</p>
   <table><thead><tr><th>Band</th><th>Routes</th><th>Made money</th><th>Curve</th></tr></thead><tbody>${pcRows}</tbody></table>
   <p><b>World passenger model</b>, tested by hiding whole regions (${esc(g.regions.join("; "))}) and predicting them: near regions ${band(g.bands.near)}; far regions ${band(g.bands.far)}.</p>
@@ -135,4 +138,86 @@ export async function initValidation(D) {
   <h3 id="v-chg">9. Change control</h3>
   <p>Every change is a commit in the <a href="https://github.com/ankitmishra01/route-radar">public repository</a>; the test suite runs in CI on each push, the monthly refresh runs every check before it publishes, and the database is published as a release download. Builds are deterministic: the same data gives the same numbers on the same machine. Method changes are recorded with the test results that justified them in the README and commit history.</p>
   <p class="small">Report generated from data dated ${esc(m.generated)}.</p>`;
+}
+
+
+// ---------- section 5b: intervals, calibration, ablations, challenger (meta.evaluation) ----------
+const yr = (y) => `Oct ${y - 1} – Sep ${y}`;
+const pct = (x) => fmtPct(x, 1);
+const ci = (c) => `${pct(c.value)} <span class="small">(${pct(c.lo)} to ${pct(c.hi)})</span>`;
+const pts = (c) => `${c.value >= 0 ? "+" : ""}${(c.value * 100).toFixed(1)} pts <span class="small">(${(c.lo * 100).toFixed(1)} to ${(c.hi * 100).toFixed(1)})</span>`;
+const NAMES = { launch: "Launches", cut: "Cuts" };
+
+function reliabilitySvg(R, label) {
+  const W = 300, H = 210, P = 34, max = Math.max(...R.flatMap((r) => [r.predicted, r.observed])) * 1.08 || 1;
+  const x = (v) => P + (v / max) * (W - P - 10), y = (v) => H - P - (v / max) * (H - P - 10);
+  const tick = [0, max / 2, max].map((v) => `<text x="${x(v)}" y="${H - P + 14}" text-anchor="middle">${fmtPct(v, 1)}</text>
+    <text x="${P - 4}" y="${y(v) + 3}" text-anchor="end">${fmtPct(v, 1)}</text>`).join("");
+  const dots = R.map((r) => `<circle cx="${x(r.predicted).toFixed(1)}" cy="${y(r.observed).toFixed(1)}" r="4" fill="var(--launch)" stroke="var(--paper)" stroke-width="2"><title>Predicted ${fmtPct(r.predicted, 2)}, happened ${fmtPct(r.observed, 2)} (${fmtInt(r.n)} routes)</title></circle>`).join("");
+  return `<figure class="rel"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(label)}: predicted versus observed rate in ten equal-size groups" style="max-width:${W}px;width:100%;font-size:10px;fill:var(--ink-2)">
+    <line x1="${x(0)}" y1="${y(0)}" x2="${x(max)}" y2="${y(max)}" stroke="var(--rule)" stroke-width="1.5" stroke-dasharray="4 3"/>
+    <line x1="${P}" y1="${H - P}" x2="${W - 10}" y2="${H - P}" stroke="var(--rule)"/><line x1="${P}" y1="10" x2="${P}" y2="${H - P}" stroke="var(--rule)"/>
+    ${tick}${dots}
+    <text x="${(W + P) / 2}" y="${H - 4}" text-anchor="middle">predicted chance</text>
+    <text x="10" y="${(H - P) / 2}" transform="rotate(-90 10 ${(H - P) / 2})" text-anchor="middle">share that happened</text>
+  </svg><figcaption class="small">${esc(label)}. Each dot is a tenth of the candidates, sorted by predicted chance; dots on the dashed line are perfectly calibrated.</figcaption></figure>`;
+}
+
+function uncertainty(EV) {
+  const kinds = ["launch", "cut"];
+  const head = kinds.map((k) => EV[k].spec_folds.map((f, i) => `<tr><td>${i ? "" : NAMES[k]}</td><td>${esc(yr(f.test))}</td>
+    <td>${ci(f.p_at_20.model)}</td><td>${ci(f.p_at_20.baseline)}</td><td>${pts(f.p_at_20.model_minus_baseline)}</td><td>${f.p_at_20.model_minus_baseline.p_one_sided.toFixed(3)}</td></tr>`).join("")).join("");
+  const roll = kinds.map((k) => EV[k].folds.map((f, i) => `<tr><td>${i ? "" : NAMES[k]}</td><td>${esc(f.train.map(yr).join("; "))}</td><td>${esc(yr(f.test))}</td>
+    <td>${ci(f.p_at_20.model)}</td><td>${ci(f.p_at_20.challenger)}</td><td>${pts(f.challenger_vs_model_p_at_20)}</td>
+    <td>${f.ap.model.value.toFixed(3)}</td><td>${f.ap.challenger.value.toFixed(3)}</td></tr>`).join("")).join("");
+  const cal = kinds.map((k) => EV[k].folds.map((f, i) => { const c = f.calibration; return `<tr><td>${i ? "" : NAMES[k]}</td><td>${esc(yr(f.test))}</td>
+    <td>${pct(c.base_rate)}</td><td>${pct(c.mean_predicted)}</td><td>${c.brier.value.toFixed(4)}</td><td>${c.log_loss.value.toFixed(4)}</td><td>${(c.ece.value * 100).toFixed(2)} pts <span class="small">(${(c.ece.lo * 100).toFixed(2)} to ${(c.ece.hi * 100).toFixed(2)})</span></td></tr>`; }).join("")).join("");
+  const recal = kinds.map((k) => { const r = EV[k].recalibration; return r ? `${NAMES[k]}: calibration error ${(r.ece_before * 100).toFixed(2)} pts before, ${(r.ece_after * 100).toFixed(2)} after (${r.adopted ? "adopted" : "not adopted"})` : ""; }).filter(Boolean).join("; ");
+  const abl = kinds.map((k) => EV[k].ablation.map((a, i) => `<tr><td>${i ? "" : NAMES[k]}</td><td>${esc(a.dropped)}</td><td>${pct(a.p_at_20)}</td><td>${a.ap.toFixed(3)}</td>
+    <td>${a.delta_ap == null ? "" : `${a.delta_ap >= 0 ? "+" : ""}${a.delta_ap.toFixed(3)}`}</td></tr>`).join("")).join("");
+  const alpha = kinds.map((k) => { const s = EV[k].alpha_search; if (!s) return "";
+    const r = s.grid.map((g) => g.ap_report), cur = s.grid.find((g) => g.alpha === 2), ch = s.grid.find((g) => g.alpha === s.chosen_alpha);
+    return `${NAMES[k]}: chosen on ${esc(yr(s.selected_on))}, strength ${s.chosen_alpha}; on ${esc(yr(s.reported_on))} it gives average precision ${ch.ap_report.toFixed(3)} against ${cur.ap_report.toFixed(3)} for the strength in use (2), and every strength tried lands between ${Math.min(...r).toFixed(3)} and ${Math.max(...r).toFixed(3)}`; }).filter(Boolean).join(". ");
+  const lastL = EV.launch.folds.at(-1), lastC = EV.cut.folds.at(-1);
+  const imp = Object.entries(lastL.challenger_importance || {}).slice(0, 5).map(([f, v]) => `${esc(f)} (${v.toFixed(3)})`).join(", ");
+  return `
+  <h4 id="v-unc">Uncertainty and model selection</h4>
+  <p>Each hit rate above is one number from one test. The intervals below come from ${fmtInt(EV.bootstrap_draws)} bootstrap resamples (fixed seed): for the top-20 hit rate the airlines are resampled, then the picks within each airline, so an interval reflects both which airlines happened to be in the test and which picks came good. Differences are paired: model and baseline are scored on the same resampled airlines, and the interval is on the gap itself. Ranges are 95%.</p>
+  <table><thead><tr><th></th><th>Test window</th><th>Model top-20 hit rate</th><th>Baseline</th><th>Model minus baseline</th><th>One-sided p</th></tr></thead><tbody>${head}</tbody></table>
+  <p><b>Rolling training windows and the challenger.</b> The site's folds train on one window each. As a check, every model is also trained on every window whose outcome was known in time (an expanding window), and a gradient-boosted challenger with the same direction rules as the explanations is scored on the same tests:</p>
+  <table><thead><tr><th></th><th>Trained on</th><th>Tested on</th><th>Regression</th><th>Challenger</th><th>Challenger minus regression</th><th>Avg precision, regression</th><th>Challenger</th></tr></thead><tbody>${roll}</tbody></table>
+  <p>Result: the challenger ${EV.launch.champion === "model" && EV.cut.champion === "model" ? "does not clear the rule on either model, so the regression stays" : "clears the rule"}. It ranks better on average precision, but its lead in the top-20 hit rate sits inside the noise. With the expanding window the launch hit rate in the latest test is ${pct(lastL.p_at_20.model.value)} rather than the site's ${pct(EV.launch.spec_folds.at(-1).p_at_20.model.value)}: adding the 2021 recovery year to the training data does not improve it. The challenger's most important inputs on held-out data (drop in average precision when the input is shuffled): ${imp}.</p>
+  <p><b>Calibration.</b> Whether a 5% chance means 5%:</p>
+  <table><thead><tr><th></th><th>Test window</th><th>Real rate</th><th>Mean predicted</th><th>Brier score</th><th>Log loss</th><th>Calibration error</th></tr></thead><tbody>${cal}</tbody></table>
+  <div class="rel-row">${reliabilitySvg(lastL.calibration.reliability, `Launches, ${yr(lastL.test)}`)}${reliabilitySvg(lastC.calibration.reliability, `Cuts, ${yr(lastC.test)}`)}</div>
+  <p>A recalibration step (isotonic regression fitted on the earlier test and applied to the later one) was tried and is adopted only if it lowers both the calibration error and the Brier score on the later test. ${esc(recal)}. In the earlier launch test the model trained on the 2021 recovery year predicted ${pct(EV.launch.folds[0].calibration.mean_predicted)} on average against ${pct(EV.launch.folds[0].calibration.base_rate)} that happened.</p>
+  <p><b>What each group of inputs adds</b> (latest test, one group removed and the model refitted):</p>
+  <table><thead><tr><th></th><th>Inputs removed</th><th>Top-20 hit rate</th><th>Avg precision</th><th>Change in avg precision</th></tr></thead><tbody>${abl}</tbody></table>
+  <p class="small">Single-test hit rates move by several points from noise alone (see the intervals above), so the change in average precision is the steadier guide. ${kinds.map((k) => `${NAMES[k]} lean most on ${EV[k].ablation.slice(1).sort((a, b) => a.delta_ap - b.delta_ap).slice(0, 2).map((a) => esc(a.dropped)).join(" and ")}`).join("; ")}.</p>
+  <p><b>Regularization.</b> The strength of the L2 penalty was chosen on the earlier test and checked on the later one. ${alpha}. The difference is within noise, so the strength in use is kept.</p>`;
+}
+
+// ---------- causal checks on the difference-in-differences (meta.effects_diagnostics) ----------
+function causal(X, EF) {
+  const pc = (v) => (v == null || !isFinite(v.effect) ? "–" : `${v.effect >= 0 ? "+" : ""}${(Math.expm1(v.effect) * 100).toFixed(1)}%${v.lo != null ? ` <span class="small">(${(Math.expm1(v.lo) * 100).toFixed(1)} to ${(Math.expm1(v.hi) * 100).toFixed(1)})</span>` : ""}`);
+  const spans = Object.entries(X.by_span).map(([k, v]) => `<tr><td>${esc(k.replace("->", " → "))}</td><td>${pc(v.stimulation)}</td><td>${fmtInt(v.stimulation.n_treated)}</td><td>${pc(v.entry_fares_any)}</td><td>${fmtInt(v.entry_fares_any.n_treated)}</td></tr>`).join("");
+  const p = X.pre_trend;
+  const flat = (v) => v && isFinite(v.effect) && v.lo <= 0 && v.hi >= 0;
+  const pre = p ? `<p><b>Pre-trends.</b> The pairs that gained a first nonstop (or one more airline) over ${esc(p.span.replace("->", "–"))} were compared with their controls over the two years before, ${esc(p.lead_span.replace("->", "–"))}, when none of them had changed. Travel growth before the nonstop: ${pc(p.stimulation_lead)}, against ${pc(p.stimulation_effect)} after it. Fare change before the new airline: ${pc(p.entry_fares_lead)}, against ${pc(p.entry_fares_effect)} after. ${flat(p.stimulation_lead) && flat(p.entry_fares_lead) ? "Both leads are indistinguishable from zero, which supports reading the effects as the change service brought." : `${!flat(p.stimulation_lead) ? "Pairs that gained a nonstop were already growing differently before it started: airlines pick markets that are moving, so the travel effect is partly selection and overstates what a nonstop alone does." : ""} ${!flat(p.entry_fares_lead) ? "Fares on pairs that gained an airline were already moving differently before entry, so the fare effect is partly selection." : ""}`}</p>` : "";
+  const perm = X.permutation_p && Object.keys(X.permutation_p).length ? `<p class="small">Randomization check: shuffling which pairs count as treated inside each distance and size cell, 500 times, gives an effect as far from zero as the real one with probability ${X.permutation_p.stimulation.toFixed(3)} for travel and ${X.permutation_p.entry_fares_any.toFixed(3)} for fares.</p>` : "";
+  // say in words when the pooled effect leans on some periods more than others (intervals that do not overlap)
+  const sp = Object.entries(X.by_span);
+  const drift = (k, label) => {
+    const v = sp.map(([s, e]) => [s, e[k]]).filter(([, e]) => e && isFinite(e.effect));
+    if (v.length < 2 || !EF?.[k]) return "";
+    const lo = v.reduce((a, b) => (b[1].effect < a[1].effect ? b : a)), hi = v.reduce((a, b) => (b[1].effect > a[1].effect ? b : a));
+    if (lo[1].hi >= hi[1].lo) return "";
+    const last = v[v.length - 1];
+    return `${label} differs by period: from ${pc(lo[1])} (${esc(lo[0].replace("->", "–"))}) to ${pc(hi[1])} (${esc(hi[0].replace("->", "–"))}), against ${pc(EF[k])} pooled; the latest period, ${esc(last[0].replace("->", "–"))}, gives ${pc(last[1])}. `;
+  };
+  const het = drift("stimulation", "The travel effect") + drift("entry_fares_any", "The fare effect");
+  const hetP = het ? `<p><b>Effects change over time.</b> ${het}The earliest periods start in the 2020–21 collapse in travel and include the rebound after it, so the pooled figures the site uses to size new routes are probably above what a launch adds in a normal year. They are kept because they made passenger estimates more accurate on routes that really launched.</p>` : "";
+  return `<p><b>Market effects, period by period</b> (difference-in-differences, 90% bootstrap ranges):</p>
+  <table><thead><tr><th>Period</th><th>Travel after a first nonstop</th><th>Pairs</th><th>Fares after one more airline</th><th>Pairs</th></tr></thead><tbody>${spans}</tbody></table>
+  ${hetP}${pre}${perm}`;
 }

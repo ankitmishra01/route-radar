@@ -761,3 +761,27 @@ details.how p { margin: 8px 0 0; }
 .page-validation .prose table td, .page-validation .prose table th { min-width: 7.5em; }
 .page-validation .prose code { font-size: 13px; }
 @media (max-width: 1000px) { .about-grid { grid-template-columns: 1fr; } }
+
+/* validation report: reliability plots side by side */
+.rel-row { display: flex; flex-wrap: wrap; gap: var(--gutter, 16px); margin: 8px 0 16px; }
+.rel-row .rel { margin: 0; flex: 1 1 280px; max-width: 320px; }
+
+/* SQL console (sql.html) */
+.sqlc { padding: 0 var(--gutter, 24px) 24px; max-width: 1100px; }
+.sql-form label { display: block; font-weight: 600; margin-bottom: 4px; }
+.sql-form textarea { width: 100%; box-sizing: border-box; font: 14px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--ink);
+  border: 1px solid var(--rule); border-radius: var(--radius-m); padding: 10px 12px; background: var(--paper); resize: vertical; }
+.sql-form textarea:focus-visible { outline: 2px solid var(--launch); outline-offset: 1px; }
+.sql-bar { display: flex; gap: 14px; align-items: center; margin-top: 8px; flex-wrap: wrap; }
+.sql-bar button[disabled] { opacity: .5; cursor: progress; }
+button.linkish { background: none; border: 0; padding: 0; color: var(--net-pub); text-decoration: underline; font: inherit; cursor: pointer; }
+button.linkish:hover { background: none; color: var(--ink); }
+.sql-out { margin-top: 12px; }
+.sql-out .table-wrap { overflow: auto; max-height: 60vh; border: 1px solid var(--rule); border-radius: var(--radius-s); }
+.sql-out table { border-collapse: collapse; font-size: 14px; font-variant-numeric: tabular-nums; width: 100%; }
+.sql-out th { position: sticky; top: 0; background: var(--land); text-align: left; font-family: var(--font-cond); }
+.sql-out th, .sql-out td { padding: 5px 10px; border-bottom: 1px solid var(--rule); white-space: nowrap; }
+.sql-out .load-error { color: var(--critical); padding: 8px 0; }
+#sql-tables h3 { margin: 18px 0 2px; font-size: 16px; }
+#sql-tables p { margin: 2px 0; }
+.sqlc > h2 { margin-top: 32px; }

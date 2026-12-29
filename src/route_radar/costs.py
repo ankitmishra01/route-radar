@@ -25,8 +25,8 @@ import duckdb
 import numpy as np
 import pandas as pd
 
-from .db import DETERMINISTIC
 from .config import BRANDS, PROCESSED, Window
+from .db import DETERMINISTIC
 
 # P-5.2 reports expenses in $000s and airborne hours in thousands (checked 12-25: P-5.2 hours are
 # within 1-2% of T-100 AIR_TIME for WN, DL, AA, OO; expenses are 95-99% of P-1.2 flying + maintenance

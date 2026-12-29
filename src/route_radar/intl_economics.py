@@ -108,7 +108,7 @@ def fit(j: pd.DataFrame, meta: dict) -> dict:
         a, b = _fit(tr.stage.to_numpy(), tr.fare.to_numpy(), tr.rpm.to_numpy())
         ff = {"fare_dom": {"a": da, "b": db}, "fare_intl": {"a": a, "b": b}, "blend": BLEND}
         pred = np.array([fare_at(ff, x) for x in te.stage])
-        loo.append({"region": REGION_NAME[r], "actual": float((te.rev.sum() / te.pax.sum())),
+        loo.append({"region": REGION_NAME[r], "actual": float(te.rev.sum() / te.pax.sum()),
                     "predicted": float((pred * te.pax).sum() / te.pax.sum())})
     lf = float(j.rpm.sum() / j.asm.sum())
     resid = np.log(j.fare / np.array([fare_at(F, x) for x in j.stage]))

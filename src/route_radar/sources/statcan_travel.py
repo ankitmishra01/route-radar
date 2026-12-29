@@ -10,7 +10,6 @@
 from __future__ import annotations
 
 import io
-import json
 import zipfile
 
 import pandas as pd
@@ -56,7 +55,7 @@ def fetch(force: bool = False) -> None:
             chunk = reqs[i:i + 250]
             res = _post("getDataFromCubePidCoordAndLatestNPeriods",
                         [{"productId": 24100055, "coordinate": f"{p}.{c}.2.{a}.1.0.0.0.0.0", "latestN": 12} for p, c, _, a in chunk])
-            for (p, c, cname, a), r in zip(chunk, res):
+            for (p, _c, cname, a), r in zip(chunk, res):
                 pts = r["object"].get("vectorDataPoint", []) if r["status"] == "SUCCESS" else []
                 v = sum(x["value"] or 0 for x in pts)
                 if pts:

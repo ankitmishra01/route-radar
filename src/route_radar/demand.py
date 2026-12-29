@@ -13,14 +13,14 @@ from __future__ import annotations
 
 import warnings
 
+import duckdb
 import numpy as np
 import pandas as pd
-import duckdb
 from scipy import sparse
 from sklearn.linear_model import PoissonRegressor
 
+from .config import BRANDS, DB1B_QUARTERS, DB1B_SAMPLE_FACTOR, PROCESSED, canon_sql, canon_src
 from .db import DETERMINISTIC
-from .config import canon_sql, canon_src, BRANDS, DB1B_QUARTERS, DB1B_SAMPLE_FACTOR, PROCESSED
 
 
 def _files(year: int) -> list[str]:

@@ -13,6 +13,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 from pathlib import Path
+from typing import Any
 
 import duckdb
 
@@ -21,24 +22,34 @@ from .config import REG_MIN_MONTHS, REG_MONTHLY_DEPS
 N_PICKS = 20  # Canada–US picks
 PER_AIRLINE = 2  # US picks per airline
 
+Json = dict[str, Any]
 
-def _withdrawn(f: Path, s: dict) -> list:
+
+def _scalar(con: duckdb.DuckDBPyConnection, sql: str) -> int:
+    row = con.execute(sql).fetchone()
+    assert row is not None
+    return int(row[0])
+
+
+def _withdrawn(f: Path, s: Json) -> list[Json]:
     """Withdrawals for a frozen list: any inside the file (the 2026-09 list, released with them) plus
     the side file <name>.withdrawn.json, which only ever gains entries."""
     side = f.with_name(f.stem + ".withdrawn.json")
-    return s.get("withdrawn", []) + (json.loads(side.read_text())["withdrawn"] if side.exists() else [])
+    out: list[Json] = s.get("withdrawn", []) + (json.loads(side.read_text())["withdrawn"] if side.exists() else [])
+    return out
 
 
 def _ym_label(ym: int) -> str:
     return dt.date(ym // 100, ym % 100, 1).strftime("%b %Y")
 
 
-def _snapshot(con: duckdb.DuckDBPyConnection, national: dict, tb: dict, through: int) -> dict:
+def _snapshot(con: duckdb.DuckDBPyConnection, national: Json, tb: Json, through: int) -> Json:
     cols = national["launch_cols"]
     rows = [dict(zip(cols, r)) for r in national["launch"]]
     rows.sort(key=lambda r: (-r["prob"], r["brand"], r["a"], r["b"]))
     # each airline's two most likely launches, so no single airline fills the list
-    us, per = [], {}
+    us: list[Json] = []
+    per: dict[str, int] = {}
     for r in rows:
         if per.get(r["brand"], 0) < PER_AIRLINE:
             per[r["brand"]] = per.get(r["brand"], 0) + 1
@@ -49,23 +60,24 @@ def _snapshot(con: duckdb.DuckDBPyConnection, national: dict, tb: dict, through:
             f"for at least {REG_MIN_MONTHS} months after {_ym_label(through)}", "us": us, "canada": ca}
 
 
-def _launched(con, table: str, key_a: str, key_b: str, a: str, b: str, after: int, brand: str | None = None):
+def _launched(con: duckdb.DuckDBPyConnection, table: str, key_a: str, key_b: str, a: str, b: str, after: int,
+              brand: str | None = None) -> int | None:
     """First month of a regular service started after `after`, or None."""
     where = f"{key_a} = ? AND {key_b} = ? AND ym > ?" + (" AND brand = ?" if brand else "")
     args = [a, b, after] + ([brand] if brand else [])
     months = con.execute(f"SELECT ym FROM (SELECT ym, sum(deps) d FROM {table} WHERE {where} GROUP BY ym) "
                          f"WHERE d >= ? ORDER BY ym", args + [REG_MONTHLY_DEPS]).fetchall()
-    return months[REG_MIN_MONTHS - 1][0] if len(months) >= REG_MIN_MONTHS else None
+    return int(months[REG_MIN_MONTHS - 1][0]) if len(months) >= REG_MIN_MONTHS else None
 
 
-def run(con: duckdb.DuckDBPyConnection, site_data: Path, national: dict, tb: dict) -> dict:
+def run(con: duckdb.DuckDBPyConnection, site_data: Path, national: Json, tb: Json) -> Json:
     led = site_data / "ledger"
     led.mkdir(parents=True, exist_ok=True)
-    through = con.execute("SELECT max(ym) FROM monthly").fetchone()[0]
+    through = _scalar(con, "SELECT max(ym) FROM monthly")
     path = led / f"{through // 100}-{through % 100:02d}.json"
     if not path.exists():  # frozen once written
         path.write_text(json.dumps(_snapshot(con, national, tb, through), indent=1))
-    latest = con.execute("SELECT max(ym) FROM monthly").fetchone()[0]
+    latest = _scalar(con, "SELECT max(ym) FROM monthly")
     books = []
     for f in sorted(led.glob("[0-9][0-9][0-9][0-9]-[0-9][0-9].json")):
         s = json.loads(f.read_text())
@@ -97,7 +109,7 @@ GLOBAL_PER_REGION = 5  # top picks frozen per world region
 GLOBAL_MIN_PAX = 10_000  # same "regular route" bar the region lists use
 
 
-def run_global(site_data: Path) -> dict:
+def run_global(site_data: Path) -> Json:
     """Freeze each region's top picks from global/ideas.json once per data year, and score them.
 
     A pick comes true when a later year of published passenger counts (observed.json) shows the
@@ -127,8 +139,8 @@ def run_global(site_data: Path) -> dict:
     def _start_year(src: str) -> int:  # the first calendar year in a source's window
         w = win.get(src)
         if not w:
-            return obs["year"]
-        return min(v["start"] for v in w.values() if v) // 100 if "start" not in w else w["start"] // 100
+            return int(obs["year"])
+        return int(min(v["start"] for v in w.values() if v) // 100 if "start" not in w else w["start"] // 100)
 
     rows = [(tuple(sorted((r[ci["a"]], r[ci["b"]]))), r[ci["pax"]], _start_year(r[ci["src"]])) for r in obs["rows"]]
     books = []

@@ -1,6 +1,6 @@
 """The world layer's per-source windows: consecutive runs, and labels."""
-from route_radar.sources.dgca import _latest_run, _prev_m, _prev_q
 from route_radar.observed import _ym_back
+from route_radar.sources.dgca import _latest_run, _prev_m, _prev_q
 
 
 def test_latest_run_stops_at_a_gap():
