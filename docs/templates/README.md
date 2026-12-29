@@ -21,7 +21,7 @@
 - **It is tested against what airlines really did.** Scored on {hl_window} with a model that saw only earlier years, each airline's top 20 launch picks came true {hl_launch} of the time by {hl_outcome}, against {hl_launch_base} for a simple baseline. Top 20 cut picks: {hl_cut} vs {hl_cut_base}.
 - **The money adds up.** Revenue and cost for every scheduled route in the database sum to what each airline reported to the US Department of Transportation (Form 41), to the dollar. The airline pages show regular routes only, so their totals fall a little short.
 - **Its uncertainty is measured, not guessed.** Each new route carries a chance of making money read off past launches: from {pc_lo} in the lowest band to {pc_hi} in the highest.
-- **Market effects come from the data.** Measured on real entries, not assumed: a first nonstop grows travel between two airports by {stim}, and one more airline cuts average fares by {fare} (difference-in-differences).
+- **Market effects come from the data.** Measured on real entries, not assumed: a first nonstop grows travel between two airports by {stim}, and one more airline cuts average fares by {fare} (difference-in-differences, pooled over {n_spans} periods; {stim_trend}).
 - **Canada–US too.** Every airline on both sides of the border (Air Canada, WestJet, Porter, Flair and the US airlines): {tb_pax} passengers a year, {tb_chg} on before COVID, plus a launch model whose top 20 picks came true {tb_p20} of the time in the latest test, against {tb_base} for a rule of thumb. Statistics Canada's city-pair trip counts feed the model.
 - **Everything is checked on every build.** {n_checks} automated data checks run before publishing; {n_pairs} airport pairs across {n_airlines} airlines, refreshed monthly by a GitHub Action.
 - **Connections, not just two cities.** A long flight fills partly with people changing planes, so Delhi–Paris works where Delhi–Nice doesn't. The passenger model now counts each end's year-round nonstops abroad from airport timetables (the pair's own route left out). Tested on whole regions it never saw, its median error fell or held everywhere: UK 1.97× to 1.89×, Canada 1.86× to 1.71×, southern Europe 1.70× to 1.66×, Australia 2.14× to 1.99×, India 2.16× to 2.10×, Asia/Africa/Latin America 1.93× to 1.87×, Brazil 2.10× unchanged. Counting all destinations instead made Brazil worse (2.54×): Europe's airport pages list many seasonal holiday routes, and Brazil's domestic network has few, busy routes. Nearby hubs are a stated rule rather than a model input, because as an input they made Brazil and Australia worse. A route check names any airport within 400 km of either end that already flies to the other city ("Nearby airports already fly it": Ottawa–Delhi shows Montreal and Toronto), lists the connections through those hubs first, and the World page names them beside each idea.
@@ -90,9 +90,11 @@ The models were tested twice, each time trained only on what was known at the te
 |---|---|---|---|---|---|---|
 {ap_rows}
 
+{unc_block}
+
 {ap_note}Route Radar keeps logistic regression even where trees score higher, because every pick can be explained in plain English and the same coefficients run in the browser. The site's **Does it work?** section shows a calibration chart for each fold. Builds are deterministic on a given machine: the same data gives the same numbers to the last digit. On a different platform (the monthly refresh runs on Linux), solver rounding moves estimates by about 0.01% and can swap the order of near-tied routes; the routes listed and every route's action stay the same.
 
-**Are the dollar figures right?** The {sz_n} routes airlines launched after the {test_window} window were sized with that window's data and compared with what they carried in {outcome_window}. The median estimate was {sz_med} actual passengers. Single routes vary a lot: {sz_within} of estimates were within 1.5× of the truth. Routes estimated to make money did so {sz_pp} of the time, against {sz_pn} for routes estimated to lose, so the site shows a **chance of making money**, measured on those launches: the share of routes with a similar estimated margin that made money.
+**Are the dollar figures right?** The {sz_n} routes airlines launched after the {test_window} window were sized with that window's data and compared with what they carried in {outcome_window}. The median estimate was {sz_med} actual passengers. Single routes vary a lot: {sz_within} of estimates were within 1.5× of the truth. Routes estimated to make money did so {sz_pp} of the time, against {sz_pn} for routes estimated to lose, so the site shows a **chance of making money**, measured on those launches: the share of routes with a similar estimated margin that made money. {pi_text}
 
 ### Forecast record
 
@@ -118,7 +120,7 @@ The site's **Track record** panel shows every pick and its result as data arrive
 
 **Route economics.** Revenue = passengers × the average fare on that flight leg, scaled so each airline's routes add up to its reported domestic revenue less subsidies (shown separately, so subsidized routes such as Adak, AK show both). Flying cost = the route's airborne hours × what the operator reports it costs to fly that aircraft type for an hour; the rest of reported expense is split by seats flown, passengers and seat-miles using the airline's own expense lines. Route revenue and cost therefore tie to each airline's reported totals to the dollar. Each route also carries the fares its connecting passengers pay for their other flights.
 
-**What a new route would earn.** A passenger model fitted on routes flown today, plus two effects measured from history by difference-in-differences ({spans}): a first nonstop grows travel between two airports by {stim} ({stim_ci}, {stim_n} pairs) and one more airline cuts average fares by {fare} ({fare_lcc} for a low-cost newcomer). These are associations corrected for distance and market size, kept because they made estimates more accurate on real launches. Connecting tickets the airline already sells on the pair count as lost from its other flights, half assumed resold. LaGuardia and Reagan National perimeter rules are applied; slot costs are not.
+**What a new route would earn.** A passenger model fitted on routes flown today, plus two effects measured from history by difference-in-differences ({spans}): a first nonstop grows travel between two airports by {stim} ({stim_ci}, {stim_n} pairs) and one more airline cuts average fares by {fare} ({fare_lcc} for a low-cost newcomer). {diag_text} Connecting tickets the airline already sells on the pair count as lost from its other flights, half assumed resold. LaGuardia and Reagan National perimeter rules are applied; slot costs are not.
 
 **Which routes to cut.** A route is Cut only if it loses money every month it flies, needs at least 10 points more seats sold than it fills, its connecting revenue doesn't cover the loss, its cut score is in the airline's top quarter, **and** all of this holds under four ways of splitting overhead costs. {cuts} routes pass; {fragile} more are Cut under some splits but not all, so they are not marked Cut.
 
@@ -172,6 +174,24 @@ A GitHub Action refreshes the data monthly and only publishes if every check pas
 ## How it is built
 
 Built with Claude Code by one person, with specialist agents defined in [`.claude/agents/`](.claude/agents): a **route fact-checker** that tests the site's "new route" claims against live route trackers and airline announcements, a **forecast builder** for the forecasting page, and a **site speed and tables** agent for page weight and CSV downloads. Each works in its own git worktree; nothing they produce is published until the verifier passes and a human-reviewed merge goes out.
+
+## Engineering
+
+- **Typed, linted, tested in CI** on Python 3.12 and 3.13: `ruff`, `mypy --strict` on the model, evaluation and ledger modules, `pytest` with branch coverage and a floor, `uv lock --check`, and a syntax check of every browser module ([`ci.yml`](.github/workflows/ci.yml)).
+- **Recovery tests**: each method runs on simulated data where the truth is known. The gravity model must recover its coefficients; the difference-in-differences must recover a planted effect, and its pre-trend test must detect planted selection; split-conformal ranges must reach their coverage; the full evaluation must find a planted signal ([`tests/test_recovery.py`](tests/test_recovery.py)).
+- **Parity tests**: the browser's route sizing reproduces the pipeline, and the Python MCP server answers exactly as the n8n tool does on the same files.
+- **Lineage**: [`ingest`](src/route_radar/ingest.py) writes a manifest with each input file's rows, bytes and SHA-256, and every build stamps a fingerprint of all of them into `meta.json` (this build: `{fp}` over {fp_n} files), so any published number traces to the exact inputs.
+- **Containers**: `docker build -t route-radar . && docker run --rm -v "$PWD/data:/app/data" -v "$PWD/site/data:/app/site/data" route-radar all` runs the pipeline in a locked environment; a [devcontainer](.devcontainer/devcontainer.json) and [pre-commit](.pre-commit-config.yaml) hooks are included.
+
+## Programmatic access
+
+- **SQL in the browser**: the [Query the data](https://ankitmishra01.github.io/route-radar/sql.html) page runs DuckDB as WebAssembly over the published tables, with nothing to install.
+- **MCP server (Python)**: `uv run --extra mcp route-radar-mcp` serves six read-only tools (best new routes worldwide, US launch ideas, US route actions, Canada–US ideas, the forecast record, data freshness) to Claude Code, Claude Desktop or any MCP client. Add it with `claude mcp add route-radar -- uv run --directory <path> --extra mcp route-radar-mcp`.
+- **DuckDB file**: each release attaches the full database.
+
+## Automation (n8n)
+
+An optional [n8n](https://n8n.io) layer in [`n8n/`](n8n) runs on the free self-hosted edition, with a free model through OpenRouter. It watches the BTS release page and starts the monthly refresh when a new month appears, flags the year rollover, triages a failed refresh into a GitHub issue, drafts a short monthly note from the published numbers, and serves the site's data to an AI chat agent and as an **MCP server**, so Claude Code or Claude Desktop can ask Route Radar questions directly. The workflows are generated from code, carry no credentials, and ship with every outward action switched off; a test enforces both.
 
 ## Data-quality checks
 

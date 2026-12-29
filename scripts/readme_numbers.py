@@ -29,6 +29,126 @@ def pct(x: float, d: int = 1) -> str:
     return f"{100 * x:.{d}f}%"
 
 
+def yr(y: int) -> str:
+    return f"{MON[9]} {y - 1} – {MON[8]} {y}"
+
+
+def ci(c: dict, d: int = 1) -> str:
+    return f"{pct(c['value'], d)} ({100 * c['lo']:.{d}f}–{100 * c['hi']:.{d}f})"
+
+
+def sgn(v: float, d: int = 1) -> str:
+    return f"{'+' if v >= 0 else '−'}{abs(v):.{d}f}"
+
+
+def pts(c: dict) -> str:
+    return f"{sgn(100 * c['value'])} pts ({sgn(100 * c['lo'])} to {sgn(100 * c['hi'])})"
+
+
+def lpct(x: float, d: int = 1) -> str:
+    """A log effect as a signed percent change."""
+    return sgn(100 * math.expm1(x), d) + "%"
+
+
+def evaluation_text(m: dict, con: duckdb.DuckDBPyConnection) -> dict[str, str]:
+    """README text on intervals, the challenger, calibration, conformal ranges and the DiD checks, from meta."""
+    ev = m["evaluation"]
+    La, Ca = ev["launch"], ev["cut"]
+    rows = []
+    for label, E in (("Launches", La), ("Cuts", Ca)):
+        for i, f in enumerate(reversed(E["spec_folds"])):
+            p, d = f["p_at_20"], f["p_at_20"]["model_minus_baseline"]
+            rows.append(f"| {label if i == 0 else ''} | {yr(f['test'])} | {ci(p['model'])} | {ci(p['baseline'])} | "
+                        f"{pts(d)} | {d['p_one_sided']:.3f} |")
+    lf = La["folds"][-1]
+    tests = [f["test"] for f in La["spec_folds"]]
+    n_brands = con.execute("SELECT count(DISTINCT brand) FROM launch_candidates WHERE window_year = ?",
+                           [tests[-1]]).fetchone()[0]
+    rates = [con.execute("SELECT avg(label) FROM launch_candidates WHERE window_year = ?", [y]).fetchone()[0] for y in tests]
+    one_in = sorted(round(1 / r / 10) * 10 for r in rates)
+    rec, al = La["recalibration"], La["alpha_search"]
+    g = {r["alpha"]: r for r in al["grid"]}
+    full = {k: ev[k]["ablation"][0]["ap"] for k in ("launch", "cut")}
+    la = min(La["ablation"][1:], key=lambda a: a["ap"])
+    ca = sorted(Ca["ablation"][1:], key=lambda a: a["ap"])[:2]
+    champ = {k: ("the challenger" if ev[k]["champion"] == "challenger" else "logistic regression") for k in ("launch", "cut")}
+    cvm = lf["challenger_vs_model_p_at_20"]
+    unc = [
+        f"**How sure are these numbers?** Every headline carries a 95% interval from a two-stage cluster bootstrap "
+        f"({ev['bootstrap_draws']:,} draws: resample airlines, then picks within each airline, so the interval respects "
+        "that one airline's 20 picks are not 20 independent trials), and every comparison with the baseline is paired "
+        "(both rankings scored on the same resampled picks), with a one-sided p-value. Code in "
+        "[`evaluation.py`](src/route_radar/evaluation.py); the site's "
+        "[validation report](https://ankitmishra01.github.io/route-radar/validation.html#v-unc) shows every interval, "
+        "regenerated on each build.",
+        "",
+        "| Top 20 per airline | Tested on | Route Radar (95% CI) | Baseline (95% CI) | Difference (95% CI) | One-sided p |",
+        "|---|---|---|---|---|---|",
+        *rows,
+        "",
+        f"The intervals are wide: launches are rare (about 1 candidate in {one_in[0]} to {one_in[-1]}) and the latest "
+        f"test has {n_brands} airlines, so one test year cannot pin a hit rate down to within a few points. "
+        "The evaluation also:",
+        "",
+        f"- **re-tests on an expanding window** (trained on {' and '.join(yr(y) for y in lf['train'])}; tested on "
+        f"{yr(lf['test'])}): launch top 20 {ci(lf['p_at_20']['model'])}, average precision "
+        f"{lf['ap']['model']['value']:.3f} against {lf['ap']['baseline']['value']:.3f} for the baseline;",
+        f"- **runs a champion–challenger test** against gradient-boosted trees with monotone constraints (each input may "
+        f"only push the way the economics says). On launches the challenger scores {ci(lf['p_at_20']['challenger'])} at "
+        f"top 20 and AP {lf['ap']['challenger']['value']:.3f}; the difference, {pts(cvm)}, "
+        f"{'clears' if cvm['lo'] > 0 else 'is inside'} the noise. The rule, fixed before the test: {La['champion_rule']}. "
+        + (f"Champion: {champ['launch']} for both;" if champ["launch"] == champ["cut"]
+         else f"Champion: {champ['launch']} for launches, {champ['cut']} for cuts;"),
+        f"- **measures calibration** (Brier score, log loss, equal-mass expected calibration error with intervals, "
+        f"reliability curves) and tests isotonic recalibration out of time: fitted on {yr(rec['fit_on'])} and tested on "
+        f"{yr(rec['tested_on'])}, it moved calibration error from {100 * rec['ece_before']:.2f} to "
+        f"{100 * rec['ece_after']:.2f} points, so it is {'used' if rec['adopted'] else 'not used'};",
+        f"- **ablates each group of inputs** and refits: for launches, dropping {la['dropped']} costs the most (AP "
+        f"{full['launch']:.3f} → {la['ap']:.3f}); for cuts, {ca[0]['dropped']} ({full['cut']:.3f} → {ca[0]['ap']:.3f}) "
+        f"and {ca[1]['dropped']} (→ {ca[1]['ap']:.3f});",
+        f"- **chooses regularization by nested time-series validation** (select on {yr(al['selected_on'])}, report on "
+        f"{yr(al['reported_on'])}): the selected strength {al['chosen_alpha']:g} gives AP "
+        f"{g[al['chosen_alpha']]['ap_report']:.3f} against {g[2.0]['ap_report']:.3f} for the strength in use.",
+        "",
+        "[`docs/MODEL_CARDS.md`](docs/MODEL_CARDS.md) is generated from the same results on every build, and a test "
+        "fails if it is stale.",
+    ]
+    pi = m["pax_interval"]
+    pi_text = (f"Every passenger estimate also carries an **80% range** from split conformal prediction "
+               f"([`conformal.py`](src/route_radar/conformal.py)): calibrated on the {pi['calibration']['n']:,} routes "
+               f"launched after {yr(pi['calibration']['window'])}, it held the real figure for "
+               f"{pct(pi['test']['coverage'], 0)} of the {pi['test']['n']:,} launched after {yr(pi['test']['window'])}, "
+               f"which the calibration never saw. The range is wide ({math.exp(pi['live']['lo']):.2f}× to "
+               f"{math.exp(pi['live']['hi']):.1f}× the estimate), which is what single-route demand forecasting from "
+               "public data supports.")
+    X = m["effects_diagnostics"]
+    sp = sorted(X["by_span"].items())
+    pt = X["pre_trend"]
+    rng = lambda v: f"{lpct(v['effect'])}, 90% range {lpct(v['lo'])} to {lpct(v['hi'])}"  # noqa: E731
+    flat = all(pt[k]["lo"] <= 0 <= pt[k]["hi"] for k in ("stimulation_lead", "entry_fares_lead"))
+    last_span, last = sp[-1][0].replace("->", "→"), sp[-1][1]
+    stim_series = "; ".join(f"{lpct(v['stimulation']['effect'], 0)} over {k.replace('->', '→')}" for k, v in sp)
+    lfare = last["entry_fares_any"]
+    diag = (f"Checks on that reading ([`effects.py`](src/route_radar/effects.py) `diagnostics`): over the two years "
+            f"*before* service changed ({pt['lead_span'].replace('->', '→')}), the pairs treated in "
+            f"{pt['span'].replace('->', '→')} moved {'with' if flat else 'differently from'} their controls (travel "
+            f"{rng(pt['stimulation_lead'])}; fares {rng(pt['entry_fares_lead'])}); and shuffling which pairs count as "
+            "treated inside each distance and size cell, 500 times, gives effects this large with probability "
+            f"{X['permutation_p']['stimulation']:.3f} for travel and {X['permutation_p']['entry_fares_any']:.3f} for "
+            f"fares. One check cuts the other way: the effects change by period. A first nonstop grew travel "
+            f"{stim_series}; one more airline changed fares {lpct(lfare['effect'])} over {last_span} (90% range "
+            f"{lpct(lfare['lo'])} to {lpct(lfare['hi'])}). The pooled figures lean on the rebound from the 2020–21 "
+            "collapse in travel and probably overstate what a launch adds in a normal year; they stay in the sizing "
+            "because they made estimates more accurate on real launches, and the validation report prints this caveat "
+            "from the data on every build. These remain observational estimates: airlines choose where to fly.")
+    fp = m.get("data_fingerprint") or {}
+    return {
+        "unc_block": "\n".join(unc), "pi_text": pi_text, "diag_text": diag, "n_spans": str(len(sp)),
+        "stim_trend": f"{lpct(last['stimulation']['effect'], 0)} and {lpct(lfare['effect'])} over {last_span} alone",
+        "fp": fp.get("sha256", "n/a")[:16], "fp_n": str(fp.get("n_files", "n/a")),
+    }
+
+
 def main() -> None:
     m = json.loads((ROOT / "site/data/meta.json").read_text())
     net = json.loads((ROOT / "site/data/network.json").read_text())
@@ -86,6 +206,7 @@ def main() -> None:
         g_within=pct(m["global"]["bands"]["far"]["within_band"], 0),
         g_lo=f"{m['global']['bands']['far']['p10']:.2f}", g_hi=f"{m['global']['bands']['far']['p90']:.2f}",
     )
+    vals.update(evaluation_text(m, con))
     led = json.loads((ROOT / "site/data/ledger/index.json").read_text())
     gled = json.loads((ROOT / "site/data/ledger/global-index.json").read_text())
     b0, g0 = led["books"][0], gled["books"][0]
