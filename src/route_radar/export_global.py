@@ -459,7 +459,7 @@ def run() -> dict:
     apt["size"] = sz.reindex(apt.index)
     obs = observed.build()
     _WIN.update(windows=obs.attrs["windows"], year=obs.attrs["year"])
-    airspace.build()
+    airspace.build(apt)
     _CAND["router"] = airspace.Router(apt)
     df = g.training(apt)
     P = g.all_pairs(apt, obs)

@@ -53,7 +53,7 @@ Then open http://localhost:5678 and create the owner account.
 2. In n8n, add it under Credentials → OpenRouter.
 3. Select that credential on each "OpenRouter (free model)" node.
 
-The model is `z-ai/glm-5.3:free`, a free model with tool calling. It is set once in `build_workflows.py`.
+The model is `nvidia/nemotron-3.5-super-vl:free`, a free model with tool calling. It is set once in `build_workflows.py`.
 
 **GitHub, only if you want the dispatch and issues.**
 1. Create a fine-grained token limited to this repository, with Actions read/write and Issues read/write.

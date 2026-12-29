@@ -13,7 +13,7 @@ import math
 import subprocess
 import tomllib
 
-from shapely.geometry import MultiPolygon, Polygon, shape
+from shapely.geometry import MultiPolygon, Point, Polygon, box, shape
 from shapely.ops import transform, unary_union
 
 from .config import ROOT, SITE_DATA
@@ -36,6 +36,7 @@ BUFFER_KM = 15     # widen each outline so a path that clears it clears the bord
 SIMPLIFY_KM = 8    # outline detail, kept below the buffer so the simplified edge stays outside the border
 NODE_KM = 45       # route corners sit this far outside, on a coarser outline
 NODE_SIMPLIFY_KM = 60
+NOTCH_KM = 35      # a foreign airport the widening swallows gets this radius back, down to the true border
 
 
 def load_rules() -> dict:
@@ -102,27 +103,67 @@ def _to_km(geom, lat0: float, lon0: float):
     return fwd, back
 
 
-def _outline(geom, buffer_km: float, simplify_km: float, min_km2: float = 1000) -> list[list[list[float]]]:
-    """Widen and simplify one area piece by piece (in a local km grid per piece), return exterior rings."""
+def _notch(lon: float, lat: float, km: float):
+    """A disc of `km` around a point, in lon/lat (flattened locally, fine at this size)."""
+    g, back = _to_km(Point(lon, lat), lat, lon)
+    return back(g.buffer(km, 32))
+
+
+def _outline(geom, buffer_km: float, simplify_km: float, min_km2: float = 1000,
+             foreign: list | None = None) -> list[list[list[float]]]:
+    """Widen and simplify one area piece by piece (in a local km grid per piece), return exterior rings.
+
+    foreign: (lon, lat) of airports outside the area. The widening exists so a path that clears the
+    outline clears the border; it must not swallow an airport across the border (Lahore sits about
+    16 km from India), or every flight from it would count as starting inside the closed area. Around
+    each such airport the outline is cut back to the area's true border."""
     rings = []
+    true = geom.buffer(0)
     parts = list(geom.geoms) if hasattr(geom, "geoms") else [geom]
     for p in parts:
         if p.is_empty:
             continue
+        # a piece that touches both sides of the 180th meridian (Wrangel Island, Chukotka) is moved onto
+        # one continuous longitude range first; otherwise its centroid lands near 0 deg and the outline
+        # becomes a band round the whole globe (it once put northern Norway and Alaska inside Russia)
+        wrap = p.bounds[2] - p.bounds[0] > 180
+        if wrap:
+            p = transform(lambda x, y, z=None: (x + 360 if x < 0 else x, y), p)
+        own = p if wrap else true
         c = p.centroid
         g, back = _to_km(p, c.y, c.x)
         if g.area < min_km2:  # islands smaller than this do not steer a route
             continue
         w = back(g.simplify(simplify_km).buffer(buffer_km, join_style=2, mitre_limit=2.0).simplify(simplify_km / 2))
-        for q in (w.geoms if hasattr(w, "geoms") else [w]):
-            ring = [[round(x, 3), round(min(89.9, max(-89.9, y)), 3)] for x, y in q.exterior.coords]
-            ring = [[max(-180.0, min(180.0, x)), y] for x, y in ring]
-            rings.append(ring)
+        for lon, lat in foreign or []:
+            for x in (lon, lon + 360) if wrap else (lon,):
+                if w.contains(Point(x, lat)):
+                    w = w.difference(_notch(x, lat, NOTCH_KM).difference(own))
+        # back onto -180..180, split at the meridian
+        pieces = [w]
+        if w.bounds[2] > 180 or w.bounds[0] < -180:
+            pieces = []
+            for lo, hi, dx in ((-540, -180, 360), (-180, 180, 0), (180, 540, -360)):
+                cut = w.intersection(box(lo, -90, hi, 90))
+                if not cut.is_empty:
+                    pieces.append(transform(lambda x, y, z=None, d=dx: (x + d, y), cut))
+        for piece in pieces:
+            for q in (piece.geoms if hasattr(piece, "geoms") else [piece]):
+                if q.geom_type != "Polygon" or q.area == 0:
+                    continue
+                ring = [[round(x, 3), round(min(89.9, max(-89.9, y)), 3)] for x, y in q.exterior.coords]
+                ring = [[max(-180.0, min(180.0, x)), y] for x, y in ring]
+                rings.append(ring)
     return rings
 
 
-def build() -> dict:
+def build(apt=None) -> dict:
+    """apt: DataFrame indexed by IATA with lat, lon and cc (or iso_country), for the border notches."""
     cfg = load_rules()
+    pts = []
+    if apt is not None:
+        cc = apt["cc"] if "cc" in apt.columns else apt["iso_country"]
+        pts = list(zip(apt.lon.astype(float), apt.lat.astype(float), cc))
     world = _topo_countries()
     rules = []
     for r in cfg["rule"]:
@@ -137,7 +178,8 @@ def build() -> dict:
             "id": r["id"], "name": r["name"], "kind": r["kind"], "area": r["area"], "barred": r["barred"],
             "except_inside": bool(r.get("except_endpoints_inside")), "since": r.get("since"), "until": r.get("until"),
             "checked": r["checked"], "source": r["source"], "note": r["note"],
-            "polys": _outline(geom, BUFFER_KM, SIMPLIFY_KM),
+            "polys": _outline(geom, BUFFER_KM, SIMPLIFY_KM,
+                              foreign=[(x, y) for x, y, c in pts if c not in r["area"]] if "polygon" not in r else None),
             "nodes": _outline(geom, NODE_KM, NODE_SIMPLIFY_KM, min_km2=15000),
         })
     out = {"built": dt.date.today().isoformat(), "buffer_km": BUFFER_KM, "rules": rules}

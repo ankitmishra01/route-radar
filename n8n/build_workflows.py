@@ -8,7 +8,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 OUT = HERE / "workflows"
-MODEL = "z-ai/glm-5.3:free"  # free OpenRouter model with tool calling (checked 2026-12-28)
+MODEL = "nvidia/nemotron-3.5-super-vl:free"  # free OpenRouter model with tool calling; answered correctly 2026-12-28 (GLM 5.3 free was rate-limited)
 TOOL_WF_ID = "RRdataTool000001"
 
 TOOLS = {
@@ -210,11 +210,10 @@ def monitor_workflow():
 
 
 def digest_workflow():
-    prompt = ("=Here are this month's headline numbers from Route Radar, an open airline route model built on public "
-              "data from 7 national sources: {{ JSON.stringify($json) }}\n\n"
-              "Write a plain, factual note of about 120 words on what the model shows this month: one or two of the "
-              "likeliest new routes (with the estimated travellers a year), the forecast record (picks and hits so far), "
-              "and that all automated checks passed or not. Use only numbers given above. No hype, no emojis, no hashtags. "
+    prompt = ("=Facts from Route Radar, an open airline route model built on public data from 7 national sources:\n"
+              "{{ $json.facts.map(f => '- ' + f).join('\\n') }}\n\n"
+              "Write a plain, factual note of 90 to 120 words from these facts only. Keep every number exactly as written; "
+              "do not add numbers, causes or predictions that are not in the facts. No hype, no emojis, no hashtags, no bullet points. "
               "End with: ankitmishra01.github.io/route-radar")
     nodes = [
         node("When called or run by hand", "n8n-nodes-base.executeWorkflowTrigger", 1.1, [0, 0], {"inputSource": "passthrough"}),

@@ -33,7 +33,7 @@
     },
     {
       "parameters": {
-        "model": "z-ai/glm-5.3:free",
+        "model": "nvidia/nemotron-3.5-super-vl:free",
         "options": {
           "temperature": 0.2
         }

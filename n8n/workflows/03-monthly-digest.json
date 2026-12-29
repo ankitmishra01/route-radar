@@ -17,7 +17,7 @@
     },
     {
       "parameters": {
-        "jsCode": "// Monthly digest inputs: the headline numbers a short \"what changed\" note is written from.\nconst H = this.helpers;\nconst B = 'https://ankitmishra01.github.io/route-radar/data/';\nconst [teasers, ledger, meta, checks] = await Promise.all(['global/teasers.json', 'ledger/index.json', 'meta.json', 'checks.json']\n  .map((p) => H.httpRequest({ url: B + p, json: true })));\nconst book = ledger.books[ledger.books.length - 1];\nreturn [{ json: { generated: meta.generated, live_window: meta.windows.live, teasers,\n  forecast_book: { file: book.file, months_of_new_data: book.months_of_new_data, us_picks: (book.us || []).length,\n    us_hits: book.hits_us ?? null, canada_hits: book.hits_canada ?? null },\n  checks: { total: checks.n, failing: checks.check } } }];\n"
+        "jsCode": "// Monthly digest inputs: a short list of facts, each already a plain sentence with its numbers,\n// so the model rewrites them and cannot misread a raw field (it once read a row count as \"observations\").\nconst H = this.helpers;\nconst B = 'https://ankitmishra01.github.io/route-radar/data/';\nconst [T, ledger, meta, checks] = await Promise.all(['global/teasers.json', 'ledger/index.json', 'meta.json', 'checks.json']\n  .map((p) => H.httpRequest({ url: B + p, json: true })));\nconst n = (x) => Number(x).toLocaleString('en-US');\nconst pct = (x) => `${Math.round(x * 100)}%`;\nconst BRANDS = { XP: 'Avelo Airlines', MX: 'Breeze Airways', G4: 'Allegiant Air', NK: 'Spirit Airlines', F9: 'Frontier Airlines',\n  WN: 'Southwest Airlines', B6: 'JetBlue', AS: 'Alaska Airlines', AA: 'American Airlines', DL: 'Delta Air Lines', UA: 'United Airlines', SY: 'Sun Country Airlines' };\nconst book = ledger.books[ledger.books.length - 1];\nconst facts = [\n  `The data runs to ${meta.windows.live.split('–').pop().trim()} (US DOT T-100); the site was last rebuilt on ${meta.generated}.`,\n  `Of the US routes the model gives at least an even chance of launching within two years, the most profitable is ${T.us.ca}–${T.us.cb} (${T.us.a}–${T.us.b}) for ${BRANDS[T.us.brand] || T.us.brand}, at a ${pct(T.us.prob)} chance.`,\n  `Worldwide, the biggest route nobody flies nonstop is ${T.world.ca}–${T.world.cb}, about ${n(T.world.pax)} travellers a year if one ran.`,\n  `From India, the biggest unflown route is ${T.in.new.ca}–${T.in.new.cb}, about ${n(T.in.new.pax)} travellers a year.`,\n  `From Europe, the biggest unflown route is ${T.eu.new.ca}–${T.eu.new.cb}, about ${n(T.eu.new.pax)} travellers a year.`,\n  `The forecast list frozen on ${book.published} (data to ${book.data_through_label}) has ${(book.us || []).length} US picks; `\n    + (book.months_of_new_data ? `with ${book.months_of_new_data} months of new data, ${book.hits_us ?? 0} have launched so far.` : 'no newer data has been published yet, so none can be scored.'),\n  checks.check === 0 ? `All ${checks.n} automated data checks passed.` : `${checks.check} of ${checks.n} automated data checks need attention.`,\n];\nreturn [{ json: { generated: meta.generated, facts } }];\n"
       },
       "name": "Collect this month's numbers",
       "type": "n8n-nodes-base.code",
@@ -30,7 +30,7 @@
     {
       "parameters": {
         "promptType": "define",
-        "text": "=Here are this month's headline numbers from Route Radar, an open airline route model built on public data from 7 national sources: {{ JSON.stringify($json) }}\n\nWrite a plain, factual note of about 120 words on what the model shows this month: one or two of the likeliest new routes (with the estimated travellers a year), the forecast record (picks and hits so far), and that all automated checks passed or not. Use only numbers given above. No hype, no emojis, no hashtags. End with: ankitmishra01.github.io/route-radar"
+        "text": "=Facts from Route Radar, an open airline route model built on public data from 7 national sources:\n{{ $json.facts.map(f => '- ' + f).join('\\n') }}\n\nWrite a plain, factual note of 90 to 120 words from these facts only. Keep every number exactly as written; do not add numbers, causes or predictions that are not in the facts. No hype, no emojis, no hashtags, no bullet points. End with: ankitmishra01.github.io/route-radar"
       },
       "name": "Write the note",
       "type": "@n8n/n8n-nodes-langchain.chainLlm",
@@ -42,7 +42,7 @@
     },
     {
       "parameters": {
-        "model": "z-ai/glm-5.3:free",
+        "model": "nvidia/nemotron-3.5-super-vl:free",
         "options": {
           "temperature": 0.2
         }
