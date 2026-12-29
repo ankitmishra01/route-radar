@@ -126,7 +126,9 @@ export function nearIndex(apt, links, rKm = 400) {
   };
   // year-round international timetable nonstop destinations of a, not counting b (as global_model.degree)
   const degree = (a, b) => { const p = yearRound.get(a); return p ? p.size - (p.has(b) ? 1 : 0) : 0; };
-  return { side, city, rKm, partners, degree, gateways };
+  // every airport outside B's city with a timetable nonstop into it (second_city.py's "flies into b's city")
+  const into = (B) => [...linked(B)];
+  return { side, city, rKm, partners, degree, gateways, into };
 }
 
 /** The same features as global_model.pair_features, in model.features order. ctx: anything with

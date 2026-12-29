@@ -930,6 +930,10 @@ def run() -> int:
     for num, area, status, finding in check_airspace():
         rec(num, area, status, finding)
 
+    ok, finding = check_second_city()
+    rec("8", "Second cities: rates add up, and each sample's gateway and label re-derived from the published files",
+        "PASS" if ok else "CHECK", finding)
+
     ok, finding = check_forecast(con)
     rec("8", "Forecast page: past answers equal the backtest, open questions equal their lists, no outcome shown",
         "PASS" if ok else "CHECK", finding)
@@ -948,6 +952,43 @@ def run() -> int:
         # each check's data-quality-audit class, name and result, for the validation report's monitoring table
         "items": [[str(r[0]), str(r[1]), r[2]] for r in results]}))
     return n_check
+
+
+def check_second_city(site_data=SITE_DATA) -> tuple[bool, str]:
+    """second_city.json: every band table sums to the headline counts, and each sample pair's gateway
+    (same country, beyond 400 km, at least as well connected, on a timetable into the destination's city)
+    and label (10,000+ counted) re-derived here from airports.json and observed.json."""
+    from .global_model import MIN_PAX, haversine_mi
+    gl = site_data / "global"
+    f = gl / "second_city.json"
+    if not f.exists():
+        return False, "second_city.json missing"
+    S = json.loads(f.read_text())
+    bad = []
+    for k in ["by_share", "by_hub", "by_dist"]:
+        if sum(b["pairs"] for b in S[k]) != S["pairs"] or sum(b["linked"] for b in S[k]) != S["linked"]:
+            bad.append(f"{k} does not sum to {S['pairs']}/{S['linked']}")
+    for d in S["share_by_dist"]:
+        if sum(b["pairs"] for b in d["bands"]) != next(x["pairs"] for x in S["by_dist"] if x["lo"] == d["lo"]):
+            bad.append(f"share_by_dist {d['lo']} does not sum")
+    A = json.loads((gl / "airports.json").read_text())
+    ap = {r[0]: dict(zip(A["cols"], r)) for r in A["rows"]}
+    O = json.loads((gl / "observed.json").read_text())
+    reg = {tuple(sorted(r[:2])) for r in O["rows"] if r[2] >= MIN_PAX}
+    sched = {tuple(sorted(r[:2])) for r in O["scheduled"]}
+    mi = lambda x, y: float(haversine_mi(ap[x]["lat"], ap[x]["lon"], ap[y]["lat"], ap[y]["lon"]))
+    city = lambda b: {c for c, r in ap.items() if abs(r["lat"] - ap[b]["lat"]) < 1.5 and mi(b, c) <= 80 / 1.609344}
+    for a, b, gw, _da, _db, _dg, y in S["samples"]:
+        if (tuple(sorted((a, b))) in reg) != y:
+            bad.append(f"{a}-{b} label")
+        cb = city(b)
+        if ap[gw]["cc"] != ap[a]["cc"] or mi(a, gw) * 1.609344 <= 400 or not any(tuple(sorted((gw, c))) in sched for c in cb):
+            bad.append(f"{a}-{b} gateway {gw}")
+    sh = S["by_share"]
+    rate = lambda b: b["linked"] / max(b["pairs"], 1)
+    return not bad, (f"{S['pairs']:,} pairs, {S['linked'] / S['pairs']:.1%} with a regular nonstop; "
+                     f"{rate(sh[0]):.1%} below a tenth of the gateway's network abroad, {rate(sh[-1]):.1%} at three quarters or more; "
+                     f"{len(S['samples'])} samples re-derived" + (f"; {bad[:5]}" if bad else ""))
 
 
 def check_forecast(con, site_data=SITE_DATA) -> tuple[bool, str]:

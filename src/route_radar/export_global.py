@@ -558,4 +558,6 @@ def run() -> dict:
     meta_f.write_text(json.dumps(meta, separators=(",", ":"), allow_nan=False))
     from . import capitals
     capitals.build()  # needs airports.json and observed.json, written above
+    from . import second_city
+    second_city.build()  # needs airports.json, observed.json and model.json, written above
     return acc

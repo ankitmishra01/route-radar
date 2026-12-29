@@ -98,6 +98,29 @@ export function headlinePL(D, plane, dist, demand) {
   return { r, weekly, fare, beFare: be.Y, needPax, plane, avgFare: r.avgFare };
 }
 
+/** The plane and schedule that make the most money carrying at most `pax` a year: every standard type that
+ * reaches, 3 to 21 round trips a week (thinnest year-round schedule to three a day), filling up to lvl.lf of
+ * seats (80%), at lvl's cost and fare factors vs US airlines. Unlike bestPlan it may carry fewer than all the
+ * travellers, so a smaller plane or fewer flights can win when each seat loses money. */
+export function bestSchedule(D, dist, pax, lvl = {}) {
+  const fe = fareEstimate(D, dist);
+  if (!fe || !(pax > 0)) return null;
+  const std = D.meta.aircraft.some((a) => a.kind === "narrowbody" && !/LR$/.test(a.type) && usable(a) >= dist);
+  let best = null;
+  for (const a of D.meta.aircraft) {
+    if (a.kind === "ultra-long-haul" || usable(a) < dist || (std && /LR$/.test(a.type))) continue;
+    const multi = a.cabins && Object.keys(a.cabins).length > 1;
+    const fare = Math.round(((multi ? fe.econ : fe.avg) * (lvl.fare ?? 1)) / 10) * 10;
+    for (let weekly = 3; weekly <= 21; weekly++) {
+      const r = compute(D, { dist, seats: a.seats, cabins: a.cabins, hull: a.hull_seats, weekly, lf: lvl.lf || 0.8, demand: pax,
+        fareY: fare, ulrExtra: 0.1, costFactor: lvl.cost, parts: lvl.parts });
+      const yr = r.profitFl * r.flights;
+      if (!best || yr > best.yr) best = { a, weekly, r, yr, fare };
+    }
+  }
+  return best;
+}
+
 /** A whole market's route (all airlines together, no airline split in the source): the standard
  * aircraft and weekly schedule that make the most money carrying `pax` a year, filling at most the airline's own share of seats (80% for US airlines),
  * at one airline's published cost and fare levels (lvl: { cost, fare } factors vs US airlines). */

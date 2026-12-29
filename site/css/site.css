@@ -785,3 +785,12 @@ button.linkish:hover { background: none; color: var(--ink); }
 #sql-tables h3 { margin: 18px 0 2px; font-size: 16px; }
 #sql-tables p { margin: 2px 0; }
 .sqlc > h2 { margin-top: 32px; }
+/* could a losing route pay if things change; second-city rates */
+.callout.paths { border-left: 4px solid var(--ink-3); background: #fff; padding: 12px 16px; margin: 14px 0; border-radius: var(--radius-s); }
+.callout.paths > p { margin: 6px 0; }
+.callout.paths .facts { margin: 4px 0 8px; }
+.callout.paths table.compare tbody tr:first-child td, table.sc-tab tbody tr:first-child td { font-weight: 400; }
+table.sc-tab { max-width: 560px; }
+table.sc-tab caption { text-align: left; font: 600 13px var(--font); color: var(--ink-2); padding: 4px 0; }
+table.sc-tab tr.here td { font-weight: 600; background: var(--paper-2, #f4f6f8); }
+table.compare tr.pays td:last-child { color: var(--good); font-weight: 600; }
