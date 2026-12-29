@@ -6,6 +6,7 @@
 // airlines' average international fares by trip length; type your own, or clear the box to solve
 // for the fare that breaks even. Cabin multiples come from published premium-revenue figures.
 import { esc, fmtInt, fmtMi, fmtPct, usable } from "./util.js";
+import { downloadGlobalWorkbook } from "./workbook.js";
 
 const CABIN = { F: "First", J: "Business", W: "Premium economy", Y: "Economy" };
 const FALLBACK = { F: 5, J: 3.8, W: 1.6, Y: 1 };
@@ -195,7 +196,9 @@ export function econPanel(D, ctx) {
         ${fe ? `<p class="small">Business ${R.J}×: Qantas International reports premium cabins earn ${R.J}× the revenue per seat-km of economy (FY26), inside IATA's published range of 3 to 6×. First ${R.F}× and premium economy ${R.W}× are assumptions: no airline publishes them separately.</p>` : ""}</fieldset>
     </div>
     <div id="ge-out" aria-live="polite"></div>
-    <button type="button" id="ge-reset" class="btn-quiet">Reset</button>
+    <p><button type="button" id="ge-reset" class="btn-quiet">Reset</button>
+      ${ctx.a ? `<button type="button" id="ge-xlsx" class="btn-quiet">Download the workings (Excel)</button>` : ""}</p>
+    ${ctx.a ? `<p class="small">The workbook holds these sums as live formulas for the plane, schedule, fare and cost level set above, plus the route's travellers estimate and the "Could it pay?" cases.</p>` : ""}
     <p class="small">Costs: what US airlines report per airborne hour for an aircraft of this size (Form 41 P-5.2, fitted on ${fmtInt(D.meta.cost_curve.n_types)} aircraft types), times the overhead level of American, Delta and United, plus their overheads per seat, per seat-mile and per passenger. On long flights these sums land within a few percent of what the same airlines' international flying actually cost in ${fe?.E.year ?? 2024} (shown in the workings). Other airlines are scaled by their own published total cost per seat-km from their latest annual results, converted at the year's average exchange rate; most of those figures include cargo and short-haul flying, so treat them as approximate. Fares: US airlines' average one-way fare at this trip length (passenger revenue ÷ passengers, Form 41 P-1.2 and T-100, ${fe?.E.year ?? 2024}); economy is that average less the premium cabins, assuming ${Math.round((fe?.E.premium_seat_share.value ?? 0.12) * 100)}% of seats are premium (United, 2025). Other airlines price differently: "Whose fares" scales the estimate by an airline's own published revenue per passenger-km, moved to the same trip length. Those figures mix in each airline's short flights and extras, so treat them as approximate. The range shows the spread across American, Delta and United in three regions. The 16-hour fuel extra is an assumption: on ultra-long flights the plane burns fuel to carry its own fuel.</p>
   </section>`;
 }
@@ -208,7 +211,7 @@ export function bindEcon(root) {
   if (!S || !el("ge-ac")) return;
   const { D, ctx, list, fe } = S;
   const airlines = fe?.E.airlines || [];
-  let typed = false;
+  let typed = false, last = null;  // last: the inputs and result drawn, for the download
   const fl = fe?.E.fare_levels?.airlines || [];
   const fk = () => { const i = +el("ge-who").value; return i >= 0 ? fl[i] : null; };
   const estFare = (a) => (fe ? Math.round((a.cabins && Object.keys(a.cabins).length > 1 ? fe.econ : fe.avg) * (fk()?.factor ?? 1) / 10) * 10 : "");
@@ -227,6 +230,7 @@ export function bindEcon(root) {
       lf: +el("ge-lf").value / 100, demand, fareY: fare, ratios, ulrExtra: (+el("ge-ulr").value || 0) / 100, costFactor: who ? who.factor : 1 };
     const r = compute(D, x);
     const isEst = fe && fare != null && fare === estFare(a);
+    last = { a, x, r, who, isEst };
     const band = isEst ? [fe.E.fare_spread[0], fe.E.fare_spread[1]].map((m) => compute(D, { ...x, fareY: fare * m })) : null;
     el("ge-wk-out").textContent = el("ge-wk").value;
     el("ge-lf-out").textContent = `${el("ge-lf").value}%`;
@@ -275,5 +279,17 @@ export function bindEcon(root) {
   el("ge-who").addEventListener("input", () => { typed = false; });
   root.querySelectorAll("#ge-ac, #ge-wk, #ge-lf, #ge-dem, #ge-own, #ge-cost, #ge-who, #ge-fare, #ge-ulr, .ge-ratios input").forEach((n) => n.addEventListener("input", draw));
   el("ge-reset").addEventListener("click", reset);
+  el("ge-xlsx")?.addEventListener("click", () => {
+    const btn = el("ge-xlsx");
+    if (!last) return;
+    btn.disabled = true;
+    const t = btn.textContent;
+    const plane = `${last.a.type}, ${last.r.seats} seats${usable(last.a) < ctx.dist ? " (beyond its range: hypothetical)" : ""}`;
+    downloadGlobalWorkbook({ a: ctx.a, b: ctx.b, from: ctx.from, to: ctx.to, dist: ctx.dist, plane, x: last.x, r: last.r, isEst: last.isEst,
+      costName: last.who ? `${last.who.name} (${last.who.year}), from its published cost per seat-km` : null,
+      airtime: D.meta.airtime, curve: D.meta.cost_curve, estimate: ctx.estimate, scenarios: ctx.scenarios, window: ctx.window })
+      .catch((e) => { btn.textContent = `Download failed: ${e.message}`; })
+      .finally(() => { btn.disabled = false; setTimeout(() => { btn.textContent = t; }, 4000); });
+  });
   draw();
 }

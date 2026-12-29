@@ -157,3 +157,129 @@ export function newBase(o, prof, meta) {
     indSeat: prof.ind_seat, indPax: prof.ind_pax, indAsm: prof.ind_asm, subsidy: 0, beyond: 0,
   };
 }
+
+// ---------------------------------------------------------------- any route in the world
+// The route checker's calculator ("What would make it pay?") as a workbook: every result is a live
+// formula over the input cells, the same arithmetic as econ.js compute(), so changing the plane's
+// seats, the schedule, the fare or the cost level recomputes the profit. A second sheet holds the
+// route's travellers estimate and the "Could it pay?" cases as computed on the page.
+const CAB = { F: "First", J: "Business", W: "Premium economy", Y: "Economy" };
+
+/** Pure: the Route sheet's rows ([label, value or {f, v}, note]) and the address of each named cell.
+ * w = { a, b, from, to, dist, plane, x (compute inputs), r (compute result), costName, fareName, isEst } */
+export function globalRows(w) {
+  const { x, r } = w;
+  const rows = [], at = {};
+  const put = (key, label, val, note = "") => { rows.push([label, val, note]); if (key) at[key] = `B${rows.length}`; };
+  const f = (s, v) => ({ f: s.replace(/\{(\w+)\}/g, (_, k) => { if (!at[k]) throw new Error(`workbook: no cell ${k}`); return at[k]; }), v });
+  const cabins = Object.entries(r.cabins);
+  const multi = cabins.length > 1;
+  put(null, `${w.a}–${w.b} (${w.from} to ${w.to}), ${Math.round(x.dist).toLocaleString("en-US")} miles`, "", "");
+  put(null, "Route Radar's sums for one plane and schedule, as on the route page's calculator. Change any value in the INPUTS block (column B): every result below is a formula.", "", "");
+  put(null, "", "", "");
+  put(null, "INPUTS", "", "");
+  put("dist", "Distance (miles)", Math.round(x.dist * 100) / 100, "great-circle, or the legal path around closed airspace");
+  put("weekly", "Round trips a week  << change me", x.weekly, "");
+  put("lfAim", "Share of seats you aim to fill  << change me", x.lf, "");
+  put("demand", "Travellers available a year (blank = no limit)  << change me", x.demand == null ? "" : Math.round(x.demand), "the route's estimate, observed count or your own number");
+  put("fare", `${multi ? "Economy" : "Average"} fare, one way, US$ (blank = solve for break-even)  << change me`, x.fareY == null ? "" : x.fareY, w.isEst ? "pre-filled with Route Radar's estimate for this trip length" : "");
+  put(null, `Aircraft: ${w.plane}`, "", "");
+  for (const [c, n] of cabins) put(`n${c}`, `${CAB[c]} seats`, n, "");
+  put("hull", "Seats the airframe is costed at", r.hull, r.hull !== r.seats ? "hourly cost follows the standard airframe, whatever its fitted seats" : "");
+  if (multi) for (const [c] of cabins) if (c !== "Y") put(`ratio${c}`, `${CAB[c]} fare as a multiple of economy`, r.weight(c), c === "J" ? "Qantas International FY26: premium earns about this multiple per seat-km" : "assumption");
+  put("atC", "Airborne hours: constant", w.airtime.c, "fitted on US flights: hours = constant + per-mile x distance");
+  put("atK", "Airborne hours: per mile", w.airtime.k, "");
+  put("ccA", "Cost per airborne hour: curve intercept", w.curve.a, "Form 41 P-5.2: ln(cost per hour) = a + b x ln(seats)");
+  put("ccB", "Cost per airborne hour: curve slope", w.curve.b, "");
+  put("bf", "Overhead level (American, Delta, United)", r.oh.bf, "their cost per hour against the fitted curve");
+  put("ohSeat", "Overhead per seat flown ($)", r.oh.seat, "landing, handling (Form 41 P-1.2)");
+  put("ohAsm", "Overhead per seat-mile ($)", r.oh.asm, "general and administrative");
+  put("ohPax", "Overhead per passenger ($)", r.oh.pax, "passenger service, sales");
+  put("k", "Cost level against US airlines (1 = US airlines)", r.k, w.costName || "US airlines' international flying (measured)");
+  put("ulrX", "Extra fuel cost on flights over 16 hours", x.ulrExtra, "assumption: the plane burns fuel to carry its own fuel");
+  put(null, "", "", "");
+  put(null, "RESULTS (formulas)", "", "");
+  put("seats", "Seats a flight", f(cabins.map(([c]) => `{n${c}}`).join("+"), r.seats));
+  put("hrs", "Airborne hours a flight", f("{atC}+{atK}*{dist}", r.hrs));
+  put("cph", "Cost per airborne hour ($)", f("EXP({ccA}+{ccB}*LN(MAX({hull},5)))*{bf}", r.cph));
+  put("ulr", "Ultra-long-haul fuel extra used", f("IF({hrs}>16,{ulrX},0)", r.ulr));
+  put("fly", "Flying cost a flight ($)", f("{hrs}*{cph}*(1+{ulr})*{k}", r.fly));
+  put("seatOh", "Seat overheads a flight ($)", f("{seats}*({ohSeat}+{ohAsm}*{dist})*{k}", r.seatOh));
+  put("paxCost", "Cost per passenger ($)", f("{ohPax}*{k}", r.paxCost));
+  put("flights", "Flights a year (one way)", f("{weekly}*2*52", r.flights));
+  put("seatsYr", "Seats a year", f("{flights}*{seats}", r.seatsYr));
+  put("wanted", "Travellers to fill the seats you aim for", f("{seatsYr}*{lfAim}", r.wanted));
+  put("paxYr", "Passengers a year", f("IF(ISBLANK({demand}),{wanted},MIN({wanted},{demand}))", r.paxYr), "the smaller of seats aimed for and travellers available");
+  put("lfEff", "Seats filled", f("{paxYr}/{seatsYr}", r.lfEff));
+  put("paxFl", "Passengers a flight", f("{paxYr}/{flights}", r.paxFl));
+  put("costFl", "Cost a flight ($)", f("{fly}+{seatOh}+{paxFl}*{paxCost}", r.costFl));
+  put("W", "Fare-weighted seats (economy = 1)", f(multi ? cabins.map(([c]) => (c === "Y" ? "{nY}" : `{n${c}}*{ratio${c}}`)).join("+") : "{seats}", r.W),
+    multi ? "each cabin's seats x its fare multiple" : "one cabin: every seat pays the average fare");
+  put("beY", `Break-even ${multi ? "economy" : "average"} fare ($)`, f("{costFl}/({lfEff}*{W})", r.beY));
+  put("Y", `${multi ? "Economy" : "Average"} fare used ($)`, f("IF(ISBLANK({fare}),{beY},{fare})", r.Y));
+  if (multi) for (const [c] of cabins) if (c !== "Y") put(`fare${c}`, `${CAB[c]} fare used ($)`, f(`{Y}*{ratio${c}}`, r.Y * r.weight(c)));
+  put("revFl", "Revenue a flight ($)", f("{lfEff}*{W}*{Y}", r.revFl));
+  put("profitFl", "Profit a flight ($)", f("{revFl}-{costFl}", r.profitFl));
+  put("beLf", "Break-even: share of seats that must sell", f("({fly}+{seatOh})/({W}*{Y}-{seats}*{paxCost})", r.beLf), "above 100% or negative = cannot break even at this fare");
+  put("revYr", "Revenue a year ($)", f("{revFl}*{flights}", r.revYr));
+  put("costYr", "Cost a year ($)", f("{costFl}*{flights}", r.costYr));
+  put("profitYr", "Profit a year ($)", f("{revYr}-{costYr}", r.revYr - r.costYr));
+  put("avgFare", "Average fare per passenger ($)", f("{revFl}/MAX({paxFl},0.000000001)", r.avgFare));
+  put("verdict", "Verdict", f(`IF({profitYr}>=0,"Makes money at these inputs","Loses money at these inputs: try the fare, the plane, the schedule or the cost level")`,
+    r.revYr - r.costYr >= 0 ? "Makes money at these inputs" : "Loses money at these inputs: try the fare, the plane, the schedule or the cost level"));
+  return { rows, at };
+}
+
+/** w adds: estimate { pax, lo, hi, observed, odds, today }, scenarios [[label, plan]], window, sources */
+export async function downloadGlobalWorkbook(w) {
+  const X = await loadXlsx();
+  const { rows, at } = globalRows(w);
+  const ws = sheetFrom(X, rows, [50, 18, 80]);
+  const fmt = (keys, z) => { for (const k of keys) if (ws[at[k]]) ws[at[k]].z = z; };
+  fmt(["fare", "cph", "fly", "seatOh", "paxCost", "costFl", "beY", "Y", "fareF", "fareJ", "fareW", "revFl", "profitFl", "revYr", "costYr", "profitYr", "avgFare", "ohSeat", "ohPax"], "$#,##0");
+  fmt(["lfAim", "lfEff", "beLf", "ulr", "ulrX"], "0.0%");
+  fmt(["demand", "flights", "seatsYr", "wanted", "paxYr", "W"], "#,##0");
+  fmt(["hrs", "paxFl"], "0.0");
+  const wb = X.utils.book_new();
+  X.utils.book_append_sheet(wb, ws, "Route");
+  const e = w.estimate || {};
+  const s = [["The route's travellers and the cases on the page (values, as computed when downloaded)"], [""]];
+  if (e.observed != null) s.push(["Passengers a year, counted", Math.round(e.observed), "official count (see the route page for the source)"]);
+  else {
+    s.push(["Passengers a year if a regular nonstop ran (estimate)", Math.round(e.pax || 0), "Route Radar's global model"]);
+    s.push(["Likely range: low end", Math.round(e.lo || 0), "8 in 10 held-out routes fell inside the range"]);
+    s.push(["Likely range: high end", Math.round(e.hi || 0), ""]);
+    if (e.today != null) s.push(["Travel it today with a connection (estimate)", Math.round(e.today), ""]);
+    if (e.odds) s.push(["Comparable pairs with a nonstop", e.odds, ""]);
+  }
+  if (w.scenarios?.length) {
+    s.push([""], ["Could it pay if things change? Each case picks the plane and schedule (3 to 21 round trips a week) that makes the most"]);
+    s.push(["Case", "Plane", "Round trips a week", "Fare used ($)", "Passengers a year", "Profit a year ($)"]);
+    for (const [label, p] of w.scenarios) s.push([label, p.a.type, p.weekly, p.fare, Math.round(p.r.paxYr), Math.round(p.yr)]);
+  }
+  const ss = X.utils.aoa_to_sheet(s);
+  ss["!cols"] = [{ wch: 62 }, { wch: 34 }, { wch: 18 }, { wch: 14 }, { wch: 16 }, { wch: 16 }];
+  X.utils.book_append_sheet(wb, ss, "Estimate and cases");
+  const about = X.utils.aoa_to_sheet([
+    ["Route Radar: how these numbers are made"],
+    ["Travellers: official counts where a source publishes the pair (US DOT, UK CAA, Eurostat, India DGCA, Brazil ANAC, Australia BITRE, Taiwan CAA); otherwise Route Radar's model, trained on counted routes and tested on whole regions it never saw."],
+    ["Costs: what US airlines report per airborne hour for an aircraft of this size (Form 41 P-5.2, fitted across aircraft types), times the overhead level of American, Delta and United, plus their overheads per seat, per seat-mile and per passenger (P-1.2). Other airlines are scaled by their own published cost per seat-km."],
+    ["Fares: US airlines' average one-way fare at this trip length (Form 41 P-1.2 passenger revenue / T-100 passengers); economy is that average less the premium cabins."],
+    [`Data: ${w.window || "see the route page"}. These are estimates from public data, not airline figures. Source code: github.com/ankitmishra01/route-radar`],
+  ]);
+  about["!cols"] = [{ wch: 160 }];
+  X.utils.book_append_sheet(wb, about, "Sources");
+  X.writeFile(wb, `route-radar_${w.a}-${w.b}.xlsx`);
+}
+
+function sheetFrom(X, rows, widths) {
+  const ws = X.utils.aoa_to_sheet([]);
+  rows.forEach((r, i) => r.forEach((c, j) => {
+    const addr = X.utils.encode_cell({ r: i, c: j });
+    if (c && typeof c === "object") ws[addr] = { t: typeof c.v === "string" ? "s" : "n", f: c.f, v: c.v ?? 0 };
+    else if (c !== "" && c != null) ws[addr] = { t: typeof c === "number" ? "n" : "s", v: c };
+  }));
+  ws["!ref"] = X.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: rows.length - 1, c: widths.length - 1 } });
+  ws["!cols"] = widths.map((wch) => ({ wch }));
+  return ws;
+}

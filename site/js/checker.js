@@ -837,7 +837,7 @@ async function checkGlobal(D, A, B, dist) {
   const std = planes.filter((a) => a.kind !== "ultra-long-haul");
   const small = turbo ? TURBOPROPS.filter((a) => usable(a) >= dist).sort((x, y) => x.seats - y.seats)[0] : (std[0] || planes[0]);
   const need = small ? 3 * 2 * 52 * small.seats * 0.8 : null;
-  let html, work = "";  // work: the workings and sources, folded under the answer
+  let html, work = "", scen = null, oddsTxt = null;  // work: the workings and sources, folded under the answer; scen: "Could it pay?" cases
   if (e.observed) {
     const o = e.observed;
     html = header(A, B, dist, badge("good", o.src === "BITRE" ? "Already flown (nonstop or one stop)" : "Already flown"));
@@ -853,7 +853,7 @@ async function checkGlobal(D, A, B, dist) {
     html += `<p class="small">For comparison, the global model would put a regular nonstop here at about ${fmtInt(round(e.pax))} passengers a year.</p>`;
   } else {
     const per100 = e.exists * 100;
-    const odds = per100 >= 10 ? `about ${Math.round(per100)} in 100` : per100 >= 1 ? `about ${per100.toFixed(0)} in 100` : "fewer than 1 in 100";
+    const odds = oddsTxt = per100 >= 10 ? `about ${Math.round(per100)} in 100` : per100 >= 1 ? `about ${per100.toFixed(0)} in 100` : "fewer than 1 in 100";
     // The passenger figure assumes a nonstop runs, learned only from flown routes. For pairs unlike
     // any flown route (few comparable pairs have one) it is not reliable, so the verdict says so.
     const unlike = e.exists < UNLIKE;
@@ -922,7 +922,7 @@ async function checkGlobal(D, A, B, dist) {
         </ul>
         <p class="small">US airlines' measured costs and their average fare at this trip length (Form 41, ${esc(String(D.meta.global?.econ?.year ?? ""))}), smallest plane that reaches, schedule sized to the estimate (3 to 14 round trips a week). ${unlike ? "Few pairs like this one have a nonstop, so the traveller figure is an upper bound and the real result is likely worse. " : ""}Change any of it in "What would make it pay?" below.</p></div>`;
     }
-    if (pl) html += pathsBlock(D, dist, e, pl, round, turbo ? TURBOPROPS : null);
+    if (pl) { scen = pathsToProfit(D, dist, e, pl, turbo ? TURBOPROPS : null)?.cases || null; html += pathsBlock(D, dist, e, pl, round, turbo ? TURBOPROPS : null); }
     html += ctx;
     if (!sch && !nb && !ann) html += changeBlock(G, e.A, e.B, e, gws, caps, small, need, dist);
     const seen = sch || lap ? null : coveringSource(G, e.A, e.B);
@@ -972,7 +972,9 @@ async function checkGlobal(D, A, B, dist) {
   }
   if (dist >= 8000) html += ultraBlock(D, dist, planes, hoursFor, G, A, B);
   html += compareBlock(D, dist, e.observed?.pax ?? e.pax, [A, B].some((x) => RULES[x.i]?.turboprop_only) ? TURBOPROPS : null);
-  html += econPanel(D, { dist, planes: D.meta.aircraft,
+  html += econPanel(D, { dist, planes: D.meta.aircraft, a: A.i, b: B.i, from: place(A), to: place(B), scenarios: scen,
+    window: `traffic ${G.latest}; costs and fares Form 41 ${D.meta.global?.econ?.year ?? ""}`,
+    estimate: e.observed ? { observed: e.observed.pax } : { pax: round(e.pax), lo: round(e.lo), hi: round(e.hi), today: round(travelToday(e.pax, D.meta.effects)), odds: oddsTxt },
     demand: { through: G.through.get(A.i < B.i ? `${A.i}-${B.i}` : `${B.i}-${A.i}`) ?? null, observed: e.observed?.pax ?? null, central: e.observed ? null : round(e.pax), lo: e.observed ? null : round(e.lo), hi: e.observed ? null : round(e.hi) } });
   work += canadaTravelBlock(D, G, A, B);
   if (A.co === "CA" || B.co === "CA") work += canadaSectorBlock(D, A, B);

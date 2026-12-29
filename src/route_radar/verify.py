@@ -939,6 +939,13 @@ def run() -> int:
                 " ".join(out[-6:])[:600])
         except FileNotFoundError:
             rec("17b", "Route checker: money panel, gateways and plane limits agree", "INFO", "node not installed here; run scripts/check_checker.mjs")
+        # (17c) the downloadable route workbook: its formulas give the page's sums, at the page's inputs and changed ones
+        try:
+            r = subprocess.run(["node", str(ROOT / "scripts" / "check_workbook.mjs")], capture_output=True, text=True, timeout=600)
+            out = (r.stdout.strip() or r.stderr.strip()).splitlines()
+            rec("17c", "Route workbook (Excel download): formulas equal the page's sums", "PASS" if r.returncode == 0 else "CHECK", " ".join(out[-6:])[:600])
+        except FileNotFoundError:
+            rec("17c", "Route workbook (Excel download): formulas equal the page's sums", "INFO", "node not installed here; run scripts/check_workbook.mjs")
 
     for num, area, status, finding in check_airspace():
         rec(num, area, status, finding)

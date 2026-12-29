@@ -1,6 +1,6 @@
 # Route Radar
 
-**Which airline routes should exist, anywhere in the world, and would they pay?** Route Radar checks any pair of airports against official passenger counts (US DOT, UK CAA, Eurostat, India's DGCA, Brazil's ANAC, Australia's BITRE, Taiwan's CAA) and current airport timetables, estimates the routes no source counts with a model tested on regions it never saw, and works out what every US airline route earns and costs from the airlines' own reports to the US government. Its predictions are frozen in public before the outcome data exists, and 90 automated checks run on every build.
+**Which airline routes should exist, anywhere in the world, and would they pay?** Route Radar checks any pair of airports against official passenger counts (US DOT, UK CAA, Eurostat, India's DGCA, Brazil's ANAC, Australia's BITRE, Taiwan's CAA) and current airport timetables, estimates the routes no source counts with a model tested on regions it never saw, and works out what every US airline route earns and costs from the airlines' own reports to the US government. Its predictions are frozen in public before the outcome data exists, and 91 automated checks run on every build.
 
 [![Live site](https://img.shields.io/badge/live%20site-open-b0136f)](https://ankitmishra01.github.io/route-radar/)
 [![Tests](https://github.com/ankitmishra01/route-radar/actions/workflows/ci.yml/badge.svg)](https://github.com/ankitmishra01/route-radar/actions/workflows/ci.yml)
@@ -23,7 +23,7 @@
 - **Its uncertainty is measured, not guessed.** Each new route carries a chance of making money read off past launches: from 29% in the lowest band to 65% in the highest.
 - **Market effects come from the data.** Measured on real entries, not assumed: a first nonstop grows travel between two airports by 75%, and one more airline cuts average fares by 4.8% (difference-in-differences, pooled over 3 periods; +24% and −0.9% over 2024→2026 alone).
 - **Canada–US too.** Every airline on both sides of the border (Air Canada, WestJet, Porter, Flair and the US airlines): 28.3 million passengers a year, −11% on before COVID, plus a launch model whose top 20 picks came true 30% of the time in the latest test, against 15% for a rule of thumb. Statistics Canada's city-pair trip counts feed the model.
-- **Everything is checked on every build.** 90 automated data checks run before publishing; 3,532 airport pairs across 11 airlines, refreshed monthly by a GitHub Action.
+- **Everything is checked on every build.** 91 automated data checks run before publishing; 3,532 airport pairs across 11 airlines, refreshed monthly by a GitHub Action.
 - **Connections, not just two cities.** A long flight fills partly with people changing planes, so Delhi–Paris works where Delhi–Nice doesn't. The passenger model now counts each end's year-round nonstops abroad from airport timetables (the pair's own route left out). Tested on whole regions it never saw, its median error fell or held everywhere: UK 1.97× to 1.89×, Canada 1.86× to 1.71×, southern Europe 1.70× to 1.66×, Australia 2.14× to 1.99×, India 2.16× to 2.10×, Asia/Africa/Latin America 1.93× to 1.87×, Brazil 2.10× unchanged. Counting all destinations instead made Brazil worse (2.54×): Europe's airport pages list many seasonal holiday routes, and Brazil's domestic network has few, busy routes. Nearby hubs are a stated rule rather than a model input, because as an input they made Brazil and Australia worse. A route check names any airport within 400 km of either end that already flies to the other city ("Nearby airports already fly it": Ottawa–Delhi shows Montreal and Toronto), lists the connections through those hubs first, and the World page names them beside each idea.
 - **A landing page for airports and airlines.** The home page says who it is for (airport route-development teams, network planners, investors and students), shows a worked example computed live by the route checker's own code (Antalya–Rome: travellers, the plane that pays best, profit at each airline's costs), how it works, the forecast score and an FAQ. The route checker itself is at `check.html`; old `#check=` links forward there.
 - **Forecast page: can you beat the model?** Round 1 replays the model's 22 real calls from the
@@ -186,7 +186,7 @@ uv sync
 uv run route-radar ingest   # downloads from BTS, DOT, BLS and OurAirports; slow the first time
 uv run route-radar build    # networks, economics, effects, models, backtests -> DuckDB
 uv run route-radar export   # site/data/*.json
-uv run route-radar verify   # 90 data-quality checks; any CHECK stops a publish
+uv run route-radar verify   # 91 data-quality checks; any CHECK stops a publish
 uv run pytest
 node scripts/stress_pairs.mjs --core     # every airport pair (10M+) through the model: finite, in range
 node scripts/stress_pairs.mjs --strata   # full Route Checker pages: every airport, busy pairs, every country pair
@@ -219,7 +219,7 @@ An optional [n8n](https://n8n.io) layer in [`n8n/`](n8n) runs on the free self-h
 
 ## Data-quality checks
 
-`route-radar verify` runs 90 checks on every build. Examples: no missing months; passengers recomputed from raw T-100 match the pipeline exactly; route revenue and cost tie to each airline's reported P&L to the dollar; parsed subsidy contracts sum to the DOT reports' own totals; subsidies only attach to contracted airport-hub routes; no published launch breaks a perimeter rule; cuts survive every overhead allocation; the site JSON equals the database; and the Route Checker in your browser reproduces the pipeline's numbers (tested in `pytest`).
+`route-radar verify` runs 91 checks on every build. Examples: no missing months; passengers recomputed from raw T-100 match the pipeline exactly; route revenue and cost tie to each airline's reported P&L to the dollar; parsed subsidy contracts sum to the DOT reports' own totals; subsidies only attach to contracted airport-hub routes; no published launch breaks a perimeter rule; cuts survive every overhead allocation; the site JSON equals the database; and the Route Checker in your browser reproduces the pipeline's numbers (tested in `pytest`).
 
 ## Limits
 
