@@ -22,7 +22,7 @@ from .config import BRANDS
 class RouteModel:
     features: list[str]
     use_brand_fe: bool = True
-    alpha: float = 2.0  # L2 strength; chosen by nested temporal search (evaluation._alpha_search)
+    alpha: float = 2.0  # L2 strength, fixed; evaluation._alpha_search reports how much other strengths would change
     mean_: pd.Series | None = None
     std_: pd.Series | None = None
     clf: LogisticRegression | None = None
@@ -100,7 +100,7 @@ def precision_at_k(df: pd.DataFrame, score_col: str, label_col: str, k: int) -> 
     rows = []
     for b, g in df.groupby("brand"):
         top = g.nlargest(k, score_col)
-        rows.append({"brand": b, "k": k, "hits": int(top[label_col].sum()),
+        rows.append({"brand": b, "k": k, "hits": int(top[label_col].sum()), "picks": len(top),
                      "precision": float(top[label_col].mean()) if len(top) else np.nan,
                      "n_candidates": len(g), "n_positive": int(g[label_col].sum())})
     return pd.DataFrame(rows)

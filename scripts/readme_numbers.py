@@ -25,8 +25,8 @@ def g_when(w: dict) -> str:
     es = w.get("ESTAT", {}).get("end")
     return f"Latest-12-month (to {MON[e % 100 - 1]} {e // 100}{f'; Eurostat route tables {es // 100}' if es else ''})"
 
-def pct(x: float, d: int = 1) -> str:
-    return f"{100 * x:.{d}f}%"
+def pct(x: float | None, d: int = 1) -> str:
+    return "n/a" if x is None else f"{100 * x:.{d}f}%"
 
 
 def yr(y: int) -> str:
@@ -106,9 +106,10 @@ def evaluation_text(m: dict, con: duckdb.DuckDBPyConnection) -> dict[str, str]:
         f"- **ablates each group of inputs** and refits: for launches, dropping {la['dropped']} costs the most (AP "
         f"{full['launch']:.3f} → {la['ap']:.3f}); for cuts, {ca[0]['dropped']} ({full['cut']:.3f} → {ca[0]['ap']:.3f}) "
         f"and {ca[1]['dropped']} (→ {ca[1]['ap']:.3f});",
-        f"- **chooses regularization by nested time-series validation** (select on {yr(al['selected_on'])}, report on "
-        f"{yr(al['reported_on'])}): the selected strength {al['chosen_alpha']:g} gives AP "
-        f"{g[al['chosen_alpha']]['ap_report']:.3f} against {g[2.0]['ap_report']:.3f} for the strength in use.",
+        f"- **checks how much the regularization strength matters** (best on {yr(al['selected_on'])}, reported on "
+        f"{yr(al['reported_on'])}; a sensitivity check, since the earlier test's outcomes arrive after the later forecast): "
+        f"strength {al['chosen_alpha']:g} gives AP {g[al['chosen_alpha']]['ap_report']:.3f} against "
+        f"{g[al['in_use']]['ap_report']:.3f} for the fixed strength in use ({al['in_use']:g}).",
         "",
         "[`docs/MODEL_CARDS.md`](docs/MODEL_CARDS.md) is generated from the same results on every build, and a test "
         "fails if it is stale.",
@@ -124,6 +125,8 @@ def evaluation_text(m: dict, con: duckdb.DuckDBPyConnection) -> dict[str, str]:
     X = m["effects_diagnostics"]
     sp = sorted(X["by_span"].items())
     pt = X["pre_trend"]
+    if pt is None:
+        raise SystemExit("readme_numbers: no pre-trend in meta.effects_diagnostics; rebuild before generating the README")
     rng = lambda v: f"{lpct(v['effect'])}, 90% range {lpct(v['lo'])} to {lpct(v['hi'])}"  # noqa: E731
     flat = all(pt[k]["lo"] <= 0 <= pt[k]["hi"] for k in ("stimulation_lead", "entry_fares_lead"))
     last_span, last = sp[-1][0].replace("->", "→"), sp[-1][1]
@@ -177,8 +180,13 @@ def main() -> None:
     e = m["effects"]
     acts = con.execute("SELECT sum((action = 'Cut')::int), sum((cut_votes BETWEEN 1 AND 3)::int) FROM route_actions").fetchone()
     nchk = subprocess.run(["uv", "run", "route-radar", "verify"], cwd=ROOT, capture_output=True, text=True).stdout
-    n_checks = re.search(r"(\d+) checks:", nchk).group(1)
+    found = re.search(r"(\d+) checks:", nchk)
+    if not found:
+        raise SystemExit("readme_numbers: route-radar verify printed no check count:\n" + nchk[-500:])
+    n_checks = found.group(1)
     db1b_latest = re.search(r"latest quarter (\d{4})_(\d)", nchk)
+    if not db1b_latest:
+        raise SystemExit("readme_numbers: verify output has no DB1B latest quarter")
     db1b_latest = f"{['Mar', 'Jun', 'Sep', 'Dec'][int(db1b_latest.group(2)) - 1]} {db1b_latest.group(1)}"
     vals = dict(
         fold_rows=fold_rows, p20_rows="\n".join(p20), ap_rows=ap_rows, ap_note=ap_note,

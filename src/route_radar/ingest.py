@@ -411,7 +411,7 @@ def write_manifest() -> dict:
     files = {}
     for p in sorted(PROCESSED.glob("*.parquet")):
         st = p.stat()
-        files[p.name] = {"rows": con.execute(f"SELECT count(*) FROM '{p}'").fetchone()[0], "bytes": st.st_size,
+        files[p.name] = {"rows": con.execute("SELECT count(*) FROM read_parquet(?)", [str(p)]).fetchone()[0], "bytes": st.st_size,
                          "sha256": _sha256(p),
                          "modified": dt.datetime.fromtimestamp(st.st_mtime, dt.UTC).isoformat(timespec="seconds")}
     fp = hashlib.sha256("".join(f"{k}:{v['sha256']}\n" for k, v in files.items()).encode()).hexdigest()

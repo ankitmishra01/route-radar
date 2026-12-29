@@ -19,6 +19,9 @@ from .features import haversine_miles
 results: list[tuple[str, str, str, str]] = []
 
 
+VARIANTS = ("plain", "demand_adj", "demand_fare_adj")  # sizing variants in meta.sizing_backtest
+
+
 def rec(num: str, area: str, status: str, finding: str) -> None:
     results.append((num, area, status, finding))
     print(f"[{status:5}] ({num}) {area}: {finding}")
@@ -294,8 +297,8 @@ def run() -> int:
         "PASS" if abs(ch["median_log_err"]) < 0.25 else "CHECK",
         "; ".join(f"{k}: median estimate {np.expm1(-v['median_log_err']):+.0%} vs actual passengers, within 1.5x {v['within_1_5x']:.0%}, "
                   f"profit/loss called right {v['margin_sign_hit']:.0%} (made money: {v['profitable_when_predicted']:.0%} when "
-                  f"predicted to, {v['profitable_when_not_predicted']:.0%} when not)" for k, v in sb.items() if isinstance(v, dict))
-        + f"; used live: {sb['chosen']}. Individual routes are uncertain (most estimates are off by more than 1.5x); "
+                  f"predicted to, {v['profitable_when_not_predicted']:.0%} when not)" for k, v in sb.items() if k in VARIANTS)
+        + f"; used live: {sb['chosen']} (chosen on {sb.get('chosen_on', {}).get('window', 'the test')} launches, so the test above is out of sample). Individual routes are uncertain (most estimates are off by more than 1.5x); "
         "the chance of profit on the site is measured on these launches.")
     pi = meta.get("pax_interval")
     if pi:
@@ -466,9 +469,11 @@ def run() -> int:
             rec("7", "Global model: browser trees match sklearn", "INFO", "node not installed here; run scripts/check_global.mjs")
         # (16) the range the site states (8 in 10) is counted on held-out routes, per band
         b = acc["bands"]
-        ok = all(abs(v["within_band"] - 0.8) < 0.02 and v["n"] >= 500 for v in b.values())
-        rec("16", "Global estimate range: share of held-out routes inside it", "PASS" if ok else "CHECK",
-            "; ".join(f"{k}: {v['within_band']:.0%} of {v['n']:,} routes within {v['p10']:.2f}x–{v['p90']:.2f}x" for k, v in b.items()))
+        # coverage is cross-fitted (each region against the band from the others), so it can genuinely miss
+        ok = all(0.70 <= v["within_band"] <= 0.90 and v["n"] >= 500 and v.get("coverage_method") for v in b.values())
+        rec("16", "Global estimate range: held-out routes inside a band set without them (target 80%)", "PASS" if ok else "CHECK",
+            "; ".join(f"{k}: {v['within_band']:.0%} of {v['n']:,} routes ({v.get('coverage_method', 'in-sample')}), band {v['p10']:.2f}x–{v['p90']:.2f}x"
+                      for k, v in b.items()))
         regions = {h["region"]: h for h in acc["pax_holdout"]}
         worst = max(h["median_factor"] for h in regions.values())
         rec("16", "Global model: every hold-out region tested", "PASS" if len(regions) >= 6 and worst < 2.5 else "CHECK",
@@ -926,6 +931,14 @@ def run() -> int:
                 f"Sao Paulo, Birmingham...) give the main airport first" if r.returncode == 0 else f"{res}")
         except FileNotFoundError:
             rec("17", "Airport search finds every airport", "INFO", "node not installed here; run scripts/check_search.mjs")
+        # (17b) route checker: money panel agrees with its own best plan, gateways from one end, turboprops
+        try:
+            r = subprocess.run(["node", str(ROOT / "scripts" / "check_checker.mjs")], capture_output=True, text=True, timeout=600)
+            out = (r.stdout.strip() or r.stderr.strip()).splitlines()
+            rec("17b", "Route checker: money panel, gateways and plane limits agree", "PASS" if r.returncode == 0 else "CHECK",
+                " ".join(out[-6:])[:600])
+        except FileNotFoundError:
+            rec("17b", "Route checker: money panel, gateways and plane limits agree", "INFO", "node not installed here; run scripts/check_checker.mjs")
 
     for num, area, status, finding in check_airspace():
         rec(num, area, status, finding)
@@ -964,13 +977,20 @@ def check_second_city(site_data=SITE_DATA) -> tuple[bool, str]:
     if not f.exists():
         return False, "second_city.json missing"
     S = json.loads(f.read_text())
+    if not S.get("pairs"):
+        return False, "second_city.json has no pairs"
     bad = []
     for k in ["by_share", "by_hub", "by_dist"]:
         if sum(b["pairs"] for b in S[k]) != S["pairs"] or sum(b["linked"] for b in S[k]) != S["linked"]:
             bad.append(f"{k} does not sum to {S['pairs']}/{S['linked']}")
     for d in S["share_by_dist"]:
-        if sum(b["pairs"] for b in d["bands"]) != next(x["pairs"] for x in S["by_dist"] if x["lo"] == d["lo"]):
+        tot = next(x for x in S["by_dist"] if x["lo"] == d["lo"])
+        if sum(b["pairs"] for b in d["bands"]) != tot["pairs"] or sum(b["linked"] for b in d["bands"]) != tot["linked"]:
             bad.append(f"share_by_dist {d['lo']} does not sum")
+    if S["by_share"][-1]["hi"] <= 1.0:
+        bad.append("top share band ends at or below 1, so a share of 1 falls outside every band")
+    if len({s[0] for s in S["samples"]}) < 4:
+        bad.append(f"samples come from {len({s[0] for s in S['samples']})} origin airports (want 4+)")
     A = json.loads((gl / "airports.json").read_text())
     ap = {r[0]: dict(zip(A["cols"], r)) for r in A["rows"]}
     O = json.loads((gl / "observed.json").read_text())
@@ -978,9 +998,11 @@ def check_second_city(site_data=SITE_DATA) -> tuple[bool, str]:
     sched = {tuple(sorted(r[:2])) for r in O["scheduled"]}
     mi = lambda x, y: float(haversine_mi(ap[x]["lat"], ap[x]["lon"], ap[y]["lat"], ap[y]["lon"]))
     city = lambda b: {c for c, r in ap.items() if abs(r["lat"] - ap[b]["lat"]) < 1.5 and mi(b, c) <= 80 / 1.609344}
-    for a, b, gw, _da, _db, _dg, y in S["samples"]:
+    for a, b, gw, da, _db, dg, y in S["samples"]:
         if (tuple(sorted((a, b))) in reg) != y:
             bad.append(f"{a}-{b} label")
+        if dg < da:  # the gateway must be at least as well connected abroad as the second city
+            bad.append(f"{a}-{b} gateway {gw} less connected ({dg} < {da})")
         cb = city(b)
         if ap[gw]["cc"] != ap[a]["cc"] or mi(a, gw) * 1.609344 <= 400 or not any(tuple(sorted((gw, c))) in sched for c in cb):
             bad.append(f"{a}-{b} gateway {gw}")
@@ -988,7 +1010,7 @@ def check_second_city(site_data=SITE_DATA) -> tuple[bool, str]:
     rate = lambda b: b["linked"] / max(b["pairs"], 1)
     return not bad, (f"{S['pairs']:,} pairs, {S['linked'] / S['pairs']:.1%} with a regular nonstop; "
                      f"{rate(sh[0]):.1%} below a tenth of the gateway's network abroad, {rate(sh[-1]):.1%} at three quarters or more; "
-                     f"{len(S['samples'])} samples re-derived" + (f"; {bad[:5]}" if bad else ""))
+                     f"{len(S['samples'])} samples from {len({s[0] for s in S['samples']})} airports re-derived" + (f"; {bad[:5]}" if bad else ""))
 
 
 def check_forecast(con, site_data=SITE_DATA) -> tuple[bool, str]:

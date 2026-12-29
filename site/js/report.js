@@ -176,8 +176,8 @@ function uncertainty(EV) {
   const abl = kinds.map((k) => EV[k].ablation.map((a, i) => `<tr><td>${i ? "" : NAMES[k]}</td><td>${esc(a.dropped)}</td><td>${pct(a.p_at_20)}</td><td>${a.ap.toFixed(3)}</td>
     <td>${a.delta_ap == null ? "" : `${a.delta_ap >= 0 ? "+" : ""}${a.delta_ap.toFixed(3)}`}</td></tr>`).join("")).join("");
   const alpha = kinds.map((k) => { const s = EV[k].alpha_search; if (!s) return "";
-    const r = s.grid.map((g) => g.ap_report), cur = s.grid.find((g) => g.alpha === 2), ch = s.grid.find((g) => g.alpha === s.chosen_alpha);
-    return `${NAMES[k]}: chosen on ${esc(yr(s.selected_on))}, strength ${s.chosen_alpha}; on ${esc(yr(s.reported_on))} it gives average precision ${ch.ap_report.toFixed(3)} against ${cur.ap_report.toFixed(3)} for the strength in use (2), and every strength tried lands between ${Math.min(...r).toFixed(3)} and ${Math.max(...r).toFixed(3)}`; }).filter(Boolean).join(". ");
+    const r = s.grid.map((g) => g.ap_report), inUse = s.in_use ?? 2, cur = s.grid.find((g) => g.alpha === inUse), ch = s.grid.find((g) => g.alpha === s.chosen_alpha);
+    return `${NAMES[k]}: chosen on ${esc(yr(s.selected_on))}, strength ${s.chosen_alpha}; on ${esc(yr(s.reported_on))} it gives average precision ${ch.ap_report.toFixed(3)} against ${cur.ap_report.toFixed(3)} for the strength in use (${inUse}), and every strength tried lands between ${Math.min(...r).toFixed(3)} and ${Math.max(...r).toFixed(3)}`; }).filter(Boolean).join(". ");
   const lastL = EV.launch.folds.at(-1), lastC = EV.cut.folds.at(-1);
   const imp = Object.entries(lastL.challenger_importance || {}).slice(0, 5).map(([f, v]) => `${esc(f)} (${v.toFixed(3)})`).join(", ");
   return `
@@ -194,7 +194,7 @@ function uncertainty(EV) {
   <p><b>What each group of inputs adds</b> (latest test, one group removed and the model refitted):</p>
   <table><thead><tr><th></th><th>Inputs removed</th><th>Top-20 hit rate</th><th>Avg precision</th><th>Change in avg precision</th></tr></thead><tbody>${abl}</tbody></table>
   <p class="small">Single-test hit rates move by several points from noise alone (see the intervals above), so the change in average precision is the steadier guide. ${kinds.map((k) => `${NAMES[k]} lean most on ${EV[k].ablation.slice(1).sort((a, b) => a.delta_ap - b.delta_ap).slice(0, 2).map((a) => esc(a.dropped)).join(" and ")}`).join("; ")}.</p>
-  <p><b>Regularization.</b> The strength of the L2 penalty was chosen on the earlier test and checked on the later one. ${alpha}. The difference is within noise, so the strength in use is kept.</p>`;
+  <p><b>Regularization.</b> A sensitivity check of the L2 penalty: each strength scored on the earlier test and checked on the later one. It is not a choice made at forecast time, because the earlier test's outcomes arrive after the later forecast is made, so the strength stays fixed. ${alpha}. The difference is within noise.</p>`;
 }
 
 // ---------- causal checks on the difference-in-differences (meta.effects_diagnostics) ----------

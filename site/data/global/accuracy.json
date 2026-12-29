@@ -1329,15 +1329,17 @@
    "p10": 0.288,
    "p50": 0.921,
    "p90": 3.35,
-   "within_band": 0.8,
-   "n": 3663
+   "within_band": 0.799,
+   "n": 3663,
+   "coverage_method": "5-fold: each fifth scored against the band from the other four"
   },
   "near": {
    "p10": 0.299,
    "p50": 0.9,
    "p90": 2.71,
-   "within_band": 0.8,
-   "n": 7028
+   "within_band": 0.806,
+   "n": 7028,
+   "coverage_method": "each region scored against the band from the other regions"
   }
  },
  "training_routes": 13479,

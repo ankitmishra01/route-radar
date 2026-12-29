@@ -20,10 +20,10 @@ const TABLES = [
       return { airline: BRANDS[o.brand] || o.brand, code: o.brand, origin: o.a, dest: o.b, action: o.action,
         margin_usd: o.margin, load_factor: o.lf, breakeven_load_factor: o.be_lf, passengers: o.pax,
         subsidy_usd: o.sub, margin_per_block_hour: o.mph }; })],
-  ["us_airports", "national.json", "US airports: routes, airlines, passengers, estimated margin and connecting share.",
+  ["us_airports", "national.json", "US airports: routes, airlines, passengers, estimated margin, and the share of the airport's own travellers (starting or ending their trip there) who must change planes somewhere because no nonstop serves their trip.",
     (N) => N.airports.map((r) => { const o = Object.fromEntries(N.airport_cols.map((k, i) => [k, r[i]]));
       return { airport: o.apt, routes: o.routes, airlines: o.airlines, passengers: o.pax, margin_usd: o.margin,
-        local_passengers: o.od, connecting_share: o.conn_share }; })],
+        local_passengers: o.od, local_must_connect_share: o.conn_share }; })],
   ["canada_us_ideas", "transborder.json", "Canada–US airport pairs with no nonstop today, likeliest first, and the airline best placed to fly them.",
     (T) => T.picks.rows.map((r) => { const o = Object.fromEntries(T.picks.cols.map((k, i) => [k, r[i]]));
       return { us_airport: o.us, canada_airport: o.ca, cities: o.city_pair, chance: o.p, best_airline: o.best,
@@ -36,7 +36,7 @@ const EXAMPLES = [
   ["Cuts by airline", "SELECT airline, count(*) FILTER (WHERE action = 'cut') AS cut, count(*) AS routes\nFROM route_actions GROUP BY airline ORDER BY cut DESC;"],
   ["Montreal ideas", "SELECT * FROM canada_us_ideas WHERE canada_airport = 'YUL' ORDER BY chance DESC LIMIT 10;"],
   ["Best region", "SELECT region, count(*) AS ideas, sum(travellers_a_year) AS travellers\nFROM world_ideas GROUP BY region ORDER BY travellers DESC;"],
-  ["Hub dependence", "SELECT airport, passengers, round(100 * connecting_share) AS connecting_pct\nFROM us_airports ORDER BY passengers DESC LIMIT 15;"],
+  ["Who must connect", "SELECT airport, local_passengers, round(100 * local_must_connect_share) AS must_connect_pct\nFROM us_airports WHERE local_passengers > 1000000\nORDER BY must_connect_pct DESC LIMIT 15;"],
 ];
 
 function fmt(v) {

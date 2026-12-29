@@ -131,15 +131,16 @@ def p_at_k_ci(df: pd.DataFrame, scores: Sequence[str], k: int = 20, B: int = B_D
     draws = {s: np.empty(B) for s in scores}
     for i in range(B):
         bs = rng.choice(brands, size=len(brands), replace=True)
-        # one pick-resampling index per airline draw, shared across scores (paired)
-        idx = [rng.integers(0, k, size=k) for _ in bs]
+        # one pick-resampling index per airline draw, shared across scores (paired); an airline with
+        # fewer than k candidates has fewer picks, the same count for every score (as p_at_k counts them)
+        idx = [rng.integers(0, max(len(hits[scores[0]][b]), 1), size=len(hits[scores[0]][b])) for b in bs]
         for s in scores:
             num = den = 0.0
             for b, ix in zip(bs, idx):
                 h = hits[s][b]
                 if len(h) == 0:
                     continue
-                sel = h[ix % len(h)]
+                sel = h[ix]
                 num += sel.sum()
                 den += len(sel)
             draws[s][i] = num / den if den else np.nan
@@ -255,7 +256,9 @@ def _fold_eval(kind: str, df: pd.DataFrame, feats: list[str], folds: list[tuple[
 
 
 def _recalibration(folds: list[Json]) -> Json | None:
-    """Fit isotonic recalibration on an earlier fold's out-of-time scores, test on the next."""
+    """Fit isotonic recalibration on an earlier fold's out-of-time scores, test on the next. A check only:
+    the earlier fold's outcomes arrive after the next fold's forecast date, so it is adopted live only if it
+    helps, and the published model does not use it unless "adopted"."""
     if len(folds) < 2:
         return None
     a, b = folds[-2]["_scores"], folds[-1]["_scores"]
@@ -284,7 +287,9 @@ def _ablation(kind: str, df: pd.DataFrame, feats: list[str], fold: tuple[list[in
 
 
 def _alpha_search(df: pd.DataFrame, feats: list[str], folds: list[tuple[list[int], int]]) -> Json | None:
-    """Nested temporal choice of the L2 strength: pick on the earlier fold, report on the last."""
+    """Sensitivity of the L2 strength: pick on the earlier fold, report on the last. Not a forecast-time
+    choice: the earlier fold's outcomes arrive after the last fold's forecast date (2023 window labels are
+    known Sep 2025; the 2024 forecast is made Sep 2024), so the strength in use stays fixed (in_use)."""
     if len(folds) < 2:
         return None
     (tr_a, te_a), (tr_b, te_b) = folds[-2], folds[-1]
@@ -298,7 +303,8 @@ def _alpha_search(df: pd.DataFrame, feats: list[str], folds: list[tuple[list[int
                      "p_at_20_select": p_at_k(te, "s"),
                      "ap_report": float(average_precision_score(te2.label, te2.s)), "p_at_20_report": p_at_k(te2, "s")})
     best = max(grid, key=lambda r: r["ap_select"])
-    return {"selected_on": te_a, "reported_on": te_b, "grid": grid, "chosen_alpha": best["alpha"]}
+    return {"selected_on": te_a, "reported_on": te_b, "grid": grid, "chosen_alpha": best["alpha"],
+            "in_use": float(RouteModel(feats).alpha), "lookahead": te_a + HORIZON > te_b}
 
 
 def spec_intervals(kind: str, df: pd.DataFrame, feats: list[str], folds: Sequence[tuple[list[int], int]],

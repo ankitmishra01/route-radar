@@ -469,12 +469,21 @@ def run() -> dict:
     h_ex = g.holdout_exists(P, apt, obs)
     R = pd.concat(res)
     far_name = [k for k, v in g.HOLDOUT.items() if v is None][0]
-    def band(r):
+    def band(r, groups, method):
+        """10th/50th/90th percentiles of held-out ratios (used live), and coverage measured out of sample:
+        each group's ratios against the band set from the other groups' (within_band), so it can miss 80%."""
         q = np.quantile(r, [0.1, 0.5, 0.9])
+        inside = np.zeros(len(r), dtype=bool)
+        for gk in np.unique(groups):
+            m = groups == gk
+            lo, hi = np.quantile(r[~m], [0.1, 0.9])
+            inside[m] = (r[m] >= lo) & (r[m] <= hi)
         return {"p10": round(float(q[0]), 3), "p50": round(float(q[1]), 3), "p90": round(float(q[2]), 3),
-                "within_band": round(float(((r >= q[0]) & (r <= q[2])).mean()), 3), "n": int(len(r))}
-    bands = {"far": band(R[R.region == far_name].ratio.to_numpy()),
-             "near": band(R[R.region != far_name].ratio.to_numpy())}
+                "within_band": round(float(inside.mean()), 3), "n": int(len(r)), "coverage_method": method}
+    Rf, Rn = R[R.region == far_name], R[R.region != far_name]
+    bands = {"far": band(Rf.ratio.to_numpy(), np.random.default_rng(0).integers(0, 5, len(Rf)),
+                         "5-fold: each fifth scored against the band from the other four"),
+             "near": band(Rn.ratio.to_numpy(), Rn.region.to_numpy(), "each region scored against the band from the other regions")}
 
     covered = g.covered_set(obs)
     remote_shift = float(h_ex.loc[h_ex.region == g.FAR_REGION, "shift"].iloc[0])

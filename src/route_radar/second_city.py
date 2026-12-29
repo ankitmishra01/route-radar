@@ -28,6 +28,7 @@ CITY_KM = 80
 SHARE_BANDS = [0, 0.1, 0.25, 0.5, 0.75, 1.0001]
 HUB_BANDS = [0, 20, 50, 100, 10_000]
 DIST_BANDS = [0, 1500, 4000, 20_000]  # miles
+SAMPLE_PER_COUNTRY = 2  # second cities per complete country (most pairs first), re-derived by verify
 
 
 def _tables(apt: pd.DataFrame, obs: dict, complete: set) -> pd.DataFrame:
@@ -59,10 +60,12 @@ def _tables(apt: pd.DataFrame, obs: dict, complete: set) -> pd.DataFrame:
 
 
 def _band(df: pd.DataFrame, col: str, edges: list) -> list[dict]:
-    c = pd.cut(df[col], edges, right=False)
-    t = df.groupby(c, observed=False).y.agg(["size", "sum"])
-    return [{"lo": float(iv.left), "hi": float(iv.right), "pairs": int(r["size"]), "linked": int(r["sum"])}
-            for iv, r in t.iterrows()]
+    """Pairs and linked pairs per [lo, hi) band, edges published exactly as given (pd.cut rounds its labels:
+    the top share edge 1.0001 came out as 1.0, so a share of exactly 1 matched no published band)."""
+    c = pd.cut(df[col], edges, right=False, labels=False)
+    t = df.groupby(c).y.agg(["size", "sum"]).reindex(range(len(edges) - 1), fill_value=0)
+    return [{"lo": float(edges[i]), "hi": float(edges[i + 1]), "pairs": int(t.loc[i, "size"]), "linked": int(t.loc[i, "sum"])}
+            for i in range(len(edges) - 1)]
 
 
 def build() -> dict:
@@ -73,6 +76,9 @@ def build() -> dict:
     complete = set(json.loads((gl / "model.json").read_text())["complete"])
     U = _tables(apt, obs, complete)
     U["share"] = U.deg_a / U.deg_gw
+    # sample origins: the second cities with the most pairs in each complete country, so the check spans countries
+    cnt = U.assign(cc=U.a.map(apt.cc)).groupby(["cc", "a"]).size().reset_index(name="n")
+    sample_from = [a for cc in sorted(complete) for a in cnt[cnt.cc == cc].sort_values(["n", "a"], ascending=[False, True]).a.head(SAMPLE_PER_COUNTRY)]
     res = {
         "definition": "pairs where an airport in the second city's country, beyond 400 km and at least as well connected "
                       "abroad, has a timetable nonstop to the destination city; one end in a country whose source counts "
@@ -84,8 +90,9 @@ def build() -> dict:
         "share_by_dist": [{"lo": lo, "hi": hi, "bands": _band(U[(U.dist_mi >= lo) & (U.dist_mi < hi)], "share", SHARE_BANDS)}
                           for lo, hi in zip(DIST_BANDS[:-1], DIST_BANDS[1:])],
         # reference pairs so the browser's version of the same sums can be checked
-        "samples": [[r.a, r.b, r.gw, r.deg_a, r.deg_b, r.deg_gw, bool(r.y)] for r in
-                    U[U.a.isin(["BOM", "BLR", "MAN", "MIA", "GIG"])].sort_values(["a", "b"]).head(40).itertuples()],
+        # (8 per origin, linked and unlinked both, so the check covers several countries)
+        "samples": [[r.a, r.b, r.gw, r.deg_a, r.deg_b, r.deg_gw, bool(r.y)] for a in sample_from for r in
+                    pd.concat([U[(U.a == a) & U.y].sort_values("b").head(4), U[(U.a == a) & ~U.y].sort_values("b").head(4)]).itertuples()],
     }
     OUT.write_text(json.dumps(res, separators=(",", ":")))
     # the method page quotes these, so they come from here, not typed by hand

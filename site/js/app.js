@@ -13,7 +13,7 @@ import { initUltra } from "./ultra.js";
 import { initAbout, initValidation } from "./report.js";
 import { airLine, loadAirspace } from "./airspace.js";
 import { periodText, fmtYm } from "./global.js";
-import { CSV_BTN, bindCSV, chanceCell, cityName, esc, fmtInt, fmtMi, fmtMoney, fmtPct, hideTip, poss, showTip, getJSON } from "./util.js";
+import { CSV_BTN, bindCSV, chanceCell, cityName, esc, fmtInt, fmtMi, fmtMoney, fmtPct, hideTip, poss, showTip, getJSON, clipLongTables } from "./util.js";
 
 /** The months behind a source's count in a file with "windows" (India: domestic or international). */
 function whenOf(D, obj, src, a, b) {
@@ -400,10 +400,8 @@ async function initLanding(D) {
       </div>
       <p class="small">The full check adds the one-stop alternatives, the aircraft that can fly it, a calculator to change the fare, plane and schedule, and every source.</p>`;
   };
-  if ("IntersectionObserver" in window) {
-    const io = new IntersectionObserver((es) => { if (es.some((x) => x.isIntersecting)) { io.disconnect(); draw().catch((err) => console.error(err)); } }, { rootMargin: "400px" });
-    io.observe(card);
-  } else draw();
+  // drawn at once: one small fetch, and a card that says "Loading" until scrolled to reads as broken
+  draw().catch((err) => { console.error(err); card.innerHTML = '<p class="small">The example didn\'t load. Try any route in the <a href="check.html">Route Checker</a>.</p>'; });
 }
 
 const fmtMiles = (m) => `${fmtInt(m)}\u00a0mi`;
@@ -657,6 +655,17 @@ if (moved && document.body.dataset.page === "index") location.replace(moved);
 // the route checker lived on the home page until Dec 2026: send route and airport links on to it
 if (document.body.dataset.page === "index" && /^#(check|from|to)=/.test(location.hash)) location.replace(`check.html${location.hash}`);
 
+// sections built after load (method page): a #link to one opens any <details> around it and scrolls there
+function revealHash() {
+  const id = decodeURIComponent(location.hash.slice(1));
+  if (!id || /[=&]/.test(id)) return;
+  const el = document.getElementById(id);
+  if (!el) return;
+  for (let d = el.closest("details"); d; d = d.parentElement?.closest("details")) d.open = true;
+  if (el.tagName === "DETAILS") el.open = true;
+  requestAnimationFrame(() => el.scrollIntoView({ block: "start" }));
+}
+
 (async function main() {
   const has = (id) => !!document.getElementById(id);
   try {
@@ -674,11 +683,12 @@ if (document.body.dataset.page === "index" && /^#(check|from|to)=/.test(location
       else document.getElementById("to").focus();  // an airport: pick where to fly
     };
     initRail();
+    clipLongTables();
     const quiet = (p) => p?.catch?.((err) => console.error(err));
     if (has("proof-list")) quiet(initProof(D));
     if (has("bt-sub")) initBacktest(D);
     if (has("track")) quiet(initTrack(D));
-    if (has("method-body")) initMethod(D);
+    if (has("method-body")) { initMethod(D); revealHash(); window.addEventListener("hashchange", revealHash); }
     if (has("about-proof")) quiet(initAbout(D));
     if (has("validation-body")) quiet(initValidation(D));
     if (landing) quiet(initLanding(D));

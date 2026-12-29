@@ -39,11 +39,11 @@ def _did(d: pd.DataFrame, outcome: str) -> dict:
     """Treated minus control mean of `outcome` within (dband, sband) cells, weighted by treated."""
     cells = d.groupby(["dband", "sband", "treated"])[outcome].agg(["mean", "size"]).unstack("treated")
     if ("size", True) not in cells.columns or ("size", False) not in cells.columns:
-        return {"effect": float("nan"), "n_treated": 0, "n_control": 0}
+        return {"effect": float("nan"), "lo": float("nan"), "hi": float("nan"), "n_treated": 0, "n_control": 0}
     cells = cells.dropna()
     cells = cells[(cells[("size", True)] >= 3) & (cells[("size", False)] >= 10)]
     if cells.empty:
-        return {"effect": float("nan"), "n_treated": 0, "n_control": 0}
+        return {"effect": float("nan"), "lo": float("nan"), "hi": float("nan"), "n_treated": 0, "n_control": 0}
     w = cells[("size", True)]
     eff = ((cells[("mean", True)] - cells[("mean", False)]) * w).sum() / w.sum()
     # bootstrap the cell-weighted estimate over pairs for a 90% interval (fixed seed)
@@ -90,13 +90,16 @@ def _frames(od: dict, win: dict, y0: int, y1: int) -> tuple[pd.DataFrame, pd.Dat
 
 
 def measure(od: dict, win: dict, pairs: list[tuple[int, int]]) -> dict:
-    stim_rows, fare_rows = [], []
+    stim_rows, fare_rows, used = [], [], []
     for y0, y1 in pairs:
         if y0 not in od or y1 not in od or y0 not in win or y1 not in win:
             continue
         st, en = _frames(od, win, y0, y1)
         stim_rows.append(st)
         fare_rows.append(en)
+        used.append((y0, y1))
+    if not used:
+        raise ValueError(f"effects.measure: none of the spans {pairs} has data in both windows")
     st = _bands(pd.concat(stim_rows, ignore_index=True), "od_pax0")
     en = _bands(pd.concat(fare_rows, ignore_index=True), "od_pax0")
     out = {
@@ -105,7 +108,7 @@ def measure(od: dict, win: dict, pairs: list[tuple[int, int]]) -> dict:
         "entry_fares_low_cost": _did(en[~en.treated | en.entrant.isin(LOW_COST)], "dlog_fare"),
         "entry_fares_network": _did(en[~en.treated | ~en.entrant.isin(LOW_COST)], "dlog_fare"),
         "entry_pax_any": _did(en, "dlog_pax"),
-        "spans": [f"{a}->{b}" for a, b in pairs],
+        "spans": [f"{a}->{b}" for a, b in used],
     }
     return out
 
@@ -115,6 +118,8 @@ def measure(od: dict, win: dict, pairs: list[tuple[int, int]]) -> dict:
 def _permutation_p(d: pd.DataFrame, outcome: str, observed: float, draws: int = 500, seed: int = 0) -> float:
     """Randomization inference: shuffle `treated` within each (distance, size) cell and re-estimate.
     Two-sided p = share of shuffles at least as far from zero as the real estimate."""
+    if not np.isfinite(observed):  # no estimate to test: never report the floor p as if it were significant
+        return float("nan")
     rng = np.random.default_rng(seed)
     d = d[["dband", "sband", "treated", outcome]].dropna().copy()
     grp = d.groupby(["dband", "sband"]).indices

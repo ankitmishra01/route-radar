@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from .config import ROOT, SITE_DATA
+from .model import RouteModel
 
 OUT = ROOT / "docs" / "MODEL_CARDS.md"
 Json = dict[str, Any]
@@ -35,12 +36,14 @@ def _card(kind: str, title: str, what: str, baseline: str, m: Json) -> str:
     abl = sorted(ev["ablation"][1:], key=lambda a: a["delta_ap"])[:3]
     recal = ev["recalibration"]
     alpha = ev["alpha_search"]
+    if alpha and "in_use" not in alpha:  # results written before in_use was recorded
+        alpha = {**alpha, "in_use": float(RouteModel.alpha)}
     lines = [
         f"## {title}",
         "",
         f"**Predicts:** {what}",
         "",
-        f"**Type:** logistic regression (L2, strength 2.0) on {len(mod['features'])} standardized inputs, clipped at ±5 "
+        f"**Type:** logistic regression (L2, strength {alpha['in_use'] if alpha else 2.0:g}) on {len(mod['features'])} standardized inputs, clipped at ±5 "
         "standard deviations, plus one indicator per airline. Inputs: " + ", ".join(f"`{f}`" for f in mod["features"]) + ".",
         "",
         "**Intended use:** ranking routes for a closer look by airport route-development teams, analysts and "
@@ -79,9 +82,11 @@ def _card(kind: str, title: str, what: str, baseline: str, m: Json) -> str:
     lines += [f"- {a['dropped']}: {a['delta_ap']:+.3f}" for a in abl]
     if alpha:
         g = {r["alpha"]: r for r in alpha["grid"]}
-        lines += ["", f"Regularization: strength {alpha['chosen_alpha']} chosen on {_yr(alpha['selected_on'])}; on "
-                      f"{_yr(alpha['reported_on'])} it gives average precision {g[alpha['chosen_alpha']]['ap_report']:.3f} "
-                      f"against {g[2.0]['ap_report']:.3f} for the strength in use."]
+        lines += ["", f"Regularization (a sensitivity check, not a forecast-time choice: {_yr(alpha['selected_on'])} outcomes "
+                      f"arrive after a {_yr(alpha['reported_on'])} forecast is made): strength {alpha['chosen_alpha']:g} scores best on "
+                      f"{_yr(alpha['selected_on'])}; on {_yr(alpha['reported_on'])} it gives average precision "
+                      f"{g[alpha['chosen_alpha']]['ap_report']:.3f} against {g[alpha['in_use']]['ap_report']:.3f} for the strength in use "
+                      f"({alpha['in_use']:g}), which stays fixed."]
     lines += ["", "### Limits", "",
               "- Rare events: launch picks are right a minority of the time even in the best test; intervals are wide.",
               "- Only two out-of-time tests exist (outcomes need two years), and one trains on the 2021 recovery year.",

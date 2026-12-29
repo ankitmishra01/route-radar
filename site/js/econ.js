@@ -105,17 +105,23 @@ export function headlinePL(D, plane, dist, demand) {
 export function bestSchedule(D, dist, pax, lvl = {}) {
   const fe = fareEstimate(D, dist);
   if (!fe || !(pax > 0)) return null;
-  const std = D.meta.aircraft.some((a) => a.kind === "narrowbody" && !/LR$/.test(a.type) && usable(a) >= dist);
+  // lvl.planes: the types allowed here (turboprops only at some airports); lvl.fleet: an airline's own types
+  const pool = lvl.planes || D.meta.aircraft;
+  const own = lvl.fleet?.length && pool.some((a) => lvl.fleet.includes(a.type) && usable(a) >= dist);
+  const std = pool.some((a) => a.kind === "narrowbody" && !/LR$/.test(a.type) && usable(a) >= dist);
+  // ultra-long-range types only where nothing standard reaches (as the headline plan does)
+  const anyStd = pool.some((a) => a.kind !== "ultra-long-haul" && usable(a) >= dist);
   let best = null;
-  for (const a of D.meta.aircraft) {
-    if (a.kind === "ultra-long-haul" || usable(a) < dist || (std && /LR$/.test(a.type))) continue;
+  for (const a of pool) {
+    if ((anyStd && a.kind === "ultra-long-haul") || usable(a) < dist || (std && /LR$/.test(a.type))) continue;
+    if (own && !lvl.fleet.includes(a.type)) continue;
     const multi = a.cabins && Object.keys(a.cabins).length > 1;
     const fare = Math.round(((multi ? fe.econ : fe.avg) * (lvl.fare ?? 1)) / 10) * 10;
     for (let weekly = 3; weekly <= 21; weekly++) {
       const r = compute(D, { dist, seats: a.seats, cabins: a.cabins, hull: a.hull_seats, weekly, lf: lvl.lf || 0.8, demand: pax,
         fareY: fare, ulrExtra: 0.1, costFactor: lvl.cost, parts: lvl.parts });
       const yr = r.profitFl * r.flights;
-      if (!best || yr > best.yr) best = { a, weekly, r, yr, fare };
+      if (!best || yr > best.yr) best = { a, weekly, r, yr, fare, margin: r.profitFl / r.revFl };
     }
   }
   return best;

@@ -93,6 +93,7 @@ function checkDomestic(D, A, B, dist) {
     html += `<p class="confidence">Best fit: <b>${esc(best.prof.name)}</b>. This route scores higher than ${pct}% of the ${fmtInt(T.n_candidates)} routes US airlines could launch today. Confidence: high (full US ticket and cost data).</p>`;
     html += list("Why it could work", r.pros, "pros") + list("Why it might not", r.cons, "cons");
     html += economicsBlock(D, best, p, { a: A.i, bb: B.i, from: place(A), to: place(B), pct });
+    html += domesticPathsBlock(best, options);
   } else if (banned) {
     html += `<p class="confidence">${esc(banned)}: longer nonstops are not allowed from it${served.length ? ", except under a small number of exemptions Congress grants route by route, which is how this route is flown today" : ""}. No airline can simply launch it, so it is not scored.</p>`;
   } else {
@@ -117,8 +118,8 @@ function checkDomestic(D, A, B, dist) {
     html += `</tbody></table><p class="small">Fit = how closely the airline's position matches routes airlines really launched. Fare = its estimated average one-way fare at this distance. Must fill = share of seats it must sell at that fare to cover costs. A better-margin airline can rank below the best fit: margin is one input, the launch record is another.</p>`;
   }
   if (outOfRange.length) html += `<p class="small">Out of range for ${outOfRange.map((b) => esc(D.meta.brand_profile[b].name)).join(", ")} on today's network.</p>`;
-  html += aircraftBlock(D, dist, A, B);
-  html += `<p class="small">Estimates from public BTS data (${esc(D.meta.windows.live)}). Revenue and costs are calibrated to each airline's reported domestic results. Not airline guidance.</p>`;
+  html += `<details class="workings"><summary>Aircraft and sources</summary>${aircraftBlock(D, dist, A, B)}
+    <p class="small">Estimates from public BTS data (${esc(D.meta.windows.live)}). Revenue and costs are calibrated to each airline's reported domestic results. Not airline guidance.</p></details>`;
   return html;
 }
 
@@ -131,9 +132,11 @@ function checkInternational(D, A, B, dist) {
   const countryPax = rows.reduce((s, r) => s + r[4], 0);
   const exact = rows.filter((r) => r[0] === us.i && r[1] === fx.i);
   const fromUs = rows.filter((r) => r[0] === us.i);
-  const planes = D.meta.aircraft.filter((a) => usable(a) >= dist);
+  // Toronto City allows turboprops only: every plane named or sized here comes from that list
+  const jetFree = [A, B].some((x) => RULES[x.i]?.turboprop_only);
+  const planes = (jetFree ? TURBOPROPS : D.meta.aircraft).filter((a) => usable(a) >= dist);
   // size the need on the smallest-range airliner that can fly it (its typical seat count)
-  const narrow = (p) => p.kind === "narrowbody" || p.kind === "regional";
+  const narrow = (p) => p.kind === "narrowbody" || p.kind === "regional" || p.kind === "turboprop";
   const wide = planes.length > 0 && !planes.some(narrow);
   const sized = [...planes].sort((x, y) => x.range - y.range)[0];
   const seats = sized ? sized.seats : 290;
@@ -216,7 +219,8 @@ function checkInternational(D, A, B, dist) {
     if (fx.i === "YTZ") cons.push("Toronto City Airport (YTZ) allows only turboprops, which limits range and size");
   }
   if (planes.length && wide) cons.push(`needs a long-haul widebody (${planes.filter((p) => !narrow(p)).slice(0, 3).map((p) => p.type).join(", ")}): costly to fill`);
-  if (planes.length && !wide) pros.push(`short enough for a single-aisle jet such as the ${(planes.find((p) => p.kind === "narrowbody") || planes.find(narrow))?.type || planes[0].type}`);
+  if (planes.length && !wide && jetFree) pros.push(`short enough for a turboprop such as the ${(TURBOPROPS.find((t) => usable(t) >= dist) || TURBOPROPS[0])?.type || "De Havilland Dash 8-400"}`);
+  else if (planes.length && !wide) pros.push(`short enough for a single-aisle jet such as the ${(planes.find((p) => p.kind === "narrowbody") || planes.find(narrow))?.type || planes[0].type}`);
 
   let html = header(A, B, dist, badge(kind, label));
   if (tbScore && planes.length && !exact.length) {
@@ -659,7 +663,7 @@ const loadSecond = () => (SECOND ||= fetch("data/global/second_city.json").then(
  * nonstop (second_city.py, counted 10,000+ a year), by the second city's network abroad compared with the
  * gateway's, at this distance; and real places with several airports flying to the same city. */
 function secondCityNote(G, D, sc, gws, odds) {
-  if (!sc) return "";
+  if (!sc || !gws[0]?.deg) return "";  // a gateway with no year-round flights abroad has no share to compare
   const g0 = gws[0], X = g0.end, Y = g0.other;
   const own = G.near.degree(X.iata, Y.iata), share = own / Math.max(g0.deg, 1), dist = distMi(X, Y);
   const r = (b) => b.linked / Math.max(b.pairs, 1);
@@ -694,37 +698,72 @@ const airKey = (n) => (n.startsWith("Air ") ? n.split(" ").slice(0, 2).join(" ")
  * airlines achieve today, and the result under measured alternatives (the top of the likely range, other
  * airlines' published costs and fares, the highest US fares at this length). Plane and schedule re-chosen
  * for each case (bestPlan), so no case is judged on a schedule sized for another. */
-export function pathsToProfit(D, dist, e, pl) {
+export function pathsToProfit(D, dist, e, pl, planes) {
   const fe = fareEstimate(D, dist);
   if (!fe || !pl) return null;
   const E = fe.E, yr0 = pl.r.profitFl * pl.r.flights;
-  const best = (pax, lvl) => bestSchedule(D, dist, pax, lvl);
+  const best = (pax, lvl) => bestSchedule(D, dist, pax, { ...(lvl || {}), planes });
   const lvls = (E.airlines || []).map((a) => { const f = (E.fare_levels?.airlines || []).find((x) => airKey(x.name) === airKey(a.name));
     return f ? { name: airKey(a.name) === "Air France-KLM" ? "Air France-KLM" : a.name.replace(/ (Group|network|airlines|International & Freight|\(air transportation\))/g, "").trim(), cost: a.factor, fare: f.factor } : null; }).filter(Boolean);
-  if (dist <= 2500) for (const l of (E.market_levels || []).filter((l) => l.name !== "IndiGo, all costs")) lvls.push({ name: l.name.replace(", before currency losses", ""), ...l, ...levelFactors(D, l) });
+  if (dist <= 2500) for (const l of (E.market_levels || []).filter((l) => l.name !== "IndiGo, all costs")) lvls.push({ ...l, ...levelFactors(D, l), name: l.name.replace(", before currency losses", "") });
   const ranked = lvls.map((l) => ({ ...l, p: best(e.pax, l) })).filter((l) => l.p).sort((a, b) => b.p.yr - a.p.yr);
   const air = ranked[0];
   const cases = [
-    ["Today's estimate, US airlines' costs and fares", best(e.pax)],
+    ["Best plane and schedule for today's estimate", best(e.pax)],
     [`Travellers at the top of the likely range (${fmtInt(Math.round(e.hi / 1000) * 1000)} a year)`, best(e.hi)],
     [`Fares at the top of what US airlines charge at this length (+${Math.round((E.fare_spread[1] - 1) * 100)}%)`, best(e.pax, { cost: 1, fare: E.fare_spread[1], lf: 0.8 })],
     ...(air ? [[`${poss(air.name)} published costs and fares`, air.p], [`${poss(air.name)} costs and fares, top of the range`, best(e.hi, air)]] : []),
   ].filter(([, p]) => p);
+  // no plane this airport allows can be costed at this length (e.g. turboprop-only and out of reach): no panel
+  if (!cases.length) return null;
   // single levers on the headline plane and schedule
   const fareUp = pl.beFare / pl.fare - 1, costCut = Math.max(0, -pl.r.profitFl / pl.r.costFl);
+  // already pays with another plane or schedule: no traveller lever needed
+  const paysNow = (cases[0]?.[1]?.yr ?? -1) >= 0;
   let need = null;
-  for (let m = 1; m <= 30; m *= 1.02) { const b = best(e.pax * m); if (b && b.yr >= 0) { need = e.pax * m; break; } }
+  if (!paysNow) for (let m = 1.02; m <= 30; m *= 1.02) { const b = best(e.pax * m); if (b && b.yr >= 0) { need = e.pax * m; break; } }
   // chance the real figure is that high: log-normal through the likely range (10th and 90th percentiles)
   const mu = (Math.log(e.lo) + Math.log(e.hi)) / 2, sig = (Math.log(e.hi) - Math.log(e.lo)) / (2 * 1.2816);
   const chance = need ? 1 - PHI((Math.log(need) - mu) / sig) : 0;
   const maxFare = Math.max(E.fare_spread[1], ...(E.fare_levels?.airlines || []).map((a) => a.factor));
   const minCost = (E.airlines || []).reduce((m, a) => (a.factor < m.factor ? a : m), { factor: 1, name: "US airlines" });
-  return { yr0, cases, air, fareUp, costCut, need, chance, maxFare, minCost, fe };
+  return { yr0, cases, air, fareUp, costCut, need, chance, maxFare, minCost, fe, paysNow };
 }
 
-function pathsBlock(D, dist, e, pl, round) {
+/** US domestic: what would turn a losing launch into a paying one, on the same airline's estimate. */
+export function domesticPaths(best, options) {
+  if (!best || !(best.margin < 0) || !(best.rev > 0) || !(best.pax > 0)) return null;
+  const fareUp = best.cost / best.rev - 1;           // revenue per traveller needed, same travellers
+  const costCut = 1 - best.rev / best.cost;          // cost per flight needed, same fares
+  const need = best.beLf > 0 && best.beLf <= 1 && Number.isFinite(best.bePax) ? best.bePax : null;  // travellers on this schedule
+  let chance = null;
+  if (need && best.paxLo > 0 && best.paxHi > best.paxLo) {
+    const mu = (Math.log(best.paxLo) + Math.log(best.paxHi)) / 2, sig = (Math.log(best.paxHi) - Math.log(best.paxLo)) / (2 * 1.2816);
+    chance = 1 - PHI((Math.log(need) - mu) / sig);
+  }
+  const other = options.filter((o) => o !== best && o.margin > 0).sort((x, y) => y.margin - x.margin)[0] || null;
+  return { fareUp, costCut, need, chance, other };
+}
+
+function domesticPathsBlock(best, options) {
+  const P = domesticPaths(best, options);
+  if (!P) return "";
+  const nm = esc(best.prof.name);
+  const lever = [
+    `fares ${fmtPct(P.fareUp)} higher on average (about ${fmtMoney(best.fare * (1 + P.fareUp))} one way), with the same travellers`,
+    `costs ${fmtPct(P.costCut)} lower per flight, with the same fares`,
+    P.need ? `about ${fmtInt(Math.round(P.need / 1000) * 1000)} travellers a year on the same ${fmtInt(best.weekly)} round trips a week, against ${fmtInt(best.pax)} estimated${P.chance != null ? ` (about a ${Math.round(100 * P.chance)}% chance demand is that high, from the likely range above)` : ""}`
+      : `more travellers alone would not do it: at this fare each extra seat sold costs more than it brings in`,
+  ];
+  const oth = P.other ? `<p>Another airline already gets there on its own costs and fares: <b>${esc(P.other.prof.name)}</b> is estimated to make ${fmtMoney(P.other.margin)} a year (the ranked table below).</p>` : "";
+  return `<div class="callout paths"><p><b>Could it pay if things change?</b> The loss is ${nm}'s estimate today, not a fixed fact${Math.min(P.fareUp, P.costCut) < 0.05 ? ", and it is close" : ""}. Any one of these would bring it to break-even:</p>
+    <ul class="facts">${lever.map((x) => `<li>${x}</li>`).join("")}</ul>${oth}
+    <p class="small">Fares and travellers move together: a higher fare loses some travellers. The calculator below changes the fare, schedule and plane together and shows the result.</p></div>`;
+}
+
+function pathsBlock(D, dist, e, pl, round, planes) {
   if (!pl || pl.r.profitFl * pl.r.flights >= 0) return "";
-  const P = pathsToProfit(D, dist, e, pl);
+  const P = pathsToProfit(D, dist, e, pl, planes);
   if (!P) return "";
   const M = (v) => `${v < 0 ? "−" : "+"}${fmtMoney(Math.abs(v))}`;
   const wins = P.cases.filter(([, p]) => p.yr >= 0);
@@ -734,16 +773,18 @@ function pathsBlock(D, dist, e, pl, round) {
   if (P.need && P.chance >= 0.1) within.push("more travellers");
   const lever = [
     `fares ${fmtPct(P.fareUp)} higher ($${fmtInt(Math.round(pl.beFare / 10) * 10)} one way, against $${fmtInt(pl.fare)}; the highest fare level measured is ${fmtPct(P.maxFare - 1)} above US airlines' at this length)`,
-    `costs ${fmtPct(P.costCut)} lower per flight (the lowest published cost level, ${esc(P.minCost.name)}, is ${fmtPct(1 - P.minCost.factor)} below US airlines')`,
-    P.need ? `about ${fmtInt(round(P.need))} travellers a year, ${(P.need / e.pax).toFixed(1)}× the estimate, with the plane and schedule re-chosen (from the likely range, about ${P.chance < 0.01 ? "fewer than 1" : Math.round(P.chance * 100)} in 100 chance the real figure is that high)` : "more travellers alone would not do it: at today's fares no plane or schedule breaks even, so carrying more only multiplies the loss",
-  ];
+    `costs ${fmtPct(P.costCut)} lower per flight${P.minCost.factor < 1 ? ` (the lowest published cost level, ${esc(P.minCost.name)}, is ${fmtPct(1 - P.minCost.factor)} below US airlines')` : ""}`,
+    P.paysNow ? null : P.need ? `about ${fmtInt(round(P.need))} travellers a year, ${(P.need / e.pax).toFixed(1)}× the estimate, with the plane and schedule re-chosen (from the likely range, about ${P.chance < 0.01 ? "fewer than 1" : Math.round(P.chance * 100)} in 100 chance the real figure is that high)` : "more travellers alone would not do it: at today's fares no plane or schedule breaks even, so carrying more only multiplies the loss",
+  ].filter(Boolean);
+  const b0 = P.cases[0][1];
+  const now = P.paysNow ? `<p><b>A different plane and schedule already pays on today's estimate:</b> the ${esc(b0.a.type)} at ${fmtInt(b0.weekly)} round trips a week would make about ${fmtMoney(b0.yr)} a year (first row below). The headline uses the smallest plane that reaches, sized to the travellers.</p>` : "";
   const big = P.cases.reduce((m, c) => (c[1].r.revYr > (m?.[1].r.revYr ?? -1) ? c : m), null);
   const close = Math.min(P.fareUp, P.costCut) < 0.05;
-  return `<div class="callout paths"><p><b>Could it pay if things change?</b> The loss is today's estimate, not a fixed fact${close ? ", and it is close" : ""}. Any one of these would bring it to break-even on the ${esc(pl.plane.type)} schedule above:</p>
-    <ul class="facts">${lever.map((x) => `<li>${x}</li>`).join("")}</ul>
+  return `<div class="callout paths"><p><b>Could it pay if things change?</b> The loss is today's estimate, not a fixed fact${close ? ", and it is close" : ""}. Any one of these would bring the ${esc(pl.plane.type)} schedule above to break-even:</p>
+    <ul class="facts">${lever.map((x) => `<li>${x}</li>`).join("")}</ul>${now}
     <table class="compare"><thead><tr><th>If</th><th>Plane</th><th class="num">Round trips a week</th><th class="num">Profit a year</th></tr></thead><tbody>
     ${P.cases.map(([n, p]) => `<tr${p.yr >= 0 ? ' class="pays"' : ""}><td>${esc(n)}</td><td>${esc(p.a.type)}</td><td class="num">${fmtInt(p.weekly)}</td><td class="num ${p.yr < 0 ? "neg" : ""}">${M(p.yr)}</td></tr>`).join("")}</tbody></table>
-    <p>${wins.length ? `It pays in ${wins.length} of these ${P.cases.length} cases.` : `It loses money in all ${P.cases.length} cases, so it would take several changes together.`} ${within.length ? `Within what airlines achieve today: ${within.join(", ")}.` : "No single change is within what airlines achieve today."}${big && big[1].yr !== undefined ? ` Margins are thin: on the biggest schedule here (${esc(big[1].a.type)}, ${fmtInt(big[1].weekly)} round trips a week) each 1% on the average fare moves profit by about ${fmtMoney(big[1].r.revYr / 100 / (big[0].startsWith("Fares at the top") ? P.fe.E.fare_spread[1] : 1))} a year, which is why fare levels and costs decide routes like this.` : ""}</p>
+    <p>${wins.length ? `It pays in ${wins.length} of these ${P.cases.length} cases.` : `It loses money in all ${P.cases.length} cases, so it would take several changes together.`} ${within.length ? `Within what airlines achieve today: ${within.join(", ")}.` : "No single change is within what airlines achieve today."}${big ? ` Margins are thin: on the biggest schedule here (${esc(big[1].a.type)}, ${fmtInt(big[1].weekly)} round trips a week) each 1% on the average fare moves profit by about ${fmtMoney(big[1].r.revYr / 100)} a year, which is why fare levels and costs decide routes like this.` : ""}</p>
     <p class="small">Each row picks the plane and schedule that make the most money in that case. Other airlines' levels are their own published cost per seat-km and revenue per passenger-km relative to US airlines', moved to this trip length; they include cargo and short flights, so treat them as approximate.${P.need ? " The chance comes from the likely range (8 in 10 real routes fell inside it on regions the model never saw), read as a log-normal spread." : ""}</p></div>`;
 }
 
@@ -796,10 +837,10 @@ async function checkGlobal(D, A, B, dist) {
   const std = planes.filter((a) => a.kind !== "ultra-long-haul");
   const small = turbo ? TURBOPROPS.filter((a) => usable(a) >= dist).sort((x, y) => x.seats - y.seats)[0] : (std[0] || planes[0]);
   const need = small ? 3 * 2 * 52 * small.seats * 0.8 : null;
-  let html;
+  let html, work = "";  // work: the workings and sources, folded under the answer
   if (e.observed) {
     const o = e.observed;
-    html = header(A, B, dist, badge("good", o.src === "BITRE" ? "Flown (nonstop or one stop)" : "Flown"));
+    html = header(A, B, dist, badge("good", o.src === "BITRE" ? "Already flown (nonstop or one stop)" : "Already flown"));
     html += figures([[fmtInt(o.pax), `passengers in ${G.when(o.src, e.A.iata, e.B.iata)}, both directions`], [SRC_NAME[o.src] || o.src, "source"]]);
     html += `<p class="confidence">Observed, not estimated: ${esc(SRC_NAME[o.src] || o.src)} counts every passenger ${sharedFor(e.A, e.A, e.B) || sharedFor(e.B, e.A, e.B) ? "between these two cities (all of a city's airports together)" : "on this airport pair"}. ${o.pax < G.model.min_pax ? "Under 10,000 a year usually means occasional or charter flights rather than a regular route." : ""}</p>`;
     // BITRE names foreign ports by city: the figure covers the city's other airports too
@@ -825,7 +866,9 @@ async function checkGlobal(D, A, B, dist) {
     // other airports within the nearby-hub ring that already fly it (same-city counted routes are nb above)
     const hubs = sch || ann || nb ? [] : nearbyHubs(G, e.A, e.B);
     // the country's long-haul gateways farther away (Frankfurt and Munich for Berlin-Delhi)
-    const gws = sch || ann || nb || hubs.length ? [] : gatewayHubs(G, e.A, e.B);
+    // one end's gateways only: a list mixing both ends' countries reads as one country's (YVR-BOM)
+    const gws0 = sch || ann || nb || hubs.length ? [] : gatewayHubs(G, e.A, e.B);
+    const gws = gws0.filter((h) => h.end === gws0[0]?.end);
     const caps = await loadCapitals();
     const sc = gws.length ? await loadSecond() : null;
     const gwName = (h) => cityName(h.hub.iata, h.hub.city);
@@ -841,16 +884,17 @@ async function checkGlobal(D, A, B, dist) {
     html = header(A, B, dist, badge(verdict[0], verdict[1]));
     if (ann) html += `<div class="callout rule-note"><p><b>${esc(ann.airline)} has announced this nonstop</b>, ${esc(ann.note)}, starting ${esc(new Date(ann.start + "T12:00:00Z").toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" }))} (<a href="${esc(ann.src)}">announcement</a>). No source counts it until it flies; the figures below are the model's estimate for a regular nonstop.</p></div>`;
     if (nb) html += `<div class="callout rule-note"><p><b>No ${esc(A.i)}–${esc(B.i)} nonstop, but ${esc(nb.a)}–${esc(nb.b)} flies:</b> ${fmtInt(nb.pax)} passengers in ${G.when(nb.src, nb.a, nb.b)} (${esc(SRC_NAME[nb.src] || nb.src)}), between airports within 80 km of these two. A nonstop on this exact pair would mostly split that traffic, so it is not a new route between the two cities.</p></div>`;
+    let ctx = "";  // nearby and gateway routes: after the money, so the answer comes first
     if (hubs.length) {
       const shown = hubs.slice(0, 3);
       const item = (h) => `${esc(cityName(h.hub.iata, h.hub.city))} ${esc(h.hub.iata)}–${esc(h.to)} (${fmtInt(Math.round(h.km / 10) * 10)} km from ${esc(h.end.iata)}; ${h.pax != null ? `${fmtInt(h.pax)} passengers in ${G.when(h.src, h.hub.iata, h.to)}, ${esc(SRC_NAME[h.src] || h.src)}` : "on airport timetables, no published count"})`;
       const ends = [...new Set(shown.map((h) => h.end.iata))];
-      html += `<div class="callout rule-note"><p><b>Nearby airports already fly it:</b> ${shown.map(item).join("; ")}${hubs.length > 3 ? `, and ${hubs.length - 3} more` : ""}. Many ${ends.map(esc).join(" and ")} travellers already drive to ${shown.length > 1 ? "these airports" : "it"} or take a short flight to connect there, and ${shown.length > 1 ? "those flights" : "that flight"} also fill${shown.length > 1 ? "" : "s"} with people changing planes. A ${esc(A.i)}–${esc(B.i)} nonstop would mostly pull travellers away from ${shown.length > 1 ? "them" : "it"}, and must beat a one-stop trip via ${esc(shown[0].hub.iata)}.${G.model.features.includes("lnear_n_lo") ? " The estimate below already allows for nearby airports that fly the route, learned from flown routes." : ""}</p></div>`;
+      ctx += `<div class="callout rule-note"><p><b>Nearby airports already fly it:</b> ${shown.map(item).join("; ")}${hubs.length > 3 ? `, and ${hubs.length - 3} more` : ""}. Many ${ends.map(esc).join(" and ")} travellers already drive to ${shown.length > 1 ? "these airports" : "it"} or take a short flight to connect there, and ${shown.length > 1 ? "those flights" : "that flight"} also fill${shown.length > 1 ? "" : "s"} with people changing planes. A ${esc(A.i)}–${esc(B.i)} nonstop would mostly pull travellers away from ${shown.length > 1 ? "them" : "it"}, and must beat a one-stop trip via ${esc(shown[0].hub.iata)}.${G.model.features.includes("lnear_n_lo") ? " The estimate below already allows for nearby airports that fly the route, learned from flown routes." : ""}</p></div>`;
     }
     if (gws.length) {
       const shown = gws.slice(0, 3), X = shown[0].end, Y = shown[0].other;
       const item = (h) => `${esc(cityName(h.hub.iata, h.hub.city))} ${esc(h.hub.iata)}–${esc(h.to)} (${fmtInt(Math.round(h.km / 10) * 10)} km from ${esc(h.end.iata)}; ${h.pax != null ? `${fmtInt(h.pax)} passengers in ${G.when(h.src, h.hub.iata, h.to)}, ${esc(SRC_NAME[h.src] || h.src)}` : "on airport timetables, no published count"})`;
-      html += `<div class="callout rule-note"><p><b>${esc(D.countryName[X.cc] || X.cc)}'s gateways already fly to ${esc(cityName(Y.iata, Y.city))}:</b> ${shown.map(item).join("; ")}${gws.length > 3 ? `, and ${gws.length - 3} more` : ""}. ${esc(cityName(X.iata, X.city))} travellers connect there today, after a short flight or a trip by road or rail, so a ${esc(A.i)}–${esc(B.i)} nonstop must win them with a shorter trip against bigger, more frequent flights.</p>${secondCityNote(G, D, sc, gws, `${odds} comparable pairs have a nonstop`)}</div>`;
+      ctx += `<div class="callout rule-note"><p><b>${esc(D.countryName[X.cc] || X.cc)}'s gateways already fly to ${esc(cityName(Y.iata, Y.city))}:</b> ${shown.map(item).join("; ")}${gws.length > 3 ? `, and ${gws.length - 3} more` : ""}. ${esc(cityName(X.iata, X.city))} travellers connect there today, after a short flight or a trip by road or rail, so a ${esc(A.i)}–${esc(B.i)} nonstop must win them with a shorter trip against bigger, more frequent flights.</p>${secondCityNote(G, D, sc, gws, `${odds} comparable pairs have a nonstop`)}</div>`;
     }
     const st = D.meta.effects.stimulation, grow = Math.exp(st.effect) - 1;
     const today = [e.pax, e.lo, e.hi].map((v) => round(travelToday(v, D.meta.effects)));
@@ -878,7 +922,8 @@ async function checkGlobal(D, A, B, dist) {
         </ul>
         <p class="small">US airlines' measured costs and their average fare at this trip length (Form 41, ${esc(String(D.meta.global?.econ?.year ?? ""))}), smallest plane that reaches, schedule sized to the estimate (3 to 14 round trips a week). ${unlike ? "Few pairs like this one have a nonstop, so the traveller figure is an upper bound and the real result is likely worse. " : ""}Change any of it in "What would make it pay?" below.</p></div>`;
     }
-    if (pl) html += pathsBlock(D, dist, e, pl, round);
+    if (pl) html += pathsBlock(D, dist, e, pl, round, turbo ? TURBOPROPS : null);
+    html += ctx;
     if (!sch && !nb && !ann) html += changeBlock(G, e.A, e.B, e, gws, caps, small, need, dist);
     const seen = sch || lap ? null : coveringSource(G, e.A, e.B);
     const schedDate = G.schedRead ? fmtMonth(G.schedRead) : "recently";
@@ -905,7 +950,7 @@ async function checkGlobal(D, A, B, dist) {
     const thru = G.through.get(A.i < B.i ? `${A.i}-${B.i}` : `${B.i}-${A.i}`);
     const thruSrc = SRC_NAME[G.throughSrc.get(A.i < B.i ? `${A.i}-${B.i}` : `${B.i}-${A.i}`)] || "A published source";
     if (thru) notes.push(`Demand already exists: ${thruSrc} counted ${fmtInt(thru)} passengers in ${G.when(G.throughSrc.get(A.i < B.i ? `${A.i}-${B.i}` : `${B.i}-${A.i}`) || "BITRE")} who boarded at one of these airports and left the plane at the other, on flights that stop on the way (no nonstop flown in that period is this long). That is the market a nonstop would first win.`);
-    if (notes.length) html += `<ul class="facts">${notes.map((n) => `<li>${esc(n)}</li>`).join("")}</ul>`;
+    if (notes.length) work += `<h3>Notes on the estimate</h3><ul class="facts">${notes.map((n) => `<li>${esc(n)}</li>`).join("")}</ul>`;
   }
   const hoursFor = (d) => D.meta.airtime.c + D.meta.airtime.k * d;
   if (!planes.length) {
@@ -921,18 +966,19 @@ async function checkGlobal(D, A, B, dist) {
       .sort((x, y) => (near.has(y.hub.iata) && y.score === 1) - (near.has(x.hub.iata) && x.score === 1)).slice(0, 4);
     if (opts.length) {
       const leg = (l) => `${esc(l.from)}–${esc(l.to)} ${fmtMi(l.dist)} (${l.observed != null ? `flown: ${fmtInt(l.observed)} passengers a year` : l.sched ? "on airport timetables" : `${l.p >= 0.1 ? Math.round(l.p * 100) : l.p >= 0.01 ? (l.p * 100).toFixed(0) : "under 1"} in 100 comparable pairs have a nonstop`})`;
-      html += `<h3>Ways to make the trip with one stop</h3><ul class="facts">${opts.map((o) => `<li><b>Via ${esc(o.hub.iata)}</b> (${esc(cityName(o.hub.iata, o.hub.city || o.hub.name))}): ${leg(o.legs[0])}, then ${leg(o.legs[1])}. About ${o.hours.toFixed(0)} hours in the air, ${fmtPct(o.dist / dist - 1)} longer than the straight line.</li>`).join("")}</ul>
+      work += `<h3>Ways to make the trip with one stop</h3><ul class="facts">${opts.map((o) => `<li><b>Via ${esc(o.hub.iata)}</b> (${esc(cityName(o.hub.iata, o.hub.city || o.hub.name))}): ${leg(o.legs[0])}, then ${leg(o.legs[1])}. About ${o.hours.toFixed(0)} hours in the air, ${fmtPct(o.dist / dist - 1)} longer than the straight line.</li>`).join("")}</ul>
         <p class="small">Hubs where both legs are within an airliner's reach and the detour is under 40%, best-evidenced first, then the busiest connection. "Flown" means a source counts passengers on that leg, "on airport timetables" that it is scheduled with no published count; other legs show how often comparable pairs have a nonstop. Timetables come from crowd-edited airport pages and give no connection times, so check that the flights actually connect.</p>`;
     }
   }
   if (dist >= 8000) html += ultraBlock(D, dist, planes, hoursFor, G, A, B);
-  html += compareBlock(D, dist, e.observed?.pax ?? e.pax);
+  html += compareBlock(D, dist, e.observed?.pax ?? e.pax, [A, B].some((x) => RULES[x.i]?.turboprop_only) ? TURBOPROPS : null);
   html += econPanel(D, { dist, planes: D.meta.aircraft,
     demand: { through: G.through.get(A.i < B.i ? `${A.i}-${B.i}` : `${B.i}-${A.i}`) ?? null, observed: e.observed?.pax ?? null, central: e.observed ? null : round(e.pax), lo: e.observed ? null : round(e.lo), hi: e.observed ? null : round(e.hi) } });
-  html += canadaTravelBlock(D, G, A, B);
-  if (A.co === "CA" || B.co === "CA") html += canadaSectorBlock(D, A, B);
-  html += aircraftBlock(D, dist, A, B);
-  html += `<p class="small">Sources: traffic for ${G.latest} (US ${esc(G.when("T100"))}, UK ${esc(G.when("CAA"))}, Brazil ${esc(G.when("ANAC"))}, Australia ${esc(G.when("BITRE"))}, India international ${esc(G.when("DGCA"))} and domestic ${esc(G.when("DGCA", "DEL", "BOM"))}, Taiwan ${esc(G.when("TWCAA"))}, Eurostat ${esc(G.when("ESTAT"))}, its newest route figures) from US DOT T-100, UK CAA airport data (Tables 12.1 and 12.2), Brazil ANAC open data${G.sources?.includes("BITRE") ? ", Australia BITRE" : ""}, India DGCA, Taiwan CAA and Eurostat (avia_par); scheduled nonstops from the destination tables of English Wikipedia's airport pages (CC BY-SA 4.0)${G.schedRead ? `, read ${esc(fmtMonth(G.schedRead))}` : ""}; population within 100 km from GeoNames; GDP per person from the World Bank${[e.A, e.B].some((x) => x.cc === "TW") ? " (Taiwan from the Maddison Project, scaled to World Bank dollars)" : ""}; airport sizes from Wikidata where published.</p>`;
+  work += canadaTravelBlock(D, G, A, B);
+  if (A.co === "CA" || B.co === "CA") work += canadaSectorBlock(D, A, B);
+  work += aircraftBlock(D, dist, A, B);
+  work += `<p class="small">Sources: traffic for ${G.latest} (US ${esc(G.when("T100"))}, UK ${esc(G.when("CAA"))}, Brazil ${esc(G.when("ANAC"))}, Australia ${esc(G.when("BITRE"))}, India international ${esc(G.when("DGCA"))} and domestic ${esc(G.when("DGCA", "DEL", "BOM"))}, Taiwan ${esc(G.when("TWCAA"))}, Eurostat ${esc(G.when("ESTAT"))}, its newest route figures) from US DOT T-100, UK CAA airport data (Tables 12.1 and 12.2), Brazil ANAC open data${G.sources?.includes("BITRE") ? ", Australia BITRE" : ""}, India DGCA, Taiwan CAA and Eurostat (avia_par); scheduled nonstops from the destination tables of English Wikipedia's airport pages (CC BY-SA 4.0)${G.schedRead ? `, read ${esc(fmtMonth(G.schedRead))}` : ""}; population within 100 km from GeoNames; GDP per person from the World Bank${[e.A, e.B].some((x) => x.cc === "TW") ? " (Taiwan from the Maddison Project, scaled to World Bank dollars)" : ""}; airport sizes from Wikidata where published.</p>`;
+  html += `<details class="workings"><summary>Workings and sources</summary>${work}</details>`;
   return html;
 }
 
@@ -940,12 +986,12 @@ async function checkGlobal(D, A, B, dist) {
  * published costs and fares (the India and Europe pages' levels), and at US airlines'. Short and medium
  * routes only: budget airlines don't fly beyond US transcontinental length. */
 const LEVEL_CC = { IndiGo: "IN", easyJet: "GB", Ryanair: "IE", "Wizz Air": "HU" };
-function compareBlock(D, dist, pax) {
+function compareBlock(D, dist, pax, planes) {
   const L = D.meta.global?.econ?.market_levels || [];
   if (!L.length || !(pax > 0) || dist > 2500 || dist < 100) return "";
   // each airline flies its own country's legal path (IndiGo cannot cross Pakistan)
   const own = (cc) => (AIR && AIRS ? legalPath(AIRS, cc, { ...AIR.A, cc: AIR.A.co }, { ...AIR.B, cc: AIR.B.co }) : null);
-  const plan = (cc, lvl) => { const s = own(cc); if (s?.blocked) return { blocked: s }; return { p: bestPlan(D, s ? s.mi : dist, pax, lvl), s }; };
+  const plan = (cc, lvl) => { const s = own(cc); if (s?.blocked) return { blocked: s }; return { p: bestSchedule(D, s ? s.mi : dist, pax, { ...(lvl || {}), planes }), s }; };
   const rows = L.filter((l) => l.name !== "IndiGo, all costs").map((l) => ({ name: l.name.replace(", before currency losses", ""), ...plan(LEVEL_CC[l.name.split(",")[0]], { ...l, ...levelFactors(D, l) }) }));
   rows.push({ name: "US airlines", ...plan("US") });
   const cant = rows.filter((r) => r.blocked);
@@ -957,7 +1003,7 @@ function compareBlock(D, dist, pax) {
     <p>${top.p.yr > 0 ? `At ${esc(top.name)}${/s$/.test(top.name) ? "'" : "'s"} costs and fares this route would earn about <b>${money(top.p.yr)}</b> a year` : `It would lose money at every airline's costs and fares; least at ${esc(top.name)}${/s$/.test(top.name) ? "'" : "'s"}, about <b>${money(top.p.yr)}</b> a year`}, flying ${fmtInt(roundPax(pax))} travellers a year.</p>
     <table class="compare"><thead><tr><th>Costs and fares of</th><th>Plane</th><th class="num">Round trips a week</th><th class="num">Profit a year</th><th class="num">Margin</th></tr></thead><tbody>
     ${ok.map((r) => `<tr><td>${esc(r.name)}${r.s?.avoid?.length ? `<span class="rt-sub">flies ${fmtMi(roundMi(r.s.mi))} around closed airspace</span>` : ""}</td><td>${esc(r.p.a.type)}</td><td class="num">${fmtInt(r.p.weekly)}</td><td class="num ${r.p.yr < 0 ? "neg" : ""}">${money(r.p.yr)}</td><td class="num">${fmtPct(r.p.margin)}</td></tr>`).join("")}
-    ${cant.map((r) => `<tr><td>${esc(r.name)}</td><td colspan="4" class="small">Cannot fly it: ${r.blocked.shut ? esc(ruleById(AIRS, r.blocked.shut).name) : "the way around closed airspace would more than double the trip"}</td></tr>`).join("")}
+    ${cant.map((r) => `<tr><td>${esc(r.name)}</td><td colspan="4" class="small">Cannot fly it: ${r.blocked.shut && ruleById(AIRS, r.blocked.shut) ? esc(ruleById(AIRS, r.blocked.shut).name) : "the way around closed airspace would more than double the trip"}</td></tr>`).join("")}
     </tbody></table>
     <p class="small">Each row: the plane and schedule that make the most money at that airline's published cost per seat-km (split into per passenger, per km, per hour and per seat as its accounts report), its fares relative to US airlines' at this trip length and its own share of seats filled; US airlines at their measured costs and fares, 80% full. Estimates, not any airline's real result.</p>`;
 }

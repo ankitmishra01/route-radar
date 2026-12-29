@@ -1,6 +1,6 @@
 # Route Radar model cards
 
-Generated from `site/data/meta.json` (build 2026-12-28; input data fingerprint `06a2f96a36bcd527` over 44 files). Do not edit by hand: `route-radar export` rewrites this file.
+Generated from `site/data/meta.json` (build 2026-12-29; input data fingerprint `06a2f96a36bcd527` over 44 files). Do not edit by hand: `route-radar export` rewrites this file.
 
 Evaluation method: rolling-origin (expanding window) folds; 95% percentile bootstrap intervals; precision@20 resamples airlines then picks; AP/AUC/calibration resample routes stratified by outcome; differences are paired; 1000 bootstrap draws, seed 20261228.
 
@@ -8,7 +8,7 @@ Evaluation method: rolling-origin (expanding window) folds; 95% percentile boots
 
 **Predicts:** the chance an airline starts regular nonstop service on a route it does not fly, within two years.
 
-**Type:** logistic regression (L2, strength 2.0) on 16 standardized inputs, clipped at ±5 standard deviations, plus one indicator per airline. Inputs: `log_od`, `log_mkt_od`, `log_grav`, `brand_od_share`, `log_brand_od`, `log_dist`, `dist_ratio`, `fare_per_mile`, `n_comp_all`, `log_comp_seats`, `hub_big`, `hub_small`, `both_stations`, `prev_served`, `brand_growth`, `nonstop_share`.
+**Type:** logistic regression (L2, strength 2) on 16 standardized inputs, clipped at ±5 standard deviations, plus one indicator per airline. Inputs: `log_od`, `log_mkt_od`, `log_grav`, `brand_od_share`, `log_brand_od`, `log_dist`, `dist_ratio`, `fare_per_mile`, `n_comp_all`, `log_comp_seats`, `hub_big`, `hub_small`, `both_stations`, `prev_served`, `brand_growth`, `nonstop_share`.
 
 **Intended use:** ranking routes for a closer look by airport route-development teams, analysts and students. **Not for** launching, pricing or cutting a route: airlines decide with private data this model does not have.
 
@@ -40,7 +40,7 @@ Largest losses in average precision when one group of inputs is removed and the 
 - geography and fleet: -0.012
 - fares: -0.008
 
-Regularization: strength 30.0 chosen on Oct 2022–Sep 2023; on Oct 2023–Sep 2024 it gives average precision 0.098 against 0.099 for the strength in use.
+Regularization (a sensitivity check, not a forecast-time choice: Oct 2022–Sep 2023 outcomes arrive after a Oct 2023–Sep 2024 forecast is made): strength 30 scores best on Oct 2022–Sep 2023; on Oct 2023–Sep 2024 it gives average precision 0.098 against 0.099 for the strength in use (2), which stays fixed.
 
 ### Limits
 
@@ -52,7 +52,7 @@ Regularization: strength 30.0 chosen on Oct 2022–Sep 2023; on Oct 2023–Sep 2
 
 **Predicts:** the chance an airline stops flying a route it flies today, within two years.
 
-**Type:** logistic regression (L2, strength 2.0) on 19 standardized inputs, clipped at ±5 standard deviations, plus one indicator per airline. Inputs: `lf`, `lf_gap`, `log_pax`, `pax_yoy`, `deps_yoy`, `new_route`, `months_frac`, `late_share`, `n_comp`, `comp_seat_share`, `brand_od_share`, `log_od`, `log_dist`, `dist_ratio`, `hub_big`, `hub_small`, `brand_growth`, `margin_pct`, `prev_served`.
+**Type:** logistic regression (L2, strength 2) on 19 standardized inputs, clipped at ±5 standard deviations, plus one indicator per airline. Inputs: `lf`, `lf_gap`, `log_pax`, `pax_yoy`, `deps_yoy`, `new_route`, `months_frac`, `late_share`, `n_comp`, `comp_seat_share`, `brand_od_share`, `log_od`, `log_dist`, `dist_ratio`, `hub_big`, `hub_small`, `brand_growth`, `margin_pct`, `prev_served`.
 
 **Intended use:** ranking routes for a closer look by airport route-development teams, analysts and students. **Not for** launching, pricing or cutting a route: airlines decide with private data this model does not have.
 
@@ -84,7 +84,7 @@ Largest losses in average precision when one group of inputs is removed and the 
 - airline fixed effects: -0.044
 - network: -0.020
 
-Regularization: strength 1.0 chosen on Oct 2022–Sep 2023; on Oct 2023–Sep 2024 it gives average precision 0.410 against 0.413 for the strength in use.
+Regularization (a sensitivity check, not a forecast-time choice: Oct 2022–Sep 2023 outcomes arrive after a Oct 2023–Sep 2024 forecast is made): strength 1 scores best on Oct 2022–Sep 2023; on Oct 2023–Sep 2024 it gives average precision 0.410 against 0.413 for the strength in use (2), which stays fixed.
 
 ### Limits
 

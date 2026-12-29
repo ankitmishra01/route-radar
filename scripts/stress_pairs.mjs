@@ -18,11 +18,12 @@ import { cpus } from "node:os";
 
 const SITE = new URL("../site/", import.meta.url);
 
-function installShims() {
+export function installShims() {
   const sum = (v, f = (x) => x) => v.reduce((s, x) => s + (+f(x) || 0), 0);
   const d3 = {
     json: async (u) => JSON.parse(readFileSync(new URL(u.replace(/^\.?\//, ""), SITE))),
     sum, mean: (v, f = (x) => x) => (v.length ? sum(v, f) / v.length : undefined),
+    group: (v, key) => { const m = new Map(); for (const x of v) { const k = key(x); m.has(k) ? m.get(k).push(x) : m.set(k, [x]); } return m; },
     rollups: (v, red, key) => { const m = new Map(); for (const x of v) { const k = key(x); m.has(k) ? m.get(k).push(x) : m.set(k, [x]); } return [...m].map(([k, g]) => [k, red(g)]); },
   };
   globalThis.d3 = new Proxy(d3, { get: (t, k) => { if (!(k in t)) throw new Error(`d3.${String(k)} not shimmed`); return t[k]; } });
@@ -30,7 +31,7 @@ function installShims() {
   globalThis.document = { getElementById: () => null, querySelector: () => null };
 }
 
-async function buildD() {
+export async function buildD() {
   const J = (f) => JSON.parse(readFileSync(new URL(f, SITE)));
   const meta = J("data/meta.json"), airports = J("data/airports.json");
   const D = { meta, airports, served: new Set() };
@@ -61,7 +62,7 @@ const BAD = [
   ["year 1970", /\b1970\b/], ["placeholder", /\$\{|\{\w+\}/],
 ];
 
-function inspect(html) {
+export function inspect(html) {
   if (typeof html !== "string" || html.length < 200) return "empty or tiny page";
   if (!/class="(badge|verdict|route-name)/.test(html) && !/<h2|route-name/.test(html)) return "no verdict header";
   const t = visible(html);
@@ -173,7 +174,7 @@ async function work({ start, step, limit, reverseEvery, sample, core, strata, pa
   parentPort.postMessage({ result: { done, fails, kinds, slowest } });
 }
 
-if (isMainThread) {
+if (isMainThread && process.argv[1]?.endsWith("stress_pairs.mjs")) {
   const args = process.argv.slice(2);
   const limit = args.includes("--limit") ? +args[args.indexOf("--limit") + 1] : 0;
   const sample = args.includes("--sample") ? +args[args.indexOf("--sample") + 1] : 0;
@@ -194,6 +195,6 @@ if (isMainThread) {
   console.log(JSON.stringify({ checks: done, failed: fails.length, kinds, slowest_ms: Math.round(slowest[0]), slowest_pair: slowest[1],
     minutes: +((Date.now() - t0) / 60000).toFixed(1), examples: fails.slice(0, 12) }, null, 1));
   process.exit(fails.length ? 1 : 0);
-} else {
+} else if (!isMainThread) {
   work(workerData).catch((e) => { parentPort.postMessage({ result: { done: 0, fails: [["-", "-", `worker crashed: ${e.stack}`]], kinds: { crash: 1 }, slowest: [0, ""] } }); });
 }

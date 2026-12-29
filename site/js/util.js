@@ -324,3 +324,31 @@ export const chanceCell = (p) => {
   const t = p >= 0.995 ? "99+ in 100" : p >= 0.01 ? `${Math.round(p * 100)} in 100` : "under 1 in 100";
   return `<td class="n chance"><span class="chance-bar" aria-hidden="true"><i style="width:${Math.max(2, Math.min(100, p * 100)).toFixed(0)}%"></i></span>${t}</td>`;
 };
+
+/** Long tables (more than 14 rows) show their first 10 and a button for the rest. Watches the page,
+ * since most tables are drawn after the data loads; tables with their own paging (.no-clip, or a
+ * "more" control beside them) and the route-check panel are left alone. */
+export function clipLongTables(root = document.querySelector("main")) {
+  if (!root) return;
+  const clip = (t) => {
+    if (t.dataset.clipped === "open" || t.classList.contains("no-clip") || t.closest(".verdict, .no-clip, .sql-out")) return;
+    const n = t.tBodies[0]?.rows.length || 0;
+    let b = t.nextElementSibling?.classList.contains("show-all") ? t.nextElementSibling : null;
+    // re-filtered or re-sorted tables redraw their rows: keep the button's count honest
+    if (n <= 14 || t.parentElement?.querySelector(".more-row, .ul-more")) { t.classList.remove("clip"); b?.remove(); return; }
+    t.classList.add("clip");
+    if (!b) {
+      b = document.createElement("button");
+      b.type = "button"; b.className = "show-all";
+      b.addEventListener("click", () => { t.classList.remove("clip"); t.dataset.clipped = "open"; b.remove(); });
+      t.after(b);
+    }
+    const label = `Show all ${n} rows`;
+    if (b.textContent !== label) b.textContent = label;
+  };
+  const scan = () => root.querySelectorAll("table").forEach(clip);
+  scan();
+  let queued = false;
+  new MutationObserver(() => { if (!queued) { queued = true; requestAnimationFrame(() => { queued = false; scan(); }); } })
+    .observe(root, { childList: true, subtree: true });
+}

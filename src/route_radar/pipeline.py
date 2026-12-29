@@ -197,7 +197,7 @@ def build() -> None:
             pk = pd.concat(fold_pak)
             for name in ("model", "baseline", "random"):
                 s20 = pk[(pk.method == name) & (pk.k == 20)]
-                f[f"p_at_20_{name}"] = float(s20.hits.sum() / (20 * len(s20))) if len(s20) else None
+                f[f"p_at_20_{name}"] = float(s20.hits.sum() / s20.picks.sum()) if s20.picks.sum() else None
             pak_rows += fold_pak
             folds.append(f)
             if test_year == TEST_YEAR:
@@ -260,15 +260,20 @@ def build() -> None:
             "od_brand": odb_all[y],
         }
 
-    def size(cur: pd.DataFrame, P: dict, demand_adj: bool, fare_adj: bool) -> pd.DataFrame:
+    # Backtests must not see the test launches' outcomes: their effects come only from spans that end
+    # by the test window (2021->2023, 2022->2024), never 2024->2026, which is the test outcome period.
+    eff_bt = effects.measure(od_all, win, [s for s in eff_spans if s[1] <= TEST_YEAR])
+
+    def size(cur: pd.DataFrame, P: dict, demand_adj: bool, fare_adj: bool, ef: dict | None = None) -> pd.DataFrame:
         """Passengers, schedule, fare, cost and margin of each candidate if its airline launched it.
-        Mirrored in site/js/util.js sizeRoute + routeCost."""
+        Mirrored in site/js/util.js sizeRoute + routeCost. ef: the measured effects to apply (live: all spans)."""
+        ef = eff if ef is None else ef
         cur = cur.copy()
         cur["n_comp"] = cur.n_comp_all  # for candidates every airline on the pair is a rival
         x = cur.copy()
         if demand_adj:  # O&D after the launch: measured growth from a first nonstop / one more airline
-            x["log_od"] = x.log_od + np.where(x.n_comp_all > 0, eff["entry_pax_any"]["effect"],
-                                              eff["stimulation"]["effect"])
+            x["log_od"] = x.log_od + np.where(x.n_comp_all > 0, ef["entry_pax_any"]["effect"],
+                                              ef["stimulation"]["effect"])
         cur["est_pax"] = _apply_pax_model(P["pm"], x)
         # the airline's typical aircraft on a real schedule, never fewer than MIN_WEEKLY_RT a week
         g_b = cur.brand.map(P["gauge"])
@@ -280,7 +285,7 @@ def build() -> None:
         curve_fare = np.exp([c + e * np.log(max(d, 50)) for (c, e), d in zip(c_e, cur.dist)])
         cur["est_fare"] = curve_fare * cur.brand.map(P["cal"].k_rev).fillna(1)
         if fare_adj:  # one more airline on an already served pair lowers fares (measured)
-            cur["est_fare"] *= np.where(cur.n_comp_all > 0, np.exp(eff["entry_fares_any"]["effect"]), 1.0)
+            cur["est_fare"] *= np.where(cur.n_comp_all > 0, np.exp(ef["entry_fares_any"]["effect"]), 1.0)
         prof = {k: cur.brand.map(P["cal"][k]).to_numpy() for k in ("brand_factor", "ind_seat", "ind_pax", "ind_asm")}
         nc = costs.new_route_cost(prof, P["curve"], P["airtime"], cur.dist.to_numpy(), g_b.to_numpy(),
                                   cur.est_seats.to_numpy(), cur.est_pax.to_numpy())
@@ -309,7 +314,7 @@ def build() -> None:
     actual = econ[(econ.window == TEST_YEAR + HORIZON) & econ.regular][["brand", "a", "b", "pax", "margin", "fare"]]
     sizing_bt = {}
     for name, da, fa in [("plain", False, False), ("demand_adj", True, False), ("demand_fare_adj", True, True)]:
-        z = size(launched, P_test, da, fa).merge(actual, on=["brand", "a", "b"], suffixes=("", "_act"))
+        z = size(launched, P_test, da, fa, eff_bt).merge(actual, on=["brand", "a", "b"], suffixes=("", "_act"))
         err = np.log(z.pax / z.est_pax)
         sizing_bt[name] = {
             "n": int(len(z)), "median_log_err": float(err.median()), "mdape_pax": float((z.est_pax / z.pax - 1).abs().median()),
@@ -322,12 +327,26 @@ def build() -> None:
         }
         _log(f"  sizing backtest {name}: n={len(z)}, median log error {err.median():+.2f}, "
              f"within 1.5x {sizing_bt[name]['within_1_5x']:.0%}, margin sign right {sizing_bt[name]['margin_sign_hit']:.0%}")
-    # adopt the variant whose passenger estimates are least biased on routes that really launched
-    # least-biased passenger estimates; among variants within 0.02 of the best, the one that
-    # gets the most profit/loss calls right
-    bmin = min(abs(v["median_log_err"]) for v in sizing_bt.values())
-    near = [k for k, v in sizing_bt.items() if abs(v["median_log_err"]) <= bmin + 0.02]
-    best_var = max(near, key=lambda k: (sizing_bt[k]["margin_sign_hit"], k))
+    # Choose the variant on the calibration window's launches (sized with that window's data, checked
+    # two years later), so the test window above stays a clean out-of-sample report: least-biased
+    # passenger estimates; among variants within 0.02 of the best, the one that gets the most
+    # profit/loss calls right.
+    cal_year = TEST_YEAR - HORIZON
+    P_cal = window_params(cal_year, E[E.window == cal_year])
+    actual_cal = econ[(econ.window == cal_year + HORIZON) & econ.regular][["brand", "a", "b", "pax", "margin"]]
+    launched_cal = L[(L.window == cal_year) & (L.label == 1)]
+    # effects for the choice come from spans starting before the selection window, so the launches it
+    # is scored on are not the ones the growth effect was measured on (else the adjusted variants fit by construction)
+    sel_spans = [s for s in eff_spans if s[0] < cal_year]
+    eff_sel = effects.measure(od_all, win, sel_spans) if sel_spans else eff_bt
+    sel = {}
+    for name, dav, fav in [("plain", False, False), ("demand_adj", True, False), ("demand_fare_adj", True, True)]:
+        z = size(launched_cal, P_cal, dav, fav, eff_sel).merge(actual_cal, on=["brand", "a", "b"], suffixes=("", "_act"))
+        sel[name] = (abs(float(np.log(z.pax / z.est_pax).median())), float(((z.est_margin > 0) == (z.margin > 0)).mean()))
+    bmin = min(v[0] for v in sel.values())
+    near = [k for k, v in sel.items() if v[0] <= bmin + 0.02]
+    best_var = max(near, key=lambda k: (sel[k][1], k))
+    sizing_bt["chosen_on"] = {"window": cal_year, "effect_spans": [f"{a}->{b}" for a, b in (sel_spans or eff_spans)], **{k: {"abs_median_log_err": v[0], "margin_sign_hit": v[1]} for k, v in sel.items()}}
     sizing_bt["chosen"] = best_var
     da, fa = {"plain": (False, False), "demand_adj": (True, False), "demand_fare_adj": (True, True)}[best_var]
     _log(f"  sizing variant used live: {best_var}")
@@ -339,10 +358,9 @@ def build() -> None:
     def size_errors(y: int) -> np.ndarray:
         P_y = window_params(y, E[E.window == y])
         got = econ[(econ.window == y + HORIZON) & econ.regular][["brand", "a", "b", "pax"]]
-        z_y = size(L[(L.window == y) & (L.label == 1)], P_y, da, fa).merge(got, on=["brand", "a", "b"], suffixes=("", "_act"))
+        z_y = size(L[(L.window == y) & (L.label == 1)], P_y, da, fa, eff_bt).merge(got, on=["brand", "a", "b"], suffixes=("", "_act"))
         return np.log(z_y.pax / z_y.est_pax).to_numpy()
 
-    cal_year = TEST_YEAR - HORIZON
     e_cal, e_test = size_errors(cal_year), size_errors(TEST_YEAR)
     q_lo, q_hi = conformal.band(e_cal, 0.8)
     l_lo, l_hi = conformal.band(np.r_[e_cal, e_test], 0.8)

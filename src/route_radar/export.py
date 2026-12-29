@@ -320,7 +320,7 @@ def run() -> None:
 
     # ---------- meta ----------
     pk20 = pak[(pak.k == 20) & (pak.test_year == TEST_YEAR)].groupby(["kind", "method"]).apply(
-        lambda d: d.hits.sum() / (20 * len(d))).unstack().round(3).to_dict(orient="index")
+        lambda d: d.hits.sum() / d.picks.sum()).unstack().round(3).to_dict(orient="index")
     out_meta = {
         "generated": dt.date.today().isoformat(),
         "windows": meta["windows"],
